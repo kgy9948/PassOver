@@ -1,0 +1,74 @@
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+
+namespace ShareNow;
+
+public static class Net
+{
+    /// <summary>이 기기의 LAN 주소들 (사설망 우선, Tailscale 100.64/10 포함, 루프백 · 링크 로컬 제외)</summary>
+    public static List<IPAddress> LocalAddresses()
+    {
+        var list = new List<(IPAddress ip, int rank)>();
+        try
+        {
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                string n = (ni.Name + " " + ni.Description).ToLowerInvariant();
+                bool virt = n.Contains("vethernet") || n.Contains("virtualbox") || n.Contains("vmware") || n.Contains("hyper-v") || n.Contains("docker") || n.Contains("wsl");
+                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                {
+                    var ip = ua.Address;
+                    if (ip.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(ip)) continue;
+                    var b = ip.GetAddressBytes();
+                    if (b[0] == 169 && b[1] == 254) continue;
+                    bool gw = ni.GetIPProperties().GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any));
+                    var bb = ip.GetAddressBytes();
+                    bool home = bb[0] == 192 && bb[1] == 168 || bb[0] == 172 && bb[1] >= 16 && bb[1] < 32 || bb[0] == 10;
+                    int rank = IsTailscale(ip) ? 3 : virt ? 4 : gw && home ? 0 : gw ? 1 : 2;
+                    list.Add((ip, rank));
+                }
+            }
+        }
+        catch { }
+        return list.OrderBy(x => x.rank).Select(x => x.ip).Distinct().ToList();
+    }
+
+    public static bool IsTailscale(IPAddress ip) { var b = ip.GetAddressBytes(); return b.Length == 4 && b[0] == 100 && b[1] >= 64 && b[1] < 128; }
+
+    public static string OsName =>
+        OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsAndroid() ? "android" : OperatingSystem.IsMacOS() ? "macos" : OperatingSystem.IsLinux() ? "linux" : "other";
+
+    public static string HostPort(IPAddress ip, int port) => ip.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{ip}]:{port}" : $"{ip}:{port}";
+
+    /// <summary>"192.168.0.5", "pc.tailnet.ts.net:47290", "http://..." → 기본 URL</summary>
+    public static string ToBaseUrl(string addr)
+    {
+        addr = addr.Trim().TrimEnd('/');
+        if (addr.StartsWith("http://") || addr.StartsWith("https://")) return addr;
+        bool hasPort = addr.StartsWith('[') ? addr.Contains("]:") : addr.Count(c => c == ':') == 1;
+        return "http://" + (hasPort ? addr : (addr.Contains(':') && !addr.StartsWith('[') ? $"[{addr}]" : addr) + ":" + Settings.DefaultPort);
+    }
+
+    public static string NiceSize(long b) => b < 1024 ? b + " B" : b < 1 << 20 ? (b / 1024.0).ToString("0.#") + " KB" : b < 1L << 30 ? (b / 1048576.0).ToString("0.#") + " MB" : (b / 1073741824.0).ToString("0.##") + " GB";
+
+    /// <summary>받은 파일 이름: 경로 · 금지 문자 제거, 겹치면 (2) (3) …</summary>
+    public static string SafeName(string name)
+    {
+        name = Path.GetFileName((name ?? "").Replace('\\', '/').Split('/').Last());
+        foreach (var c in Path.GetInvalidFileNameChars().Concat(new[] { '<', '>', ':', '"', '|', '?', '*' })) name = name.Replace(c, '_');
+        name = name.Trim().TrimEnd('.');
+        if (name.Length == 0 || name == "." || name == "..") name = "file";
+        if (name.Length > 180) name = name[..120] + Path.GetExtension(name);
+        return name;
+    }
+
+    public static string UniquePath(string dir, string name)
+    {
+        string p = Path.Combine(dir, name);
+        string stem = Path.GetFileNameWithoutExtension(name), ext = Path.GetExtension(name);
+        for (int i = 2; File.Exists(p) || File.Exists(p + ".part"); i++) p = Path.Combine(dir, $"{stem} ({i}){ext}");
+        return p;
+    }
+}

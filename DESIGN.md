@@ -1,0 +1,22 @@
+# ShareNow 설계
+
+어디서나, 어떤 기기에서나 보내고 받기. 받는 쪽에 설치가 없어도 됩니다 (브라우저).
+
+## 구성
+| 부분 | 기술 | 하는 일 |
+|---|---|---|
+| `core/` | .NET 10 라이브러리 | LAN 노드(작은 HTTP 서버 + UDP 찾기), 보내기, 공유 링크, 클립보드 · 텍스트, GitHub Gist 메모 |
+| `cli/` | .NET 10 콘솔 → `sharenow` | Windows · Linux(x64/arm64) · macOS. `send` `recv`/`daemon`(Taildrop 처럼 상시 받기) `link` `list` `clip` `memo` |
+| `pc/` | .NET 10 WinForms | Windows 앱: 드래그로 보내기, 주변 기기, QR · 링크, 클립보드 동기화, 메모, 블루투스(fsquirt) |
+| `android/` | Kotlin | 같은 노드, 공유 시트, QR 스캔, Wi-Fi Direct 그룹(+ WIFI QR) |
+| `docs/app/` | 정적 웹 (GitHub Pages) | 설치 없이 인터넷 너머로: WebRTC P2P, 신호는 ntfy.sh 로 종단 암호화(키는 링크 # 뒤에만) · 웹 메모 링크 · Gist 메모 |
+
+## LAN 프로토콜 (포트 TCP 47290, UDP 47291 · 멀티캐스트 239.255.72.91)
+- UDP `{"t":"hi"|"here","id","name","os","port","ver"}` — 켜질 때 · 30초마다 알리고, `hi` 에는 `here` 로 답
+- `GET /` 브라우저용 페이지 (설치 없는 기기: 받기 · 보내기 · 텍스트)
+- `GET /api/info`
+- `POST /api/ask` `{from:{id,name},files:[{name,size}],text?}` → 받는 쪽이 수락(최대 60초 대기) → `{ok,token}`
+- `PUT /api/upload?t=token&i=n` 본문 = 파일
+- `POST /api/text` `{from,text}` (메시지 · 클립보드)
+- `GET /s/{token}` 공유 링크 페이지, `GET /s/{token}/{i}` 파일
+- Tailscale 등 다른 망: 주소(IP · MagicDNS 이름)를 직접 넣으면 같은 프로토콜로 동작

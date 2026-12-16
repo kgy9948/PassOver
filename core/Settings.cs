@@ -1,0 +1,143 @@
+using System.Text.Json.Nodes;
+
+namespace ShareNow;
+
+/// <summary>설정 (Windows: %APPDATA%\ShareNow, Linux · macOS: ~/.config/sharenow)</summary>
+public sealed class Settings
+{
+    public const string Version = "1.0.0";
+    public const int DefaultPort = 47290;
+    public string Id = Guid.NewGuid().ToString("N")[..12];
+    public string Name = Environment.MachineName;
+    public int Port = DefaultPort;
+    public string SaveDir = DefaultSaveDir();
+    /// <summary>모르는 기기 · 브라우저에서 오는 파일도 묻지 않고 받기</summary>
+    public bool AutoAccept;
+    /// <summary>믿는 기기 (PIN 으로 짝지음): 묻지 않고 받음 · 클립보드 동기화 상대</summary>
+    public List<TrustedPeer> Trusted = new();
+    /// <summary>직접 넣은 주소 (Tailscale IP · MagicDNS 이름 · 다른 망)</summary>
+    public List<string> ManualPeers = new();
+    public bool ClipSync;
+    public string GistToken = "";
+    public string Theme = "auto";
+    public string Lang = "auto";
+
+    public static string Dir => Environment.GetEnvironmentVariable("SHARENOW_HOME") is { Length: > 0 } h ? h
+        : OperatingSystem.IsWindows() ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ShareNow")
+        : Path.Combine(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } x ? x : Path.Combine(Home, ".config"), "sharenow");
+    static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    static string FilePath => Path.Combine(Dir, "settings.json");
+
+    public static string DefaultSaveDir()
+    {
+        string dl = Path.Combine(Home, "Downloads");
+        if (!OperatingSystem.IsWindows())
+        {
+            // xdg-user-dirs (한글 리눅스는 '다운로드')
+            try
+            {
+                string f = Path.Combine(Home, ".config", "user-dirs.dirs");
+                if (File.Exists(f))
+                    foreach (var l in File.ReadAllLines(f))
+                        if (l.StartsWith("XDG_DOWNLOAD_DIR="))
+                            dl = l[17..].Trim('"').Replace("$HOME", Home);
+            }
+            catch { }
+        }
+        return Path.Combine(dl, "ShareNow");
+    }
+
+    public static Settings Load()
+    {
+        var s = new Settings();
+        try
+        {
+            if (File.Exists(FilePath) && JsonNode.Parse(File.ReadAllText(FilePath)) is JsonObject o)
+            {
+                s.Id = (string)o["id"] ?? s.Id;
+                s.Name = (string)o["name"] ?? s.Name;
+                s.Port = (int?)o["port"] ?? s.Port;
+                s.SaveDir = (string)o["saveDir"] ?? s.SaveDir;
+                s.AutoAccept = (bool?)o["autoAccept"] ?? false;
+                s.Trusted = (o["trusted"] as JsonArray)?.OfType<JsonObject>().Select(x => new TrustedPeer((string)x["id"], (string)x["name"], (string)x["key"], (string)x["addr"]))
+                    .Where(x => x.Id != null && x.Key != null).ToList() ?? new();
+                s.ManualPeers = (o["manualPeers"] as JsonArray)?.Select(x => (string)x).Where(x => x != null).ToList() ?? new();
+                s.ClipSync = (bool?)o["clipSync"] ?? false;
+                s.GistToken = Secret.Unprotect((string)o["gistToken"] ?? "");
+                s.Theme = (string)o["theme"] ?? "auto";
+                s.Lang = (string)o["lang"] ?? "auto";
+                return s;
+            }
+        }
+        catch { }
+        s.Save();
+        return s;
+    }
+
+    public void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(Dir);
+            var o = new JsonObject
+            {
+                ["id"] = Id, ["name"] = Name, ["port"] = Port, ["saveDir"] = SaveDir, ["autoAccept"] = AutoAccept,
+                ["trusted"] = new JsonArray(Trusted.Select(x => (JsonNode)new JsonObject { ["id"] = x.Id, ["name"] = x.Name, ["key"] = x.Key, ["addr"] = x.Addr }).ToArray()),
+                ["manualPeers"] = new JsonArray(ManualPeers.Select(x => (JsonNode)x).ToArray()),
+                ["clipSync"] = ClipSync, ["gistToken"] = Secret.Protect(GistToken), ["theme"] = Theme, ["lang"] = Lang
+            };
+            string tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, o.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            File.Move(tmp, FilePath, true);
+            if (!OperatingSystem.IsWindows()) try { File.SetUnixFileMode(FilePath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+        }
+        catch { }
+    }
+}
+
+public sealed record TrustedPeer(string Id, string Name, string Key, string Addr);
+
+/// <summary>토큰 보관: Windows 는 DPAPI(현재 사용자), 그 밖은 파일 권한 600 에 맡김</summary>
+static class Secret
+{
+    public static string Protect(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        if (OperatingSystem.IsWindows())
+            try { return "dpapi:" + Convert.ToBase64String(Dpapi.Protect(System.Text.Encoding.UTF8.GetBytes(s))); } catch { }
+        return s;
+    }
+    public static string Unprotect(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        if (s.StartsWith("dpapi:") && OperatingSystem.IsWindows())
+            try { return System.Text.Encoding.UTF8.GetString(Dpapi.Unprotect(Convert.FromBase64String(s[6..]))); } catch { return ""; }
+        return s;
+    }
+}
+
+static class Dpapi
+{
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct Blob { public int Len; public IntPtr Data; }
+    [System.Runtime.InteropServices.DllImport("crypt32.dll", SetLastError = true)]
+    static extern bool CryptProtectData(ref Blob i, string d, IntPtr e, IntPtr r, IntPtr p, int f, ref Blob o);
+    [System.Runtime.InteropServices.DllImport("crypt32.dll", SetLastError = true)]
+    static extern bool CryptUnprotectData(ref Blob i, IntPtr d, IntPtr e, IntPtr r, IntPtr p, int f, ref Blob o);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
+    static byte[] Run(byte[] data, bool protect)
+    {
+        var h = System.Runtime.InteropServices.GCHandle.Alloc(data, System.Runtime.InteropServices.GCHandleType.Pinned);
+        try
+        {
+            var i = new Blob { Len = data.Length, Data = h.AddrOfPinnedObject() }; var o = new Blob();
+            bool ok = protect ? CryptProtectData(ref i, "ShareNow", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 1, ref o)
+                              : CryptUnprotectData(ref i, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 1, ref o);
+            if (!ok) throw new InvalidOperationException("DPAPI");
+            var r = new byte[o.Len]; System.Runtime.InteropServices.Marshal.Copy(o.Data, r, 0, o.Len); LocalFree(o.Data); return r;
+        }
+        finally { h.Free(); }
+    }
+    public static byte[] Protect(byte[] d) => Run(d, true);
+    public static byte[] Unprotect(byte[] d) => Run(d, false);
+}

@@ -1,0 +1,200 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+
+namespace ShareNow;
+
+/// <summary>요청 하나 (연결당 하나, Connection: close)</summary>
+public sealed class Req
+{
+    public string Method, Path, RawQuery = "";
+    public Dictionary<string, string> Headers = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> Query = new(StringComparer.OrdinalIgnoreCase);
+    public long Length = -1;
+    public Stream Body;
+    public IPAddress Remote;
+    public string Q(string k) => Query.TryGetValue(k, out var v) ? v : null;
+    public string H(string k) => Headers.TryGetValue(k, out var v) ? v : null;
+    public async Task<string> TextAsync(int max = 4 << 20)
+    {
+        if (Length > max) throw new InvalidDataException("too large");
+        using var r = new StreamReader(Body, Encoding.UTF8);
+        return await r.ReadToEndAsync();
+    }
+}
+
+public sealed class Res
+{
+    readonly Stream _s;
+    public bool Sent;
+    public Res(Stream s) { _s = s; }
+
+    public async Task Send(int status, string type, byte[] body, params (string, string)[] headers)
+    {
+        await Head(status, type, body.Length, headers);
+        await _s.WriteAsync(body);
+    }
+    public Task Text(int status, string text, string type = "text/plain; charset=utf-8") => Send(status, type, Encoding.UTF8.GetBytes(text));
+    public Task Json(System.Text.Json.Nodes.JsonNode n, int status = 200) => Text(status, n.ToJsonString(), "application/json; charset=utf-8");
+    public Task Html(string html) => Text(200, html, "text/html; charset=utf-8");
+
+    public async Task Head(int status, string type, long length, params (string, string)[] headers)
+    {
+        Sent = true;
+        var sb = new StringBuilder();
+        sb.Append("HTTP/1.1 ").Append(status).Append(' ').Append(Reason(status)).Append("\r\n");
+        sb.Append("Content-Type: ").Append(type).Append("\r\n");
+        if (length >= 0) sb.Append("Content-Length: ").Append(length).Append("\r\n");
+        sb.Append("Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n");
+        sb.Append("Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, OPTIONS\r\n");
+        foreach (var (k, v) in headers) sb.Append(k).Append(": ").Append(v).Append("\r\n");
+        sb.Append("\r\n");
+        await _s.WriteAsync(Encoding.UTF8.GetBytes(sb.ToString()));
+    }
+
+    public async Task File(string path, string downloadName, CancellationToken ct = default)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, true);
+        string enc = Uri.EscapeDataString(downloadName);
+        await Head(200, MimeOf(downloadName), fs.Length, ("Content-Disposition", $"attachment; filename=\"{Ascii(downloadName)}\"; filename*=UTF-8''{enc}"));
+        await fs.CopyToAsync(_s, 1 << 16, ct);
+    }
+
+    static string Ascii(string s) => new string(s.Select(c => c < 128 && c != '"' && c != '\\' ? c : '_').ToArray());
+    public static string MimeOf(string name) => Path.GetExtension(name).ToLowerInvariant() switch
+    {
+        ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".gif" => "image/gif", ".webp" => "image/webp",
+        ".mp4" => "video/mp4", ".mp3" => "audio/mpeg", ".pdf" => "application/pdf", ".txt" => "text/plain; charset=utf-8",
+        ".zip" => "application/zip", _ => "application/octet-stream"
+    };
+    static string Reason(int s) => s switch { 200 => "OK", 204 => "No Content", 400 => "Bad Request", 403 => "Forbidden", 404 => "Not Found", 409 => "Conflict", 410 => "Gone", 413 => "Payload Too Large", 500 => "Internal Server Error", _ => "OK" };
+}
+
+/// <summary>아주 작은 HTTP/1.1 서버 (TcpListener, IPv4 + IPv6). 외부 라이브러리 · 관리자 권한 없이 Windows · Linux 에서 동작</summary>
+public sealed class MiniHttp : IDisposable
+{
+    TcpListener _l;
+    readonly Func<Req, Res, Task> _handler;
+    readonly CancellationTokenSource _cts = new();
+    public int Port { get; private set; }
+    public event Action<string> Log;
+
+    public MiniHttp(Func<Req, Res, Task> handler) { _handler = handler; }
+
+    /// <summary>port 가 쓰이고 있으면 다음 번호로 (최대 +20)</summary>
+    public int Start(int port)
+    {
+        for (int p = port; p < port + 20; p++)
+        {
+            try
+            {
+                var l = new TcpListener(IPAddress.IPv6Any, p);
+                try { l.Server.DualMode = true; } catch { l = new TcpListener(IPAddress.Any, p); }
+                l.Start(64);
+                _l = l; Port = p;
+                _ = Task.Run(AcceptLoop);
+                return p;
+            }
+            catch (SocketException) { }
+        }
+        throw new InvalidOperationException($"포트 {port}~{port + 19} 를 열 수 없습니다");
+    }
+
+    async Task AcceptLoop()
+    {
+        while (!_cts.IsCancellationRequested)
+        {
+            TcpClient c;
+            try { c = await _l.AcceptTcpClientAsync(_cts.Token); } catch { break; }
+            _ = Task.Run(() => Serve(c));
+        }
+    }
+
+    async Task Serve(TcpClient c)
+    {
+        using (c)
+        {
+            c.NoDelay = true;
+            var ns = c.GetStream();
+            var res = new Res(ns);
+            try
+            {
+                var req = await ReadHead(ns);
+                if (req == null) return;
+                req.Remote = (c.Client.RemoteEndPoint as IPEndPoint)?.Address is { } a && a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : (c.Client.RemoteEndPoint as IPEndPoint)?.Address;
+                req.Body = new Limited(ns, Math.Max(0, req.Length));
+                if (req.Method == "OPTIONS") { await res.Send(204, "text/plain", Array.Empty<byte>()); return; }
+                await _handler(req, res);
+                if (!res.Sent) await res.Text(404, "not found");
+            }
+            catch (Exception ex)
+            {
+                Log?.Invoke("http: " + ex.Message);
+                if (!res.Sent) try { await res.Text(500, ex.Message); } catch { }
+            }
+            try { await ns.FlushAsync(); c.Client.Shutdown(SocketShutdown.Send); } catch { }
+        }
+    }
+
+    static async Task<Req> ReadHead(Stream s)
+    {
+        var buf = new List<byte>(1024);
+        var one = new byte[1];
+        while (buf.Count < 32768)
+        {
+            int n = await s.ReadAsync(one);
+            if (n == 0) return null;
+            buf.Add(one[0]);
+            int k = buf.Count;
+            if (k >= 4 && buf[k - 1] == '\n' && buf[k - 2] == '\r' && buf[k - 3] == '\n' && buf[k - 4] == '\r') break;
+        }
+        var lines = Encoding.UTF8.GetString(buf.ToArray()).Split("\r\n");
+        var first = lines[0].Split(' ');
+        if (first.Length < 2) return null;
+        var r = new Req { Method = first[0].ToUpperInvariant() };
+        string target = first[1];
+        int q = target.IndexOf('?');
+        r.Path = Uri.UnescapeDataString(q < 0 ? target : target[..q]);
+        if (q >= 0)
+        {
+            r.RawQuery = target[(q + 1)..];
+            foreach (var kv in r.RawQuery.Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                int e = kv.IndexOf('=');
+                string k = Uri.UnescapeDataString((e < 0 ? kv : kv[..e]).Replace('+', ' '));
+                string v = e < 0 ? "" : Uri.UnescapeDataString(kv[(e + 1)..].Replace('+', ' '));
+                r.Query[k] = v;
+            }
+        }
+        foreach (var l in lines.Skip(1))
+        {
+            int c = l.IndexOf(':');
+            if (c > 0) r.Headers[l[..c].Trim()] = l[(c + 1)..].Trim();
+        }
+        if (r.Headers.TryGetValue("Content-Length", out var cl) && long.TryParse(cl, out var len)) r.Length = len;
+        if (r.Headers.TryGetValue("Expect", out var ex) && ex.Equals("100-continue", StringComparison.OrdinalIgnoreCase))
+            await s.WriteAsync("HTTP/1.1 100 Continue\r\n\r\n"u8.ToArray());
+        return r;
+    }
+
+    public void Dispose() { _cts.Cancel(); try { _l?.Stop(); } catch { } }
+
+    /// <summary>본문 길이만큼만 읽는 스트림</summary>
+    sealed class Limited : Stream
+    {
+        readonly Stream _s; long _left;
+        public Limited(Stream s, long len) { _s = s; _left = len; }
+        public override int Read(byte[] b, int o, int c) => ReadAsync(b, o, c).GetAwaiter().GetResult();
+        public override async ValueTask<int> ReadAsync(Memory<byte> m, CancellationToken ct = default)
+        {
+            if (_left <= 0) return 0;
+            int n = await _s.ReadAsync(m[..(int)Math.Min(m.Length, _left)], ct);
+            _left -= n; return n;
+        }
+        public override Task<int> ReadAsync(byte[] b, int o, int c, CancellationToken ct) => ReadAsync(b.AsMemory(o, c), ct).AsTask();
+        public override bool CanRead => true; public override bool CanSeek => false; public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException(); public override long Position { get => 0; set { } }
+        public override void Flush() { } public override long Seek(long o, SeekOrigin s) => throw new NotSupportedException();
+        public override void SetLength(long v) { } public override void Write(byte[] b, int o, int c) => throw new NotSupportedException();
+    }
+}

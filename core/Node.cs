@@ -1,0 +1,265 @@
+using System.Net;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+
+namespace ShareNow;
+
+public enum XferState { Asking, Receiving, Done, Rejected, Failed }
+
+/// <summary>받는 묶음 (보내는 쪽의 /api/ask 하나)</summary>
+public sealed class Incoming
+{
+    public string Token = Node.NewToken(16);
+    public string FromId, FromName, FromOs;
+    public IPAddress FromIp;
+    public bool Trusted, Browser;
+    public List<InFile> Files = new();
+    public string Text;
+    public XferState State;
+    public long Total => Files.Sum(f => f.Size);
+    public long Received => Files.Sum(f => f.Got);
+    public DateTime Started = DateTime.Now;
+    public string Error;
+    public string Title => Files.Count == 1 ? Files[0].Name : $"{Files.Count}개 파일";
+}
+public sealed class InFile { public string Name; public long Size, Got; public string SavedPath; public bool Done; }
+
+/// <summary>공유 링크 (QR · 링크로 받는 쪽은 브라우저만 있으면 됨)</summary>
+public sealed class Share
+{
+    public string Token = Node.NewToken(10);
+    public List<string> Files = new();
+    public string Text;
+    public DateTime Expires;
+    public int Downloads;
+    public string Title => Text != null && Files.Count == 0 ? "텍스트" : Files.Count == 1 ? Path.GetFileName(Files[0]) : $"{Files.Count}개 파일";
+}
+
+public sealed class TextMsg { public string FromId, FromName; public string Text; public bool Clip; public DateTime Time = DateTime.Now; }
+
+/// <summary>LAN 노드: HTTP 서버 + 찾기. PC 앱 · CLI · 데몬이 함께 씀</summary>
+public sealed class Node : IDisposable
+{
+    public readonly Settings S;
+    public readonly Discovery Disc;
+    MiniHttp _http;
+    public int Port => _http?.Port ?? S.Port;
+    readonly Dictionary<string, Incoming> _in = new();
+    readonly Dictionary<string, Share> _shares = new();
+    public readonly List<TextMsg> Inbox = new();
+    readonly object _lock = new();
+
+    /// <summary>모르는 기기에서 온 파일을 받을지 (UI · 콘솔이 정함). null 이면 거절</summary>
+    public Func<Incoming, Task<bool>> Ask;
+    public event Action<Incoming> InChanged;
+    public event Action<TextMsg> TextReceived;
+    public event Action<TrustedPeer> Paired;
+    public event Action<string> Log;
+
+    public Node(Settings s) { S = s; Disc = new Discovery(s); }
+
+    public void Start()
+    {
+        _http = new MiniHttp(Handle);
+        _http.Log += m => Log?.Invoke(m);
+        int p = _http.Start(S.Port);
+        Disc.Start(p);
+        Log?.Invoke($"ShareNow {Settings.Version} · {S.Name} · 포트 {p}");
+    }
+
+    public void Dispose() { _http?.Dispose(); Disc.Dispose(); }
+
+    public static string NewToken(int bytes) => Convert.ToBase64String(RandomNumberGenerator.GetBytes(bytes)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    public IEnumerable<string> Urls(string path = "/") => Net.LocalAddresses().Select(ip => $"http://{Net.HostPort(ip, Port)}{path}");
+    public string MainUrl(string path = "/") => Urls(path).FirstOrDefault() ?? $"http://127.0.0.1:{Port}{path}";
+
+    // ── 공유 링크 ──
+    public Share CreateShare(IEnumerable<string> files, string text, TimeSpan life)
+    {
+        var sh = new Share { Files = files?.Where(File.Exists).Select(Path.GetFullPath).ToList() ?? new(), Text = text, Expires = DateTime.Now + life };
+        lock (_lock) _shares[sh.Token] = sh;
+        return sh;
+    }
+    public List<Share> Shares { get { lock (_lock) { Prune(); return _shares.Values.ToList(); } } }
+    public void StopShare(string token) { lock (_lock) _shares.Remove(token); }
+    void Prune() { foreach (var k in _shares.Where(x => x.Value.Expires < DateTime.Now).Select(x => x.Key).ToList()) _shares.Remove(k); }
+    Share GetShare(string t) { lock (_lock) { Prune(); return t != null && _shares.TryGetValue(t, out var s) ? s : null; } }
+
+    public List<Incoming> Transfers { get { lock (_lock) return _in.Values.OrderByDescending(x => x.Started).ToList(); } }
+
+    // ── PIN 짝짓기 (받는 쪽이 보여 주는 6자리, 10분) ──
+    string _pin; DateTime _pinUntil; int _pinFails; DateTime _pinFailWindow;
+    public string CurrentPin(bool renew = false)
+    {
+        lock (_lock)
+        {
+            if (renew || _pin == null || DateTime.Now > _pinUntil) { _pin = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6"); _pinUntil = DateTime.Now.AddMinutes(10); }
+            return _pin;
+        }
+    }
+
+    TrustedPeer TrustedFrom(Req r, string id)
+    {
+        string key = r.H("X-ShareNow-Key");
+        if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(key)) return null;
+        var t = S.Trusted.FirstOrDefault(x => x.Id == id);
+        return t != null && CryptographicOperations.FixedTimeEquals(System.Text.Encoding.UTF8.GetBytes(t.Key), System.Text.Encoding.UTF8.GetBytes(key)) ? t : null;
+    }
+
+    static string Web(string name)
+    {
+        using var s = typeof(Node).Assembly.GetManifestResourceStream("web/" + name);
+        using var r = new StreamReader(s);
+        return r.ReadToEnd();
+    }
+    static string _nodeHtml, _shareHtml;
+
+    async Task Handle(Req r, Res w)
+    {
+        string p = r.Path;
+        if (r.Method == "GET" && (p == "/" || p == "/index.html"))
+        { await w.Html((_nodeHtml ??= Web("node.html")).Replace("{{NAME}}", WebUtility.HtmlEncode(S.Name))); return; }
+        if (r.Method == "GET" && p == "/api/info")
+        { await w.Json(new JsonObject { ["app"] = "ShareNow", ["id"] = S.Id, ["name"] = S.Name, ["os"] = Net.OsName, ["ver"] = Settings.Version, ["port"] = Port }); return; }
+
+        if (p.StartsWith("/s/"))
+        {
+            var parts = p[3..].Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var sh = GetShare(parts.ElementAtOrDefault(0));
+            if (sh == null) { await w.Text(410, "이 공유 링크는 끝났습니다 · This share has ended."); return; }
+            if (parts.Length == 1) { await w.Html((_shareHtml ??= Web("share.html")).Replace("{{NAME}}", WebUtility.HtmlEncode(S.Name))); return; }
+            if (parts[1] == "info")
+            {
+                await w.Json(new JsonObject
+                {
+                    ["from"] = S.Name, ["text"] = sh.Text, ["expires"] = sh.Expires.ToUniversalTime().ToString("o"),
+                    ["files"] = new JsonArray(sh.Files.Select((f, i) => (JsonNode)new JsonObject { ["i"] = i, ["name"] = Path.GetFileName(f), ["size"] = File.Exists(f) ? new FileInfo(f).Length : -1 }).ToArray())
+                });
+                return;
+            }
+            if (int.TryParse(parts[1], out int idx) && idx >= 0 && idx < sh.Files.Count && File.Exists(sh.Files[idx]))
+            { sh.Downloads++; await w.File(sh.Files[idx], Path.GetFileName(sh.Files[idx])); return; }
+            await w.Text(404, "not found"); return;
+        }
+
+        if (r.Method == "POST" && p == "/api/ask") { await HandleAsk(r, w); return; }
+        if (r.Method == "PUT" && p == "/api/upload") { await HandleUpload(r, w); return; }
+        if (r.Method == "POST" && p == "/api/text")
+        {
+            var o = JsonNode.Parse(await r.TextAsync(1 << 20)) as JsonObject;
+            string fid = (string)o?["from"]?["id"];
+            var tp = TrustedFrom(r, fid);
+            var m = new TextMsg { FromId = fid, FromName = tp?.Name ?? (string)o?["from"]?["name"] ?? r.Remote?.ToString(), Text = (string)o?["text"] ?? "", Clip = (bool?)o?["clip"] == true && tp != null && S.ClipSync };
+            if (m.Text.Length == 0) { await w.Json(new JsonObject { ["ok"] = false }, 400); return; }
+            lock (_lock) { Inbox.Insert(0, m); if (Inbox.Count > 200) Inbox.RemoveAt(Inbox.Count - 1); }
+            TextReceived?.Invoke(m);
+            await w.Json(new JsonObject { ["ok"] = true }); return;
+        }
+        if (r.Method == "POST" && p == "/api/pair")
+        {
+            var o = JsonNode.Parse(await r.TextAsync(1 << 16)) as JsonObject;
+            string pin = (string)o?["pin"], id = (string)o?["from"]?["id"], name = (string)o?["from"]?["name"];
+            bool ok;
+            lock (_lock)
+            {
+                if (DateTime.Now > _pinFailWindow) { _pinFails = 0; _pinFailWindow = DateTime.Now.AddMinutes(10); }
+                ok = _pinFails < 5 && _pin != null && DateTime.Now < _pinUntil && pin == _pin && !string.IsNullOrEmpty(id);
+                if (!ok) _pinFails++; else _pin = null;
+            }
+            if (!ok) { await w.Json(new JsonObject { ["ok"] = false, ["error"] = "PIN 이 맞지 않습니다" }, 403); return; }
+            string key = NewToken(24);
+            var tp = new TrustedPeer(id, name ?? id, key, r.Remote?.ToString());
+            S.Trusted.RemoveAll(x => x.Id == id); S.Trusted.Add(tp); S.Save();
+            Paired?.Invoke(tp);
+            await w.Json(new JsonObject { ["ok"] = true, ["key"] = key, ["id"] = S.Id, ["name"] = S.Name }); return;
+        }
+        // 이 기기 안에서만 (CLI ↔ 데몬)
+        if (p.StartsWith("/api/local/"))
+        {
+            if (r.Remote == null || !IPAddress.IsLoopback(r.Remote)) { await w.Text(403, "local only"); return; }
+            if (p == "/api/local/peers")
+            {
+                await w.Json(new JsonArray(Disc.Peers.Select(x => (JsonNode)new JsonObject { ["id"] = x.Id, ["name"] = x.Name, ["os"] = x.Os, ["addr"] = x.Addr, ["port"] = x.Port, ["manual"] = x.Manual }).ToArray()));
+                return;
+            }
+            if (p == "/api/local/pin") { await w.Json(new JsonObject { ["pin"] = CurrentPin(r.Q("renew") == "1"), ["name"] = S.Name }); return; }
+            if (p == "/api/local/reload") { var n = Settings.Load(); S.Trusted = n.Trusted; S.AutoAccept = n.AutoAccept; S.SaveDir = n.SaveDir; S.ClipSync = n.ClipSync; await w.Json(new JsonObject { ["ok"] = true }); return; }
+        }
+        await w.Text(404, "not found");
+    }
+
+    async Task HandleAsk(Req r, Res w)
+    {
+        var o = JsonNode.Parse(await r.TextAsync(1 << 20)) as JsonObject;
+        var files = (o?["files"] as JsonArray)?.OfType<JsonObject>().ToList() ?? new();
+        if (files.Count == 0 || files.Count > 5000) { await w.Json(new JsonObject { ["ok"] = false, ["error"] = "파일이 없습니다" }, 400); return; }
+        string fid = (string)o["from"]?["id"];
+        var tp = TrustedFrom(r, fid);
+        var inc = new Incoming
+        {
+            FromId = fid, FromName = tp?.Name ?? (string)o["from"]?["name"] ?? r.Remote?.ToString(), FromOs = (string)o["from"]?["os"],
+            FromIp = r.Remote, Trusted = tp != null, Browser = (bool?)o["from"]?["browser"] == true,
+            Files = files.Select(f => new InFile { Name = Net.SafeName((string)f["name"]), Size = Math.Max(0, (long?)f["size"] ?? 0) }).ToList()
+        };
+        lock (_lock) _in[inc.Token] = inc;
+        InChanged?.Invoke(inc);
+        bool ok = inc.Trusted || S.AutoAccept;
+        if (!ok && Ask != null)
+        {
+            var t = Ask(inc);
+            ok = await Task.WhenAny(t, Task.Delay(TimeSpan.FromSeconds(90))) == t && t.Result;
+        }
+        if (!ok) { inc.State = XferState.Rejected; InChanged?.Invoke(inc); await w.Json(new JsonObject { ["ok"] = false, ["error"] = "받는 쪽에서 거절했습니다" }, 403); return; }
+        try
+        {
+            var dir = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(S.SaveDir)));
+            if (dir.AvailableFreeSpace < inc.Total + (64 << 20)) { inc.State = XferState.Failed; inc.Error = "받는 쪽 저장 공간이 부족합니다"; InChanged?.Invoke(inc); await w.Json(new JsonObject { ["ok"] = false, ["error"] = inc.Error }, 413); return; }
+        }
+        catch { }
+        inc.State = XferState.Receiving; InChanged?.Invoke(inc);
+        await w.Json(new JsonObject { ["ok"] = true, ["token"] = inc.Token });
+    }
+
+    async Task HandleUpload(Req r, Res w)
+    {
+        Incoming inc; lock (_lock) _in.TryGetValue(r.Q("t") ?? "", out inc);
+        if (inc == null || inc.State != XferState.Receiving || !int.TryParse(r.Q("i"), out int i) || i < 0 || i >= inc.Files.Count || inc.Files[i].Done)
+        { await w.Json(new JsonObject { ["ok"] = false, ["error"] = "잘못된 요청" }, 400); return; }
+        var f = inc.Files[i];
+        if (r.Length > f.Size + 1) { await w.Json(new JsonObject { ["ok"] = false, ["error"] = "크기가 다릅니다" }, 400); return; }
+        Directory.CreateDirectory(S.SaveDir);
+        string path; lock (_lock) { path = Net.UniquePath(S.SaveDir, f.Name); File.WriteAllBytes(path + ".part", Array.Empty<byte>()); }
+        string part = path + ".part";
+        try
+        {
+            await using (var fs = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, true))
+            {
+                var buf = new byte[1 << 16]; int n; long last = 0; var sw = System.Diagnostics.Stopwatch.StartNew();
+                while ((n = await r.Body.ReadAsync(buf)) > 0)
+                {
+                    await fs.WriteAsync(buf.AsMemory(0, n));
+                    f.Got += n;
+                    if (f.Got > f.Size) throw new InvalidDataException("크기 초과");
+                    if (sw.ElapsedMilliseconds - last > 250) { last = sw.ElapsedMilliseconds; InChanged?.Invoke(inc); }
+                }
+            }
+            if (f.Got != f.Size) throw new IOException("전송이 끊겼습니다");
+            File.Move(part, path);
+            f.SavedPath = path; f.Done = true;
+            if (inc.Files.All(x => x.Done)) inc.State = XferState.Done;
+            InChanged?.Invoke(inc);
+            await w.Json(new JsonObject { ["ok"] = true });
+        }
+        catch (Exception ex)
+        {
+            try { File.Delete(part); } catch { }
+            f.Got = 0; inc.Error = ex.Message;
+            InChanged?.Invoke(inc);
+            if (!w.Sent) await w.Json(new JsonObject { ["ok"] = false, ["error"] = ex.Message }, 500);
+        }
+    }
+
+    public void Forget(Incoming inc) { lock (_lock) _in.Remove(inc.Token); }
+}

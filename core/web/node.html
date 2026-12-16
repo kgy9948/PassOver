@@ -1,0 +1,73 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ShareNow · {{NAME}}</title><style>:root{--bg:#0f1115;--card:#181b22;--line:#2a2f3a;--tx:#e9ecf2;--tx2:#9aa3b2;--ac:#3b82f6;--ac2:#22c3a6;--bad:#ef4444}
+:root[data-theme=light]{--bg:#f5f7fb;--card:#fff;--line:#e3e7ef;--tx:#171a21;--tx2:#5d6675;--ac:#2563eb;--ac2:#0d9f86}
+@media (prefers-color-scheme:light){:root:not([data-theme=dark]){--bg:#f5f7fb;--card:#fff;--line:#e3e7ef;--tx:#171a21;--tx2:#5d6675;--ac:#2563eb;--ac2:#0d9f86}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.55 system-ui,-apple-system,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo",sans-serif}
+main{max-width:620px;margin:0 auto;padding:22px 16px 60px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.logo{width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,var(--ac),var(--ac2));display:grid;place-items:center;color:#fff;font-weight:800;font-size:20px;box-shadow:0 6px 18px #3b82f640}
+h1{font-size:19px;margin:0}.sub{color:var(--tx2);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin:12px 0}
+.drop{border:2px dashed var(--line);border-radius:14px;padding:28px 14px;text-align:center;color:var(--tx2);cursor:pointer;transition:.15s}
+.drop.on,.drop:hover{border-color:var(--ac);color:var(--tx);background:#3b82f610}
+button,.btn{appearance:none;border:0;border-radius:10px;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer;background:var(--ac);color:#fff;text-decoration:none;display:inline-block}
+button.ghost,.btn.ghost{background:transparent;color:var(--tx);border:1px solid var(--line)}
+button:disabled{opacity:.5;cursor:default}
+textarea{width:100%;min-height:90px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--tx);padding:10px;font:inherit;resize:vertical}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1}
+.file{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}.file:first-child{border-top:0}
+.file .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.file .s{color:var(--tx2);font-size:13px}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:10px}.bar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ac),var(--ac2));transition:width .2s}
+.msg{font-size:14px;color:var(--tx2);margin-top:8px}.msg.bad{color:var(--bad)}.msg.ok{color:var(--ac2)}
+.top{margin-left:auto}.top button{padding:6px 10px;font-size:13px}
+footer{color:var(--tx2);font-size:12px;text-align:center;margin-top:24px}footer a{color:var(--tx2)}
+[lang-en]{display:none}html[lang=en] [lang-en]{display:revert}html[lang=en] [lang-ko]{display:none}
+</style><script>(function(){var t=localStorage.getItem('sn-theme')||'auto';if(t!='auto')document.documentElement.dataset.theme=t;
+document.documentElement.lang=(navigator.language||'ko').startsWith('ko')?'ko':'en'})();
+function themeToggle(b){var o=['auto','light','dark'],t=localStorage.getItem('sn-theme')||'auto';t=o[(o.indexOf(t)+1)%3];localStorage.setItem('sn-theme',t);
+if(t=='auto')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=t;b.textContent={auto:'◐',light:'☀',dark:'☾'}[t]}
+function size(b){return b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':b<1073741824?(b/1048576).toFixed(1)+' MB':(b/1073741824).toFixed(2)+' GB'}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+var KO=document.documentElement.lang=='ko';function L(k,e){return KO?k:e}
+</script></head><body><main>
+<header><div class="logo">⇄</div><div><h1><span lang-ko>{{NAME}} 로 보내기</span><span lang-en>Send to {{NAME}}</span></h1>
+<div class="sub"><span lang-ko>설치 없이 브라우저에서 · 같은 Wi-Fi</span><span lang-en>Right from your browser · same Wi-Fi</span></div></div>
+<div class="top"><button class="ghost" onclick="themeToggle(this)">◐</button></div></header>
+
+<div class="card"><div class="drop" id="drop"><div style="font-size:30px">📤</div>
+<b lang-ko>파일을 끌어다 놓거나 눌러서 고르세요</b><b lang-en>Drop files here or tap to choose</b>
+<div class="sub" lang-ko>사진 · 동영상 · 문서, 여러 개도 됩니다</div><div class="sub" lang-en>Photos, videos, documents, several at once</div></div>
+<input type="file" id="pick" multiple hidden>
+<div id="list"></div><div class="bar" id="barw" hidden><i id="bar"></i></div><div class="msg" id="msg"></div></div>
+
+<div class="card"><b lang-ko>글 · 링크 보내기</b><b lang-en>Send text or a link</b>
+<textarea id="txt" placeholder="…"></textarea><div class="row" style="margin-top:8px"><span class="grow"></span>
+<button class="ghost" onclick="pasteIn()"><span lang-ko>붙여넣기</span><span lang-en>Paste</span></button>
+<button onclick="sendText()"><span lang-ko>보내기</span><span lang-en>Send</span></button></div><div class="msg" id="tmsg"></div></div>
+
+<footer><span lang-ko>인터넷 너머로 보내려면</span><span lang-en>Sending over the internet?</span> <a href="https://kgy9948.github.io/ShareNow/app/" target="_blank" rel="noopener">ShareNow Web</a> · ShareNow</footer>
+</main><script>
+var dev=(function(){var u=navigator.userAgent;return /iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?'Android':/Mac/.test(u)?'Mac':/Windows/.test(u)?'Windows PC':/Linux/.test(u)?'Linux':'Browser'})();
+var from={name:dev+' (browser)',browser:true};
+var drop=document.getElementById('drop'),pick=document.getElementById('pick'),msg=document.getElementById('msg'),bar=document.getElementById('bar');
+drop.onclick=()=>pick.click();pick.onchange=()=>send([...pick.files]);
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('on')};drop.ondragleave=()=>drop.classList.remove('on');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('on');send([...e.dataTransfer.files])};
+function setMsg(t,c){msg.textContent=t;msg.className='msg '+(c||'')}
+async function send(files){if(!files.length)return;
+ document.getElementById('list').innerHTML=files.map(f=>'<div class="file"><span class="n">'+esc(f.name)+'</span><span class="s">'+size(f.size)+'</span></div>').join('');
+ setMsg(L('받는 쪽의 수락을 기다리는 중…','Waiting for the other side to accept…'));document.getElementById('barw').hidden=false;bar.style.width='0';
+ try{var r=await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:from,files:files.map(f=>({name:f.name,size:f.size}))})});
+  var j=await r.json();if(!j.ok)throw new Error(j.error||r.status);
+  var total=files.reduce((a,f)=>a+f.size,0),done=0;
+  for(var i=0;i<files.length;i++){await put(j.token,i,files[i],n=>{bar.style.width=(total?(done+n)/total*100:100)+'%';setMsg(L('보내는 중','Sending')+' '+files[i].name+' · '+size(done+n)+' / '+size(total))});done+=files[i].size}
+  bar.style.width='100%';setMsg(L('다 보냈습니다 ✓','All sent ✓'),'ok');pick.value='';
+ }catch(e){setMsg(L('보내지 못했습니다: ','Could not send: ')+e.message,'bad')}}
+function put(t,i,f,p){return new Promise((ok,no)=>{var x=new XMLHttpRequest();x.open('PUT','/api/upload?t='+encodeURIComponent(t)+'&i='+i);
+ x.upload.onprogress=e=>p(e.loaded);x.onload=()=>{try{var j=JSON.parse(x.responseText);j.ok?ok():no(new Error(j.error))}catch(e){no(new Error(x.status))}};
+ x.onerror=()=>no(new Error(L('연결이 끊겼습니다','Connection lost')));x.send(f)})}
+async function pasteIn(){try{document.getElementById('txt').value=await navigator.clipboard.readText()}catch(e){document.getElementById('txt').focus()}}
+async function sendText(){var t=document.getElementById('txt').value,m=document.getElementById('tmsg');if(!t.trim())return;
+ try{var r=await fetch('/api/text',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:from,text:t})});var j=await r.json();if(!j.ok)throw new Error(r.status);
+ m.textContent=L('보냈습니다 ✓','Sent ✓');m.className='msg ok';document.getElementById('txt').value=''}catch(e){m.textContent=L('보내지 못했습니다','Could not send');m.className='msg bad'}}
+</script></body></html>
