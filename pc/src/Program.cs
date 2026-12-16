@@ -1,0 +1,75 @@
+// ShareNow (Windows)
+//   ShareNow.exe                 창 열기 (이미 켜져 있으면 그 창을 앞으로)
+//   ShareNow.exe --tray          트레이로만 켜기 (Windows 시작할 때)
+//   ShareNow.exe --send <파일…>  보낼 파일로 올려 두고 창 열기 (탐색기 '보내기' 메뉴)
+//   ShareNow.exe shot <png> <페이지> [light|dark]   (개발용) 창을 그려 저장
+using System.IO.Pipes;
+using System.Text;
+
+namespace ShareNow.App;
+
+static class Program
+{
+    public static string Version => Settings.Version;
+    static string PipeName => "ShareNow-" + Environment.UserName.GetHashCode().ToString("x");
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        if (args.Length >= 2 && args[0] == "shot") return Shot(args);
+        using var mutex = new Mutex(true, @"Local\ShareNow.App", out bool first);
+        if (!first)
+        {
+            // 이미 켜진 ShareNow 에 넘기고 끝
+            try
+            {
+                using var c = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
+                c.Connect(3000);
+                var msg = Encoding.UTF8.GetBytes(string.Join("\n", args.Length == 0 ? new[] { "--show" } : args));
+                c.Write(msg); c.Flush();
+            }
+            catch { }
+            return 0;
+        }
+        ApplicationConfiguration.Initialize();
+        var s = Settings.Load();
+        Pal.Cur = Pal.For(s.Theme);
+        var app = new App(s, args);
+        _ = Task.Run(() => PipeLoop(app));
+        Application.Run(app);
+        return 0;
+    }
+
+    static async Task PipeLoop(App app)
+    {
+        while (true)
+        {
+            try
+            {
+                using var p = new NamedPipeServerStream(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                await p.WaitForConnectionAsync();
+                using var r = new StreamReader(p, Encoding.UTF8);
+                var args = (await r.ReadToEndAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+                app.Post(() => app.HandleArgs(args, true));
+            }
+            catch { await Task.Delay(500); }
+        }
+    }
+
+    static int Shot(string[] args)
+    {
+        ApplicationConfiguration.Initialize();
+        Environment.SetEnvironmentVariable("SHARENOW_HOME", Path.Combine(Path.GetTempPath(), "ShareNow-shot"));
+        var s = Settings.Load(); s.Name = "내 PC"; s.GistToken = ""; s.SaveDir = @"D:\Downloads\ShareNow";
+        Pal.Cur = Pal.For(args.Length > 3 ? args[3] : "light");
+        var app = new App(s, new[] { "--shot" });
+        using var f = new MainForm(app) { StartPosition = FormStartPosition.Manual, Location = new System.Drawing.Point(-4000, -4000), ShowInTaskbar = false };
+        f.Show(); f.ShowPage(args.Length > 2 ? args[2] : "home");
+        for (int i = 0; i < 15; i++) { Application.DoEvents(); Thread.Sleep(100); }
+        using var bmp = new System.Drawing.Bitmap(f.Width, f.Height);
+        f.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, f.Width, f.Height));
+        bmp.Save(args[1], System.Drawing.Imaging.ImageFormat.Png);
+        app.Shutdown();
+        return 0;
+    }
+}
