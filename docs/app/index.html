@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ShareNow Web — 설치 없이 보내고 받기</title>
+<meta name="description" content="설치 없이 브라우저끼리 직접 파일 · 글을 주고받기 (WebRTC, 종단 암호화 신호). 웹 메모 링크 · GitHub Gist 메모.">
+<meta name="theme-color" content="#2563eb">
+<link rel="icon" href="../icon.png">
+<style>
+:root{--bg:#0f1115;--card:#181b22;--card2:#1f232c;--line:#2a2f3a;--tx:#e9ecf2;--tx2:#9aa3b2;--ac:#3b82f6;--ac2:#22c3a6;--bad:#ef4444;--good:#22c55e}
+:root[data-theme=light]{--bg:#f5f7fb;--card:#fff;--card2:#f1f4f9;--line:#e3e7ef;--tx:#171a21;--tx2:#5d6675;--ac:#2563eb;--ac2:#0d9f86}
+@media (prefers-color-scheme:light){:root:not([data-theme=dark]){--bg:#f5f7fb;--card:#fff;--card2:#f1f4f9;--line:#e3e7ef;--tx:#171a21;--tx2:#5d6675;--ac:#2563eb;--ac2:#0d9f86}}
+*{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--tx);font:15px/1.55 system-ui,-apple-system,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo",sans-serif;min-height:100vh}
+main{max-width:720px;margin:0 auto;padding:18px 16px 80px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:10px}
+.logo{width:42px;height:42px;border-radius:13px;background:linear-gradient(135deg,var(--ac),var(--ac2));display:grid;place-items:center;color:#fff;font-weight:800;font-size:21px;box-shadow:0 6px 20px #3b82f640;cursor:pointer}
+h1{font-size:20px;margin:0}h2{font-size:17px;margin:0 0 6px}.sub{color:var(--tx2);font-size:13.5px}
+.top{margin-left:auto;display:flex;gap:6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;margin:12px 0;animation:up .35s ease both}
+@keyframes up{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.big{cursor:pointer;transition:.15s;border:1px solid var(--line);background:var(--card);border-radius:18px;padding:18px}
+.big:hover{border-color:var(--ac);transform:translateY(-2px)}.big .ic{font-size:28px}
+.drop{border:2px dashed var(--line);border-radius:14px;padding:26px 14px;text-align:center;color:var(--tx2);cursor:pointer;transition:.15s;background:var(--card2)}
+.drop.on,.drop:hover{border-color:var(--ac);color:var(--tx)}
+button,.btn{appearance:none;border:0;border-radius:11px;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer;background:var(--ac);color:#fff;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+button.ghost,.btn.ghost{background:transparent;color:var(--tx);border:1px solid var(--line)}button.sm{padding:6px 10px;font-size:13px}
+button:disabled{opacity:.5;cursor:default}
+textarea,input[type=text],input[type=password]{width:100%;border-radius:11px;border:1px solid var(--line);background:var(--bg);color:var(--tx);padding:10px;font:inherit}
+textarea{min-height:110px;resize:vertical}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}.grow{flex:1}
+.item{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}.item:first-child{border-top:0}
+.item .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.item .s{color:var(--tx2);font-size:13px;white-space:nowrap}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:6px}.bar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ac),var(--ac2));transition:width .2s}
+.msg{font-size:14px;color:var(--tx2);margin-top:8px}.bad{color:var(--bad)!important}.ok{color:var(--good)!important}
+.qr{background:#fff;border-radius:14px;padding:10px;display:inline-block;line-height:0}.qr img{width:200px;height:200px;image-rendering:pixelated}
+.link{word-break:break-all;font-family:ui-monospace,Consolas,monospace;font-size:13px;background:var(--card2);padding:8px 10px;border-radius:10px;margin-top:8px}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:4px 10px;border-radius:99px;background:var(--card2);color:var(--tx2)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--tx2)}.dot.on{background:var(--good);box-shadow:0 0 0 0 #22c55e80;animation:pulse 1.6s infinite}
+@keyframes pulse{70%{box-shadow:0 0 0 8px #22c55e00}100%{box-shadow:0 0 0 0 #22c55e00}}
+.hide{display:none!important}
+footer{color:var(--tx2);font-size:12.5px;text-align:center;margin-top:26px}footer a{color:var(--tx2)}
+[lang-en]{display:none}html[lang=en] [lang-en]{display:revert}html[lang=en] [lang-ko]{display:none}
+</style>
+<script src="qrcode.js"></script>
+</head><body><main>
+<header><div class="logo" onclick="goHome()">⇄</div><div><h1>ShareNow Web</h1>
+<div class="sub"><span lang-ko>설치 없이 · 어떤 기기든 · 브라우저끼리 직접</span><span lang-en>No install · any device · browser to browser</span></div></div>
+<div class="top"><button class="ghost sm" onclick="toggleLang()">EN/한</button><button class="ghost sm" id="themeB" onclick="themeToggle()">◐</button></div></header>
+
+<!-- 홈 -->
+<section id="home">
+ <div class="grid">
+  <div class="big" onclick="createRoom()"><div class="ic">📤</div><h2 lang-ko>보내기 · 받기</h2><h2 lang-en>Send &amp; receive</h2>
+   <div class="sub" lang-ko>링크 · QR 을 만들어 상대가 열면 바로 연결됩니다. 다른 망 · 다른 나라여도 됩니다.</div><div class="sub" lang-en>Make a link or QR; the other side opens it and you're connected, on any network.</div></div>
+  <div class="big" onclick="show('memoNew')"><div class="ic">📝</div><h2 lang-ko>웹 메모 링크</h2><h2 lang-en>Web memo link</h2>
+   <div class="sub" lang-ko>글을 링크 안에 담아 공유. 서버에 올라가지 않습니다.</div><div class="sub" lang-en>Put text inside a link. Nothing is uploaded.</div></div>
+  <div class="big" onclick="show('gist');gistLoad()"><div class="ic">☁️</div><h2 lang-ko>GitHub 메모</h2><h2 lang-en>GitHub memos</h2>
+   <div class="sub" lang-ko>내 GitHub 비밀 Gist 에 메모 보관 · 어디서나 열기 (앱과 같은 메모)</div><div class="sub" lang-en>Keep memos in your private GitHub Gist, shared with the apps.</div></div>
+ </div>
+ <div class="card"><b lang-ko>같은 Wi-Fi 의 ShareNow 기기로</b><b lang-en>To a ShareNow device on the same Wi-Fi</b>
+  <div class="sub" lang-ko>그 기기(PC · 폰 · Linux)의 '받기' 화면에 있는 QR 을 찍으면 이 브라우저에서 바로 보낼 수 있습니다. 더 빠르고 인터넷을 쓰지 않습니다.</div>
+  <div class="sub" lang-en>Scan the QR on that device's Receive screen (PC, phone or Linux) to send from this browser. Faster, and no internet needed.</div>
+  <div class="row"><a class="btn ghost" href="../#download"><span lang-ko>앱 · 명령줄 받기</span><span lang-en>Get the apps &amp; CLI</span></a></div></div>
+</section>
+
+<!-- 방 (보내기 · 받기) -->
+<section id="room" class="hide">
+ <div class="card" id="inviteCard"><div class="row" style="margin-top:0"><span class="pill"><span class="dot" id="dot"></span><span id="state"></span></span></div>
+  <div id="invite"><div class="row" style="align-items:flex-start"><div class="qr" id="qr"></div>
+   <div class="grow" style="min-width:220px"><b lang-ko>이 링크를 상대에게</b><b lang-en>Give this link to the other side</b>
+    <div class="sub" lang-ko>QR 을 찍거나 링크를 열면 이 브라우저와 직접 연결됩니다. 여러 명이 열어도 됩니다. 이 창을 닫으면 끝납니다.</div>
+    <div class="sub" lang-en>Scan the QR or open the link to connect straight to this browser. Several people can join. Closing this tab ends it.</div>
+    <div class="link" id="link"></div><div class="row"><button onclick="copy(roomLink(),this)"><span lang-ko>링크 복사</span><span lang-en>Copy link</span></button>
+    <button class="ghost" onclick="shareLink()" id="shareB"><span lang-ko>공유…</span><span lang-en>Share…</span></button></div></div></div></div>
+ </div>
+ <div class="card"><b lang-ko>보내기</b><b lang-en>Send</b>
+  <div class="drop" id="drop" style="margin-top:8px"><div style="font-size:28px">📤</div><b lang-ko>파일을 끌어다 놓거나 눌러서 고르기</b><b lang-en>Drop files or tap to choose</b>
+   <div class="sub" id="dropSub"></div></div><input type="file" id="pick" multiple hidden>
+  <textarea id="txt" style="margin-top:10px;min-height:70px" placeholder="…"></textarea>
+  <div class="row"><span class="grow"></span><button class="ghost" onclick="pasteIn()"><span lang-ko>붙여넣기</span><span lang-en>Paste</span></button><button onclick="sendText()"><span lang-ko>글 보내기</span><span lang-en>Send text</span></button></div>
+  <div id="outList" style="margin-top:6px"></div></div>
+ <div class="card"><b lang-ko>받은 것</b><b lang-en>Received</b><div id="inList"><div class="sub" lang-ko>아직 없습니다</div><div class="sub" lang-en>Nothing yet</div></div></div>
+ <div class="msg" id="roomMsg"></div>
+</section>
+
+<!-- 웹 메모 -->
+<section id="memoNew" class="hide"><div class="card"><h2 lang-ko>웹 메모 링크</h2><h2 lang-en>Web memo link</h2>
+ <div class="sub" lang-ko>글을 압축해 링크의 # 뒤에 담습니다. 서버로 가지 않고, 링크를 가진 사람만 읽습니다 (약 2만 자까지).</div>
+ <div class="sub" lang-en>The text is compressed into the part of the link after #. It never reaches a server; only people with the link can read it (about 20k characters).</div>
+ <textarea id="memoTxt" style="margin-top:10px;min-height:200px"></textarea>
+ <div class="row"><span class="grow"></span><button onclick="makeMemo()"><span lang-ko>링크 만들기</span><span lang-en>Make link</span></button></div>
+ <div id="memoOut" class="hide"><div class="row" style="align-items:flex-start"><div class="qr" id="memoQr"></div><div class="grow"><div class="link" id="memoLink"></div>
+  <div class="row"><button onclick="copy(memoUrl,this)"><span lang-ko>링크 복사</span><span lang-en>Copy link</span></button></div></div></div></div>
+ <div class="msg" id="memoMsg"></div></div></section>
+
+<section id="memoView" class="hide"><div class="card"><h2 lang-ko>받은 메모</h2><h2 lang-en>Memo</h2>
+ <textarea id="memoShow" style="margin-top:8px;min-height:240px" readonly></textarea>
+ <div class="row"><span class="grow"></span><button class="ghost" onclick="editMemo()"><span lang-ko>고쳐서 새 링크</span><span lang-en>Edit as new link</span></button>
+ <button onclick="copy(document.getElementById('memoShow').value,this)"><span lang-ko>복사</span><span lang-en>Copy</span></button></div></div></section>
+
+<!-- GitHub 메모 -->
+<section id="gist" class="hide"><div class="card"><h2 lang-ko>GitHub 메모</h2><h2 lang-en>GitHub memos</h2>
+ <div class="sub" lang-ko>'gist' 권한만 있는 토큰을 넣으세요. 토큰은 이 브라우저(localStorage)에만 저장되고 GitHub 에만 보냅니다.</div>
+ <div class="sub" lang-en>Enter a token with only the 'gist' scope. It stays in this browser (localStorage) and is sent only to GitHub.</div>
+ <div class="row"><input type="password" id="gTok" class="grow" placeholder="ghp_…" style="flex:1;min-width:200px"><button onclick="gistSaveTok()"><span lang-ko>저장</span><span lang-en>Save</span></button>
+ <a class="btn ghost" href="https://github.com/settings/tokens/new?scopes=gist&amp;description=ShareNow" target="_blank" rel="noopener"><span lang-ko>토큰 만들기</span><span lang-en>Create token</span></a></div>
+ <div id="gList" style="margin-top:10px"></div>
+ <textarea id="gTxt" style="margin-top:10px;min-height:160px" placeholder="…"></textarea>
+ <div class="row"><button class="ghost" onclick="gName=null;gTxt.value=''"><span lang-ko>새 메모</span><span lang-en>New</span></button><span class="grow"></span>
+ <button class="ghost" onclick="gistDel()"><span lang-ko>지우기</span><span lang-en>Delete</span></button><button onclick="gistSave()"><span lang-ko>저장</span><span lang-en>Save</span></button></div>
+ <div class="msg" id="gMsg"></div></div></section>
+
+<footer><a href="../">ShareNow</a> · <span lang-ko>파일은 서버를 거치지 않습니다 (WebRTC). 연결 신호만 ntfy.sh 를 거치며 링크 안의 열쇠로 암호화됩니다.</span><span lang-en>Files never touch a server (WebRTC). Only the connection signal passes through ntfy.sh, encrypted with the key inside the link.</span></footer>
+</main>
+<script>
+"use strict";
+// ── 공통 ──
+const $=id=>document.getElementById(id);
+(function(){const t=localStorage.getItem('sn-theme')||'auto';if(t!='auto')document.documentElement.dataset.theme=t;
+ const l=localStorage.getItem('sn-lang')||((navigator.language||'ko').startsWith('ko')?'ko':'en');document.documentElement.lang=l})();
+function themeToggle(){const o=['auto','light','dark'];let t=localStorage.getItem('sn-theme')||'auto';t=o[(o.indexOf(t)+1)%3];localStorage.setItem('sn-theme',t);
+ if(t=='auto')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=t;$('themeB').textContent={auto:'◐',light:'☀',dark:'☾'}[t]}
+function toggleLang(){const l=document.documentElement.lang=='ko'?'en':'ko';localStorage.setItem('sn-lang',l);document.documentElement.lang=l;refreshTexts()}
+const L=(k,e)=>document.documentElement.lang=='ko'?k:e;
+const size=b=>b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':b<1073741824?(b/1048576).toFixed(1)+' MB':(b/1073741824).toFixed(2)+' GB';
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const b64u=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+function unb64u(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
+async function pipe(bytes,stream){return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer())}
+const deflate=b=>pipe(b,new CompressionStream('deflate-raw')),inflate=b=>pipe(b,new DecompressionStream('deflate-raw'));
+function qrInto(el,text){const q=qrcode(0,'L');q.addData(text);q.make();el.innerHTML='<img alt="QR" src="'+q.createDataURL(6,2)+'">'}
+async function copy(t,btn){try{await navigator.clipboard.writeText(t)}catch(e){const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();document.execCommand('copy');a.remove()}
+ if(btn){const o=btn.innerHTML;btn.textContent='✓';setTimeout(()=>btn.innerHTML=o,1200)}}
+function show(id){for(const s of ['home','room','memoNew','memoView','gist'])$(s).classList.toggle('hide',s!=id);window.scrollTo(0,0)}
+function goHome(){if(room&&!confirm(L('연결을 끝낼까요?','End this session?')))return;location.hash='';location.reload()}
+const devName=(()=>{const u=navigator.userAgent;return /iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?'Android':/Mac/.test(u)?'Mac':/Windows/.test(u)?'Windows':/Linux/.test(u)?'Linux':'Browser'})();
+
+// ── 방: WebRTC + ntfy.sh 신호 (AES-GCM, 열쇠는 링크 # 뒤에만) ──
+const NTFY='https://ntfy.sh/',ICE=[{urls:['stun:stun.l.google.com:19302','stun:stun.cloudflare.com:3478']}],CH=64*1024;
+let room=null;const me=b64u(crypto.getRandomValues(new Uint8Array(6)));const peers=new Map();let staged=[],es=null,helloTimer=null;
+const roomLink=()=>location.origin+location.pathname+'#r='+room.rid+'.'+room.k;
+async function seal(o){const iv=crypto.getRandomValues(new Uint8Array(12));const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},room.key,await deflate(new TextEncoder().encode(JSON.stringify(o))));
+ const out=new Uint8Array(12+ct.byteLength);out.set(iv);out.set(new Uint8Array(ct),12);return b64u(out)}
+async function unseal(s){const u=unb64u(s);const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:u.slice(0,12)},room.key,u.slice(12));return JSON.parse(new TextDecoder().decode(await inflate(new Uint8Array(pt))))}
+async function pub(o){o.from=me;try{await fetch(NTFY+'sharenow-'+room.rid,{method:'POST',body:await seal(o)})}catch(e){setState(L('신호 서버에 닿지 못함','Cannot reach the signal server'),false)}}
+function sub(){es=new EventSource(NTFY+'sharenow-'+room.rid+'/sse');
+ es.onmessage=async ev=>{try{const d=JSON.parse(ev.data);if(d.event!='message')return;const m=await unseal(d.message);if(m.from==me||(m.to&&m.to!=me))return;onSignal(m)}catch(e){}};
+ es.onerror=()=>{};return new Promise(r=>{es.onopen=r;setTimeout(r,4000)})}
+async function startRoom(rid,k,creator){
+ room={rid,k,creator,key:await crypto.subtle.importKey('raw',unb64u(k),'AES-GCM',false,['encrypt','decrypt'])};
+ show('room');$('inviteCard').classList.remove('hide');$('invite').classList.toggle('hide',!creator);
+ if(creator){history.replaceState(null,'',location.pathname+'#r='+rid+'.'+k);$('link').textContent=roomLink();qrInto($('qr'),roomLink());if(!navigator.share)$('shareB').classList.add('hide')}
+ setState(L('연결 준비 중…','Getting ready…'),false);
+ await sub();
+ if(creator)setState(L('상대가 링크를 열기를 기다리는 중','Waiting for someone to open the link'),false);
+ else{setState(L('상대와 연결하는 중…','Connecting…'),false);const hi=()=>{if([...peers.values()].some(p=>p.dc&&p.dc.readyState=='open'))return;pub({t:'hello',name:devName})};hi();helloTimer=setInterval(hi,4000)}
+ refreshTexts()}
+async function createRoom(){await startRoom(b64u(crypto.getRandomValues(new Uint8Array(9))),b64u(crypto.getRandomValues(new Uint8Array(16))),true)}
+async function shareLink(){try{await navigator.share({title:'ShareNow',url:roomLink()})}catch(e){}}
+function setState(t,on){$('state').textContent=t;$('dot').classList.toggle('on',!!on)}
+function iceDone(pc,ms){return new Promise(r=>{if(pc.iceGatheringState=='complete')return r();const t=setTimeout(r,ms);pc.addEventListener('icegatheringstatechange',()=>{if(pc.iceGatheringState=='complete'){clearTimeout(t);r()}})})}
+function newPc(id,name){const pc=new RTCPeerConnection({iceServers:ICE});const p={id,name,pc,dc:null};peers.set(id,p);
+ pc.onconnectionstatechange=()=>{if(pc.connectionState=='failed'){$('roomMsg').innerHTML=L('직접 연결에 실패했습니다. 회사 · 학교 망처럼 막힌 곳이면 같은 Wi-Fi 에서 앱의 QR 을 쓰거나 Tailscale 을 켜 보세요.','Direct connection failed. On locked-down networks (work, school), try the app QR on the same Wi-Fi, or Tailscale.');$('roomMsg').className='msg bad'}updState()};return p}
+async function onSignal(m){
+ if(m.t=='hello'&&room.creator){const old=peers.get(m.from);if(old&&old.pc.connectionState!='failed'&&old.pc.connectionState!='closed')return;
+  const p=newPc(m.from,m.name);p.dc=p.pc.createDataChannel('sn',{ordered:true});setupDc(p);await p.pc.setLocalDescription(await p.pc.createOffer());await iceDone(p.pc,3500);
+  pub({t:'offer',to:m.from,sdp:p.pc.localDescription.sdp,name:devName})}
+ else if(m.t=='offer'&&!room.creator){if(peers.has(m.from)&&peers.get(m.from).pc.signalingState!='closed'&&peers.get(m.from).pc.connectionState!='failed')return;
+  const p=newPc(m.from,m.name);p.pc.ondatachannel=e=>{p.dc=e.channel;setupDc(p)};await p.pc.setRemoteDescription({type:'offer',sdp:m.sdp});
+  await p.pc.setLocalDescription(await p.pc.createAnswer());await iceDone(p.pc,3500);pub({t:'answer',to:m.from,sdp:p.pc.localDescription.sdp,name:devName})}
+ else if(m.t=='answer'&&room.creator){const p=peers.get(m.from);if(p&&p.pc.signalingState=='have-local-offer'){p.name=m.name||p.name;await p.pc.setRemoteDescription({type:'answer',sdp:m.sdp})}}}
+function openPeers(){return [...peers.values()].filter(p=>p.dc&&p.dc.readyState=='open')}
+function updState(){const n=openPeers().length;if(n)setState(L(n+'대와 연결됨 · ','Connected to '+n+' · ')+openPeers().map(p=>p.name).join(', '),true);
+ else if(room)setState(room.creator?L('상대가 링크를 열기를 기다리는 중','Waiting for someone to open the link'):L('상대와 연결하는 중…','Connecting…'),false);
+ $('dropSub').textContent=n?L('연결된 기기로 바로 보냅니다','Sends straight to connected devices'):L('연결되면 자동으로 보냅니다','Will send as soon as someone connects')+(staged.length?' · '+staged.length+L('개 대기',' waiting'):'')}
+function setupDc(p){const dc=p.dc;dc.binaryType='arraybuffer';let cur=null;
+ dc.onopen=()=>{updState();$('roomMsg').textContent='';if(staged.length)sendFiles([p],staged)};
+ dc.onclose=()=>updState();
+ dc.onmessage=e=>{if(typeof e.data=='string'){const m=JSON.parse(e.data);
+   if(m.t=='file'){cur={m,parts:[],got:0,row:inRow(m.name,m.size,p.name)}}
+   else if(m.t=='end'&&cur){const blob=new Blob(cur.parts,{type:cur.m.mime||'application/octet-stream'});const url=URL.createObjectURL(blob);
+     cur.row.querySelector('.s').innerHTML='<a class="btn sm" href="'+url+'" download="'+esc(cur.m.name)+'">'+L('저장','Save')+'</a>';cur.row.querySelector('.bar').remove();
+     const a=document.createElement('a');a.href=url;a.download=cur.m.name;document.body.appendChild(a);a.click();a.remove();cur=null}
+   else if(m.t=='text'){textRow(m.text,p.name)}}
+  else if(cur){cur.parts.push(e.data);cur.got+=e.data.byteLength;cur.row.querySelector('i').style.width=(cur.got/Math.max(1,cur.m.size)*100)+'%'}}}
+function clearEmpty(el){const e=el.querySelectorAll(':scope>.sub');e.forEach(x=>x.remove())}
+function inRow(name,sz,from){const el=$('inList');clearEmpty(el);const d=document.createElement('div');d.className='item';d.style.flexWrap='wrap';
+ d.innerHTML='<span class="n">⬇ '+esc(name)+' <span class="sub">· '+esc(from)+' · '+size(sz)+'</span></span><span class="s">…</span><div class="bar" style="flex-basis:100%"><i></i></div>';el.prepend(d);return d}
+function textRow(t,from){const el=$('inList');clearEmpty(el);const d=document.createElement('div');d.className='item';
+ d.innerHTML='<span class="n" title="'+esc(t)+'">✉ '+esc(t)+' <span class="sub">· '+esc(from)+'</span></span>';const b=document.createElement('button');b.className='sm';b.textContent=L('복사','Copy');b.onclick=()=>copy(t,b);d.appendChild(b);el.prepend(d)}
+function outRow(name,sz,to){const d=document.createElement('div');d.className='item';d.style.flexWrap='wrap';
+ d.innerHTML='<span class="n">⬆ '+esc(name)+' <span class="sub">→ '+esc(to)+' · '+size(sz)+'</span></span><span class="s">0%</span><div class="bar" style="flex-basis:100%"><i></i></div>';$('outList').prepend(d);return d}
+function waitBuf(dc){if(dc.bufferedAmount<8*1048576)return Promise.resolve();return new Promise(r=>{dc.bufferedAmountLowThreshold=1048576;dc.onbufferedamountlow=()=>{dc.onbufferedamountlow=null;r()}})}
+async function sendFiles(targets,files){
+ for(const p of targets){for(const f of files){const row=outRow(f.name,f.size,p.name),dc=p.dc;
+  try{dc.send(JSON.stringify({t:'file',name:f.name,size:f.size,mime:f.type}));
+   for(let o=0;o<f.size;o+=CH){await waitBuf(dc);if(dc.readyState!='open')throw new Error('closed');dc.send(await f.slice(o,o+CH).arrayBuffer());
+    const pct=Math.min(100,(o+CH)/f.size*100);row.querySelector('i').style.width=pct+'%';row.querySelector('.s').textContent=Math.floor(pct)+'%'}
+   dc.send(JSON.stringify({t:'end'}));row.querySelector('.s').textContent='✓';row.querySelector('.s').className='s ok';row.querySelector('i').style.width='100%'}
+  catch(e){row.querySelector('.s').textContent=L('끊김','Lost');row.querySelector('.s').className='s bad'}}}}
+function stage(files){files=[...files];if(!files.length)return;const open=openPeers();if(open.length){sendFiles(open,files)}else{staged=staged.concat(files);files.forEach(f=>{const r=outRow(f.name,f.size,L('연결되면','on connect'));r.querySelector('.s').textContent=L('대기','waiting')})}updState()}
+const drop=$('drop'),pick=$('pick');drop.onclick=()=>pick.click();pick.onchange=()=>{stage(pick.files);pick.value=''};
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('on')};drop.ondragleave=()=>drop.classList.remove('on');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('on');stage(e.dataTransfer.files)};
+async function pasteIn(){try{$('txt').value=await navigator.clipboard.readText()}catch(e){$('txt').focus()}}
+function sendText(){const t=$('txt').value;if(!t.trim())return;const o=openPeers();if(!o.length){$('roomMsg').textContent=L('아직 연결된 기기가 없습니다','No one is connected yet');return}
+ o.forEach(p=>p.dc.send(JSON.stringify({t:'text',text:t})));const d=document.createElement('div');d.className='item';d.innerHTML='<span class="n">✉ '+esc(t)+'</span><span class="s ok">✓</span>';$('outList').prepend(d);$('txt').value=''}
+window.addEventListener('beforeunload',e=>{if(room&&openPeers().length){e.preventDefault();e.returnValue=''}});
+
+// ── 웹 메모 ──
+let memoUrl='';
+async function makeMemo(){const t=$('memoTxt').value;if(!t.trim())return;const z=b64u(await deflate(new TextEncoder().encode(t)));memoUrl=location.origin+location.pathname+'#memo='+z;
+ if(memoUrl.length>30000){$('memoMsg').textContent=L('너무 깁니다. GitHub 메모를 쓰세요.','Too long; use GitHub memos.');$('memoMsg').className='msg bad';return}
+ $('memoOut').classList.remove('hide');$('memoLink').textContent=memoUrl;if(memoUrl.length<2300)qrInto($('memoQr'),memoUrl);else $('memoQr').innerHTML='<div class="sub" style="color:#333;padding:8px;line-height:1.4">'+L('QR 로 담기엔 깁니다','Too long for a QR')+'</div>';copy(memoUrl)}
+function editMemo(){$('memoTxt').value=$('memoShow').value;show('memoNew')}
+
+// ── GitHub Gist 메모 (앱과 같은 'ShareNow memos') ──
+const GH='https://api.github.com';let gId=null,gName=null,gMemos=[];const gTxt=$('gTxt');
+$('gTok').value=localStorage.getItem('sn-gist')||'';
+function gistSaveTok(){localStorage.setItem('sn-gist',$('gTok').value.trim());gId=null;gistLoad()}
+async function gh(path,opt={}){const r=await fetch(GH+path,{...opt,headers:{Authorization:'Bearer '+localStorage.getItem('sn-gist'),Accept:'application/vnd.github+json',...(opt.body?{'Content-Type':'application/json'}:{})}});
+ if(!r.ok)throw new Error(r.status==401?L('토큰이 맞지 않습니다','Bad token'):'GitHub '+r.status);return r.status==204?null:r.json()}
+async function gistId(){if(gId)return gId;for(let p=1;p<=10;p++){const a=await gh('/gists?per_page=100&page='+p);if(!a.length)break;const g=a.find(x=>x.description=='ShareNow memos');if(g)return gId=g.id}
+ const c=await gh('/gists',{method:'POST',body:JSON.stringify({description:'ShareNow memos',public:false,files:{'README.md':{content:'ShareNow 클라우드 메모 · ShareNow cloud memos'}}})});return gId=c.id}
+async function gistLoad(){const m=$('gMsg');if(!localStorage.getItem('sn-gist')){m.textContent=L('토큰을 넣으면 메모를 불러옵니다','Enter a token to load memos');return}
+ m.textContent=L('불러오는 중…','Loading…');try{const g=await gh('/gists/'+await gistId());gMemos=Object.entries(g.files).filter(([n])=>n!='README.md').map(([n,f])=>({n,t:f.content||''})).sort((a,b)=>b.n.localeCompare(a.n));
+  $('gList').innerHTML=gMemos.map((x,i)=>'<div class="item" style="cursor:pointer" onclick="gOpen('+i+')"><span class="n">'+esc(x.t.replace(/\s+/g,' ').slice(0,90)||x.n)+'</span><span class="s">'+esc(x.n.replace(/^memo-|\.md$/g,''))+'</span></div>').join('')||'<div class="sub">'+L('메모가 없습니다','No memos')+'</div>';
+  m.textContent=gMemos.length+L('개',' memos');m.className='msg'}catch(e){m.textContent=e.message;m.className='msg bad'}}
+function gOpen(i){gName=gMemos[i].n;gTxt.value=gMemos[i].t}
+function stamp(){const d=new Date(),p=n=>String(n).padStart(2,'0');return 'memo-'+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes())+p(d.getSeconds())+'.md'}
+async function gistSave(){if(!gTxt.value.trim())return;try{gName=gName||stamp();await gh('/gists/'+await gistId(),{method:'PATCH',body:JSON.stringify({files:{[gName]:{content:gTxt.value}}})});await gistLoad();$('gMsg').textContent=L('저장했습니다 ✓','Saved ✓');$('gMsg').className='msg ok'}catch(e){$('gMsg').textContent=e.message;$('gMsg').className='msg bad'}}
+async function gistDel(){if(!gName||!confirm(L('이 메모를 지울까요?','Delete this memo?')))return;try{await gh('/gists/'+await gistId(),{method:'PATCH',body:JSON.stringify({files:{[gName]:null}})});gName=null;gTxt.value='';gistLoad()}catch(e){$('gMsg').textContent=e.message}}
+
+// ── 시작 ──
+function refreshTexts(){$('txt').placeholder=L('보낼 글 · 링크','Text or a link to send');gTxt.placeholder=L('메모','Memo');$('memoTxt').placeholder=L('메모를 쓰세요','Write your memo');if(room)updState()}
+(async function(){if(!window.RTCPeerConnection||!window.CompressionStream){document.querySelector('main').insertAdjacentHTML('afterbegin','<div class="card bad">'+L('이 브라우저는 너무 오래되었습니다. 최신 Chrome · Edge · Safari · Firefox 를 쓰세요.','This browser is too old. Please use a recent Chrome, Edge, Safari or Firefox.')+'</div>')}
+ const h=location.hash.slice(1);refreshTexts();
+ if(h.startsWith('r=')){const [rid,k]=h.slice(2).split('.');if(rid&&k)return startRoom(rid,k,false)}
+ if(h.startsWith('memo=')){try{$('memoShow').value=new TextDecoder().decode(await inflate(unb64u(h.slice(5))));show('memoView')}catch(e){show('home')}return}
+ show('home')})();
+</script></body></html>
