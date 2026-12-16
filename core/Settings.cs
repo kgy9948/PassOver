@@ -22,7 +22,9 @@ public sealed class Settings
     public string Theme = "auto";
     public string Lang = "auto";
 
+    /// <summary>설정 폴더: SHARENOW_HOME › 포터블(exe 옆 portable.txt → exe 옆 data) › %APPDATA%\ShareNow · ~/.config/sharenow</summary>
     public static string Dir => Environment.GetEnvironmentVariable("SHARENOW_HOME") is { Length: > 0 } h ? h
+        : File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.txt")) ? Path.Combine(AppContext.BaseDirectory, "data")
         : OperatingSystem.IsWindows() ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ShareNow")
         : Path.Combine(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } x ? x : Path.Combine(Home, ".config"), "sharenow");
     static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
