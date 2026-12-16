@@ -1,0 +1,365 @@
+package com.namulabs.sharenow
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import io.nayuki.qrcodegen.QrCode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Now 앱 공통 '심플 라이트 · 심플 다크' — 포인트 색만 ShareNow 파랑 */
+private class Pal(val dark: Boolean, val window: Color, val surface: Color, val surface2: Color, val border: Color, val text: Color, val sub: Color, val accent: Color, val selBg: Color, val danger: Color, val good: Color)
+private fun c(rgb: Long) = Color(0xFF000000 or rgb)
+private val Light = Pal(false, c(0xF5F6FA), c(0xFFFFFF), c(0xF0F1F6), c(0xE3E5EC), c(0x15171C), c(0x6A6F7E), c(0x2563EB), c(0xE6EEFD), c(0xDC3545), c(0x2EA043))
+private val Dark = Pal(true, c(0x111215), c(0x1B1C21), c(0x24262D), c(0x2E3038), c(0xECECF1), c(0x9A9CAA), c(0x3B82F6), c(0x1E2638), c(0xFF5D6C), c(0x46D17E))
+private val LP = staticCompositionLocalOf { Dark }
+
+@Composable
+private fun NowCard(title: String? = null, sub: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    val p = LP.current
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = p.surface, border = if (p.dark) null else BorderStroke(1.dp, p.border)) {
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            title?.let { Text(it, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = p.text) }
+            sub?.let { Text(it, fontSize = 13.sp, color = p.sub) }
+            content()
+        }
+    }
+}
+@Composable private fun Sub(t: String) = Text(t, fontSize = 13.sp, color = LP.current.sub)
+@Composable
+private fun Btn(t: String, icon: ImageVector? = null, primary: Boolean = false, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val content: @Composable RowScope.() -> Unit = { icon?.let { Icon(it, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)) }; Text(t, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    if (primary) Button(onClick, modifier, enabled, shape = RoundedCornerShape(11.dp), content = content)
+    else OutlinedButton(onClick, modifier, enabled, shape = RoundedCornerShape(11.dp), border = BorderStroke(1.dp, LP.current.border), content = content)
+}
+@Composable
+private fun QrImage(text: String, size: Int = 220) {
+    val qr = remember(text) { QrCode.encodeText(text, QrCode.Ecc.LOW) }
+    Box(Modifier.size(size.dp).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(10.dp)) {
+        Canvas(Modifier.fillMaxSize()) { val cell = this.size.width / qr.size
+            for (y in 0 until qr.size) for (x in 0 until qr.size) if (qr.getModule(x, y)) drawRect(Color.Black, androidx.compose.ui.geometry.Offset(x * cell, y * cell), androidx.compose.ui.geometry.Size(cell + 0.5f, cell + 0.5f)) }
+    }
+}
+@Composable
+private fun Toggle(title: String, sub: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Text(title, color = LP.current.text); sub?.let { Sub(it) } }
+        Switch(checked, onChange)
+    }
+}
+
+class MainActivity : ComponentActivity() {
+    companion object { var visible = false; val asking = mutableStateOf<Incoming?>(null); val staged = mutableStateListOf<SharedItem>(); val stagedText = mutableStateOf("") }
+    private val perm = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        enableEdgeToEdge(); Store.init(this); NodeService.channels(this)
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            perm.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+        // 앱을 열면 받기도 켬 (같은 Wi-Fi 기기 찾기 · 받기). 알림의 '끄기'로 끔
+        NodeService.start(this)
+        handleShare(intent)
+        setContent {
+            val sys = isSystemInDarkTheme(); var theme by remember { mutableStateOf(Store.theme) }
+            val p = when (theme) { "dark" -> Dark; "light" -> Light; else -> if (sys) Dark else Light }
+            val scheme = if (p.dark) darkColorScheme(primary = p.accent, onPrimary = Color.White, background = p.window, surface = p.window, onSurface = p.text, onBackground = p.text, surfaceVariant = p.surface2, outline = p.border, secondaryContainer = p.selBg)
+                else lightColorScheme(primary = p.accent, onPrimary = Color.White, background = p.window, surface = p.window, onSurface = p.text, onBackground = p.text, surfaceVariant = p.surface2, outline = p.border, secondaryContainer = p.selBg)
+            CompositionLocalProvider(LP provides p) { MaterialTheme(scheme) { App { theme = it; Store.theme = it; Store.save() } } }
+        }
+    }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); handleShare(i) }
+    override fun onResume() { super.onResume(); visible = true; NodeService.hook(this) }
+    override fun onPause() { visible = false; super.onPause() }
+
+    /** 다른 앱의 '공유 → ShareNow' */
+    private fun handleShare(i: Intent?) {
+        i ?: return
+        val uris = when (i.action) {
+            Intent.ACTION_SEND -> listOfNotNull(if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") i.getParcelableExtra(Intent.EXTRA_STREAM))
+            Intent.ACTION_SEND_MULTIPLE -> (if (Build.VERSION.SDK_INT >= 33) i.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") i.getParcelableArrayListExtra(Intent.EXTRA_STREAM)) ?: emptyList()
+            else -> return
+        }
+        staged.clear(); uris.mapNotNull { describe(this, it) }.let { staged.addAll(it) }
+        i.getStringExtra(Intent.EXTRA_TEXT)?.let { if (uris.isEmpty()) stagedText.value = it }
+        tab.intValue = 0
+    }
+}
+private val tab = mutableIntStateOf(0)
+
+@Composable
+private fun App(setTheme: (String) -> Unit) {
+    val p = LP.current
+    Scaffold(containerColor = p.window, bottomBar = {
+        NavigationBar(containerColor = p.surface) {
+            listOf(Triple(L("보내기", "Send"), Icons.Outlined.Send, 0), Triple(L("받기", "Receive"), Icons.Outlined.Download, 1), Triple(L("메모", "Memos"), Icons.Outlined.StickyNote2, 2), Triple(L("설정", "Settings"), Icons.Outlined.Settings, 3))
+                .forEach { (t, ic, i) -> NavigationBarItem(tab.intValue == i, { tab.intValue = i }, { Icon(ic, null) }, label = { Text(t) }) }
+        }
+    }) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(listOf(L("보내기", "Send"), L("받기 · 기기", "Receive & devices"), L("클라우드 메모", "Cloud memos"), L("설정", "Settings"))[tab.intValue], fontSize = 26.sp, fontWeight = FontWeight.Bold, color = p.text, modifier = Modifier.padding(top = 8.dp))
+            when (tab.intValue) { 0 -> SendPage(); 1 -> ReceivePage(); 2 -> MemoPage(); else -> SettingsPage(setTheme) }
+            Spacer(Modifier.height(20.dp))
+        }
+    }
+    AskDialog()
+}
+
+@Composable
+private fun AskDialog() {
+    val inc = MainActivity.asking.value ?: return
+    if (inc.state.value != XState.Asking) { MainActivity.asking.value = null; return }
+    fun done(y: Boolean) { inc.decision.complete(y); MainActivity.asking.value = null }
+    AlertDialog(onDismissRequest = {}, title = { Text(L("${inc.fromName} 이(가) 보내려고 합니다", "${inc.fromName} wants to send")) },
+        text = { Column { inc.files.take(6).forEach { Text("• ${it.name}  ${niceSize(it.size)}", maxLines = 1, overflow = TextOverflow.Ellipsis) }; if (inc.files.size > 6) Text("… +${inc.files.size - 6}"); Spacer(Modifier.height(6.dp)); Sub(L("모두 ${niceSize(inc.total)} · 다운로드/ShareNow 에 저장", "${niceSize(inc.total)} in all · saved to Download/ShareNow")) } },
+        confirmButton = { Button({ done(true) }) { Text(L("받기", "Accept")) } }, dismissButton = { TextButton({ done(false) }) { Text(L("거절", "Decline")) } })
+}
+
+// ───────────── 보내기 ─────────────
+@Composable
+private fun SendPage() {
+    val ctx = LocalContext.current; val p = LP.current; val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf("") }; var prog by remember { mutableFloatStateOf(-1f) }
+    var linkUrl by remember { mutableStateOf<String?>(null) }; var hotspot by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { l -> l.mapNotNull { describe(ctx, it) }.let { MainActivity.staged.addAll(it) } }
+    fun items(): List<SharedItem> = MainActivity.staged.toList().ifEmpty { MainActivity.stagedText.value.takeIf { it.isNotBlank() }?.let { emptyList() } ?: emptyList() }
+    fun sendTo(base: String, id: String?, name: String) {
+        val its = items(); val txt = MainActivity.stagedText.value
+        if (its.isEmpty() && txt.isBlank()) { pick.launch(arrayOf("*/*")); return }
+        scope.launch {
+            status = L("$name 에게 보내는 중… (받는 쪽이 수락해야 합니다)", "Sending to $name… (they need to accept)"); prog = 0f
+            try {
+                withContext(Dispatchers.IO) {
+                    if (txt.isNotBlank()) Client.sendText(base, id, txt)
+                    if (its.isNotEmpty()) Client.sendFiles(ctx, base, id, its) { d, t -> prog = d.toFloat() / maxOf(1L, t) }
+                }
+                status = L("✓ $name 에게 보냈습니다", "✓ Sent to $name"); MainActivity.staged.clear(); MainActivity.stagedText.value = ""
+            } catch (e: Exception) { status = L("보내지 못했습니다: ", "Could not send: ") + (e.message ?: "") }
+            prog = -1f
+        }
+    }
+    fun scan() = GmsBarcodeScanning.getClient(ctx, GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()).startScan()
+        .addOnSuccessListener { bc -> val v = bc.rawValue ?: return@addOnSuccessListener
+            when {
+                v.startsWith("https://kgy9948.github.io/ShareNow") -> ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(v)))
+                v.startsWith("http://") && !v.contains("/s/") -> scope.launch {
+                    val base = Uri.parse(v).let { "http://${it.host}:${if (it.port > 0) it.port else DEFAULT_PORT}" }
+                    try { val o = withContext(Dispatchers.IO) { Client.info(base) }; sendTo(base, o.getString("id"), o.optString("name")) } catch (e: Exception) { status = L("그 기기에 닿지 못했습니다: ", "Cannot reach it: ") + e.message }
+                }
+                else -> ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(v)))
+            } }
+        .addOnFailureListener { status = L("QR 스캐너를 열 수 없습니다 (Google Play 서비스 필요)", "Cannot open the QR scanner (needs Google Play services)") }
+
+    NowCard(L("보낼 것", "What to send")) {
+        if (MainActivity.staged.isEmpty()) Sub(L("다른 앱의 '공유 → ShareNow' 로 오거나, 아래에서 고르세요.", "Come here from another app's Share → ShareNow, or pick below."))
+        MainActivity.staged.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, tint = p.sub, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(f.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = p.text); Sub(niceSize(f.size)); IconButton({ MainActivity.staged.remove(f) }) { Icon(Icons.Outlined.Close, null, tint = p.sub) } } }
+        OutlinedTextField(MainActivity.stagedText.value, { MainActivity.stagedText.value = it }, Modifier.fillMaxWidth(), placeholder = { Text(L("보낼 글 · 링크 (선택)", "Text or link (optional)")) }, maxLines = 5, shape = RoundedCornerShape(11.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Btn(L("파일 고르기", "Choose files"), Icons.Outlined.Add) { pick.launch(arrayOf("*/*")) }
+            Btn(L("클립보드", "Clipboard"), Icons.Outlined.ContentPaste) { ctx.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(ctx)?.let { MainActivity.stagedText.value = it.toString() } }
+        }
+    }
+    if (status.isNotEmpty()) NowCard { Text(status, color = p.text); if (prog >= 0f) LinearProgressIndicator({ prog }, Modifier.fillMaxWidth()) }
+
+    NowCard(L("주변 기기", "Nearby devices"), L("같은 Wi-Fi 의 ShareNow (PC · 폰 · Linux). 누르면 보냅니다.", "ShareNow on this Wi-Fi (PC, phone, Linux). Tap to send.")) {
+        if (Node.peers.isEmpty()) Sub(L("아직 없습니다. 상대 기기에서 ShareNow 를 켜거나, 그 기기의 QR 을 찍으세요.", "None yet. Open ShareNow on the other device, or scan its QR."))
+        Node.peers.forEach { pe -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { sendTo(pe.base, pe.id, pe.name) }.background(p.surface2).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(when (pe.os) { "android", "ios" -> Icons.Outlined.PhoneAndroid; "linux", "macos" -> Icons.Outlined.Terminal; else -> Icons.Outlined.Computer }, null, tint = p.accent)
+            Spacer(Modifier.width(10.dp)); Column(Modifier.weight(1f)) { Text(pe.name, color = p.text, fontWeight = FontWeight.SemiBold); Sub(pe.os + " · " + pe.addr + if (Store.trusted.any { it.id == pe.id }) L(" · 짝지음", " · paired") else "") }
+            Icon(Icons.Outlined.Send, null, tint = p.sub) } }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn(L("QR 찍기", "Scan QR"), Icons.Outlined.QrCodeScanner, primary = true) { scan() }; Btn(L("다시 찾기", "Refresh"), Icons.Outlined.Refresh) { Node.refresh() } }
+    }
+
+    NowCard(L("앱이 없는 기기로", "To devices without the app")) {
+        Grid2(
+            Triple(L("QR · 링크", "QR & link"), Icons.Outlined.QrCode2) { val its = items(); if (its.isEmpty() && MainActivity.stagedText.value.isBlank()) pick.launch(arrayOf("*/*")) else { val s = Node.createShare(its, MainActivity.stagedText.value.ifBlank { null }); linkUrl = (Node.mainUrl() ?: "http://?/").removeSuffix("/") + "/s/" + s.token } },
+            Triple(L("인터넷 (웹)", "Internet (web)"), Icons.Outlined.Public) { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(WEB_URL))) },
+            Triple(L("Wi-Fi 다이렉트", "Wi-Fi Direct"), Icons.Outlined.WifiTethering) { startHotspot(ctx as MainActivity) { hotspot = it; if (it == null) status = L("핫스팟을 켜지 못했습니다. 권한 · 위치 · 모바일 핫스팟 상태를 확인하세요.", "Could not start the hotspot. Check permissions, location and mobile hotspot.") } },
+            Triple(L("블루투스 · 다른 앱", "Bluetooth & other apps"), Icons.Outlined.Bluetooth) {
+                val its = items(); val all = if (its.isEmpty() && MainActivity.stagedText.value.isNotBlank()) null else its
+                val i = if (all == null) Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, MainActivity.stagedText.value)
+                    else if (all.size == 1) Intent(Intent.ACTION_SEND).setType(all[0].mime).putExtra(Intent.EXTRA_STREAM, all[0].uri)
+                    else Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*").putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(all.map { it.uri }))
+                if (all != null && all.isEmpty()) pick.launch(arrayOf("*/*")) else ctx.startActivity(Intent.createChooser(i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+            })
+        hotspot?.let { (ssid, pass) ->
+            Text(L("1. 상대 기기로 이 Wi-Fi QR 을 찍어 연결", "1. Scan this Wi-Fi QR on the other device to join"), fontWeight = FontWeight.SemiBold, color = p.text)
+            QrImage("WIFI:T:WPA;S:${ssid.replace(";", "\\;")};P:${pass.replace(";", "\\;")};;", 200); Sub("$ssid · $pass")
+            val ip = hotspotIp(); if (ip != null) { Text(L("2. 연결되면 이 QR 로 열어 보내기 · 받기", "2. Then open this QR to send or receive"), fontWeight = FontWeight.SemiBold, color = p.text); QrImage("http://$ip:${Node.port}/", 200); Sub("http://$ip:${Node.port}/") }
+        }
+        linkUrl?.let { u ->
+            Text(L("같은 Wi-Fi 에서 이 QR 을 찍거나 링크를 열면 받습니다 (24시간 · 이 폰의 받기가 켜져 있는 동안)", "On the same Wi-Fi, scan or open to download (24 h, while receiving is on)"), color = p.text)
+            QrImage(u); Text(u, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = p.sub)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn(L("링크 복사", "Copy link"), Icons.Outlined.ContentCopy) { copy(ctx, u) }; Btn(L("링크 공유…", "Share link…"), Icons.Outlined.Share) { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, u), null)) } }
+        }
+    }
+}
+
+@Composable
+private fun Grid2(vararg t: Triple<String, ImageVector, () -> Unit>) {
+    val p = LP.current
+    t.toList().chunked(2).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEach { (n, ic, f) ->
+        Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(p.surface2).clickable(onClick = f).padding(14.dp)) {
+            Box(Modifier.size(36.dp).clip(CircleShape).background(p.selBg), contentAlignment = Alignment.Center) { Icon(ic, null, tint = p.accent, modifier = Modifier.size(20.dp)) }
+            Spacer(Modifier.height(8.dp)); Text(n, color = p.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp) } }
+        if (row.size == 1) Spacer(Modifier.weight(1f)) } }
+}
+
+private fun copy(c: android.content.Context, t: String) { c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("ShareNow", t)); if (Build.VERSION.SDK_INT < 33) Toast.makeText(c, L("복사했습니다", "Copied"), Toast.LENGTH_SHORT).show() }
+
+private var hotspotRes: WifiManager.LocalOnlyHotspotReservation? = null
+private fun hotspotIp(): String? = try { java.net.NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && (it.name.startsWith("ap") || it.name.startsWith("swlan") || it.name == "wlan1") }
+    .flatMap { it.inetAddresses.toList() }.filterIsInstance<java.net.Inet4Address>().firstOrNull()?.hostAddress } catch (e: Exception) { null }
+
+/** Wi-Fi 다이렉트: 폰이 로컬 전용 핫스팟(인터넷 없음)을 열고 Wi-Fi QR 을 보여 줌 → 상대가 붙으면 이 폰의 받기 주소로 주고받기 */
+@Suppress("DEPRECATION")
+private fun startHotspot(a: MainActivity, done: (Pair<String, String>?) -> Unit) {
+    val need = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
+    if (ContextCompat.checkSelfPermission(a, need) != PackageManager.PERMISSION_GRANTED) { a.requestPermissions(arrayOf(need), 9); return }
+    hotspotRes?.let { r -> done(ssidOf(r)); return }
+    try {
+        (a.applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as WifiManager).startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
+            override fun onStarted(r: WifiManager.LocalOnlyHotspotReservation) { hotspotRes = r; done(ssidOf(r)) }
+            override fun onFailed(reason: Int) { done(null) }
+        }, null)
+    } catch (e: Exception) { done(null) }
+}
+@Suppress("DEPRECATION")
+private fun ssidOf(r: WifiManager.LocalOnlyHotspotReservation): Pair<String, String> =
+    if (Build.VERSION.SDK_INT >= 30) r.softApConfiguration.let { (it.wifiSsid?.toString()?.trim('"') ?: it.ssid ?: "") to (it.passphrase ?: "") }
+    else r.wifiConfiguration!!.let { (it.SSID ?: "") to (it.preSharedKey ?: "") }
+
+// ───────────── 받기 · 기기 ─────────────
+@Composable
+private fun ReceivePage() {
+    val ctx = LocalContext.current; val p = LP.current; val scope = rememberCoroutineScope()
+    val on = Node.running.value
+    var auto by remember { mutableStateOf(Store.autoAccept) }
+    NowCard(L("이 폰으로 받기", "Receive on this phone"), L("같은 Wi-Fi 의 PC · 폰 · 브라우저가 이 QR 을 찍으면 앱 없이도 이 폰으로 보낼 수 있습니다.", "Devices and browsers on this Wi-Fi can scan this QR to send here, no app needed.")) {
+        Toggle(L("받기 켜기", "Receiving"), L("켜 둔 동안 알림이 하나 떠 있습니다", "Shows one notification while on"), on) { if (it) NodeService.start(ctx) else NodeService.stop(ctx) }
+        val url = Node.mainUrl()
+        if (on && url != null) { QrImage(url); Text(url, fontFamily = FontFamily.Monospace, color = p.text); Btn(L("주소 복사", "Copy address"), Icons.Outlined.ContentCopy) { copy(ctx, url) } }
+        else if (on) Sub(L("Wi-Fi 에 연결되어 있지 않습니다", "Not connected to Wi-Fi"))
+        Toggle(L("모든 기기에서 묻지 않고 받기", "Accept from everyone without asking"), L("끄면 짝지은 기기만 바로 받고, 나머지는 받을지 묻습니다 (권장)", "Off: only paired devices skip the question (recommended)"), auto) { auto = it; Store.autoAccept = it; Store.save() }
+        var name by remember { mutableStateOf(Store.name) }
+        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(L("이 기기 이름", "Device name")) }, singleLine = true, shape = RoundedCornerShape(11.dp),
+            trailingIcon = { TextButton({ Store.name = name.trim().ifEmpty { Build.MODEL }; Store.save(); Node.refresh() }) { Text(L("바꾸기", "Save")) } })
+    }
+    NowCard(L("짝짓기", "Pairing"), L("짝지은 기기끼리는 묻지 않고 바로 받고, 클립보드도 주고받습니다.", "Paired devices send without asking and can share the clipboard.")) {
+        var showPin by remember { mutableStateOf<String?>(null) }
+        Btn(L("이 폰의 PIN 보기 (10분)", "Show this phone's PIN (10 min)"), Icons.Outlined.Lock) { showPin = Node.currentPin(true) }
+        showPin?.let { Text(it.chunked(3).joinToString(" "), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = p.accent, letterSpacing = 4.sp); Sub(L("상대 기기의 '짝짓기'에 이 PIN 을 넣으세요", "Enter this PIN on the other device")) }
+        var addr by remember { mutableStateOf("") }; var pin by remember { mutableStateOf("") }; var msg by remember { mutableStateOf("") }
+        Sub(L("다른 기기와 짝짓기: 그 기기를 고르거나 주소를 넣고, 그 기기에 뜬 PIN 을 넣으세요.", "Pair with another device: pick it or enter its address, then its PIN."))
+        if (Node.peers.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { Node.peers.forEach { pe -> FilterChip(addr == pe.base, { addr = pe.base }, { Text(pe.name) }) } }
+        OutlinedTextField(addr, { addr = it }, Modifier.fillMaxWidth(), label = { Text(L("주소 (예: 192.168.0.5:47290)", "Address (e.g. 192.168.0.5:47290)")) }, singleLine = true, shape = RoundedCornerShape(11.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(pin, { pin = it.filter(Char::isDigit).take(6) }, Modifier.weight(1f), label = { Text("PIN") }, singleLine = true, shape = RoundedCornerShape(11.dp))
+            Btn(L("짝짓기", "Pair"), Icons.Outlined.Link, primary = true) { val b = normBase(addr); scope.launch { msg = try { val t = withContext(Dispatchers.IO) { Client.pair(b, pin) }; pin = ""; L("✓ ${t.name} 와 짝지었습니다", "✓ Paired with ${t.name}") } catch (e: Exception) { L("실패: ", "Failed: ") + e.message } } }
+        }
+        if (msg.isNotEmpty()) Text(msg, color = p.text)
+        Store.trusted.forEach { t -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.VerifiedUser, null, tint = p.good, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(t.name, Modifier.weight(1f), color = p.text); TextButton({ Store.trusted.remove(t); Store.save() }) { Text(L("풀기", "Forget"), color = p.danger) } } }
+    }
+    NowCard(L("다른 망의 기기 (Tailscale 등)", "Devices on other networks (Tailscale etc.)"), L("주소를 넣어 두면 '주변 기기'에 늘 보입니다.", "Saved addresses always show under Nearby devices.")) {
+        var a by remember { mutableStateOf("") }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { OutlinedTextField(a, { a = it }, Modifier.weight(1f), placeholder = { Text("100.64.1.2:47290") }, singleLine = true, shape = RoundedCornerShape(11.dp))
+            Btn(L("추가", "Add"), Icons.Outlined.Add) { if (a.isNotBlank()) { Store.manual += a.trim(); Store.save(); a = ""; Node.refresh() } } }
+        Store.manual.forEach { m -> Row(verticalAlignment = Alignment.CenterVertically) { Text(m, Modifier.weight(1f), color = p.text, fontFamily = FontFamily.Monospace); TextButton({ Store.manual.remove(m); Store.save(); Node.peers.removeAll { it.manual }; Node.refresh() }) { Text(L("빼기", "Remove"), color = p.danger) } } }
+    }
+    NowCard(L("받은 것", "Received")) {
+        if (Node.incoming.isEmpty() && Node.texts.isEmpty()) Sub(L("아직 없습니다. 받은 파일은 다운로드/ShareNow 에 저장됩니다.", "Nothing yet. Files go to Download/ShareNow."))
+        Node.texts.take(20).forEach { m -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Message, null, tint = p.accent, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Column(Modifier.weight(1f)) { Text(m.text, color = p.text, maxLines = 3, overflow = TextOverflow.Ellipsis); Sub(m.fromName) }; IconButton({ copy(ctx, m.text) }) { Icon(Icons.Outlined.ContentCopy, null, tint = p.sub) } } }
+        Node.incoming.take(30).forEach { inc -> Column { Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Download, null, tint = p.accent, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) { Text(inc.files.first().name + if (inc.files.size > 1) L(" 외 ${inc.files.size - 1}개", " +${inc.files.size - 1}") else "", color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Sub(inc.fromName + " · " + niceSize(inc.total) + " · " + when (inc.state.value) { XState.Asking -> L("묻는 중", "asking"); XState.Receiving -> L("받는 중", "receiving"); XState.Done -> L("받음 ✓", "done ✓"); XState.Rejected -> L("거절함", "declined"); XState.Failed -> L("실패 ", "failed ") + (inc.error ?: "") }) }
+            if (inc.state.value == XState.Done && inc.files.size == 1) IconButton({ inc.files[0].uri?.let { u -> try { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, ctx.contentResolver.getType(u)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) } catch (_: Exception) {} } }) { Icon(Icons.Outlined.OpenInNew, null, tint = p.sub) } }
+            if (inc.state.value == XState.Receiving) LinearProgressIndicator({ inc.progress.value }, Modifier.fillMaxWidth()) } }
+        Btn(L("받은 폴더 열기", "Open downloads"), Icons.Outlined.Folder) { try { ctx.startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)) } catch (_: Exception) {} }
+    }
+}
+private fun normBase(a: String): String { val s = a.trim().removeSuffix("/"); val b = if (s.startsWith("http")) s else "http://$s"; return if (Regex(":\\d+$").containsMatchIn(b.substringAfter("://"))) b else "$b:$DEFAULT_PORT" }
+
+// ───────────── 클라우드 메모 ─────────────
+@Composable
+private fun MemoPage() {
+    val ctx = LocalContext.current; val p = LP.current; val scope = rememberCoroutineScope()
+    var token by remember { mutableStateOf(Store.gistToken) }; var memos by remember { mutableStateOf<List<Gist.Memo>>(emptyList()) }
+    var cur by remember { mutableStateOf<String?>(null) }; var text by remember { mutableStateOf("") }; var msg by remember { mutableStateOf("") }
+    fun load() = scope.launch { if (Store.gistToken.isEmpty()) { msg = L("GitHub 토큰을 넣으면 메모를 불러옵니다", "Enter a GitHub token to load memos"); return@launch }
+        msg = L("불러오는 중…", "Loading…"); msg = try { memos = withContext(Dispatchers.IO) { Gist.list() }; L("${memos.size}개 · 내 GitHub 비밀 Gist", "${memos.size} memos · your private Gist") } catch (e: Exception) { e.message ?: "" } }
+    LaunchedEffect(Unit) { load() }
+    NowCard(L("메모", "Memo"), L("PC · 웹과 같은 메모입니다. 토큰 없이도 '웹 메모 링크'는 됩니다 (서버에 올리지 않음).", "Same memos as the PC and web. 'Web memo link' works without a token (nothing is uploaded).")) {
+        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 160.dp), placeholder = { Text(L("메모", "Memo")) }, shape = RoundedCornerShape(11.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Btn(L("Gist 에 저장", "Save to Gist"), Icons.Outlined.CloudUpload, primary = true) { scope.launch { msg = try { cur = withContext(Dispatchers.IO) { Gist.save(cur, text) }; load(); L("저장했습니다 ✓", "Saved ✓") } catch (e: Exception) { e.message ?: "" } } }
+            Btn(L("웹 메모 링크", "Web memo link"), Icons.Outlined.Link) { if (text.isNotBlank()) { val u = webMemoUrl(text); copy(ctx, u); ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, u), null)) } }
+            Btn(L("새 메모", "New"), Icons.Outlined.Add) { cur = null; text = "" }
+            Btn(L("지우기", "Delete")) { val n = cur ?: return@Btn; scope.launch { msg = try { withContext(Dispatchers.IO) { Gist.delete(n) }; cur = null; text = ""; load(); L("지웠습니다", "Deleted") } catch (e: Exception) { e.message ?: "" } } }
+        }
+        if (msg.isNotEmpty()) Sub(msg)
+        memos.forEach { m -> Text(m.text.replace(Regex("\\s+"), " ").take(90).ifEmpty { m.name }, Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (cur == m.name) p.selBg else p.surface2).clickable { cur = m.name; text = m.text }.padding(12.dp), color = p.text, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+    }
+    NowCard(L("GitHub 연결", "GitHub"), L("'gist' 권한만 있는 토큰을 넣으세요. 이 폰에만 저장합니다.", "Enter a token with only the 'gist' scope. It stays on this phone.")) {
+        OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation(), singleLine = true, placeholder = { Text("ghp_…") }, shape = RoundedCornerShape(11.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn(L("저장", "Save"), primary = true) { Store.gistToken = token.trim(); Store.save(); Gist.reset(); load() }
+            Btn(L("토큰 만들기", "Create token"), Icons.Outlined.OpenInNew) { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/settings/tokens/new?scopes=gist&description=ShareNow"))) } }
+    }
+}
+
+// ───────────── 설정 ─────────────
+@Composable
+private fun SettingsPage(setTheme: (String) -> Unit) {
+    val ctx = LocalContext.current; val p = LP.current
+    NowCard(L("테마", "Theme")) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("auto" to L("자동", "Auto"), "light" to L("심플 라이트", "Simple light"), "dark" to L("심플 다크", "Simple dark")).forEach { (k, n) -> FilterChip(Store.theme == k, { setTheme(k) }, { Text(n) }) } }
+    }
+    NowCard("ShareNow $VERSION", L("어디서나 · 어떤 기기에서나 보내고 받기. PC · 폰 · 웹 · Linux 명령줄. MIT 라이선스.", "Send and receive anywhere, on any device. PC, phone, web, Linux CLI. MIT license.")) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            fun open(u: String) = ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)))
+            Btn(L("웹사이트", "Website"), Icons.Outlined.Public) { open("https://kgy9948.github.io/ShareNow/") }
+            Btn("GitHub", Icons.Outlined.Code) { open("https://github.com/kgy9948/ShareNow") }
+            Btn(L("업데이트", "Updates"), Icons.Outlined.SystemUpdate) { open("https://github.com/kgy9948/ShareNow/releases/latest") }
+            Btn("X") { open("https://x.com/daenamu_Labs") }
+        }
+        Sub(L("문의 kgy9948@naver.com · AI(Claude Code)로 만들었습니다", "Contact kgy9948@naver.com · Made with AI (Claude Code)"))
+    }
+}

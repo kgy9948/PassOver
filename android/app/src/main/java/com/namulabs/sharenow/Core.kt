@@ -1,0 +1,405 @@
+package com.namulabs.sharenow
+
+import android.annotation.SuppressLint
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
+import okio.source
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.*
+import java.net.*
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/** PC · CLI(core/Settings.cs) 와 같은 값 · 같은 프로토콜 (DESIGN.md) */
+const val VERSION = "1.0.0"
+const val DEFAULT_PORT = 47290
+const val UDP_PORT = 47291
+const val MCAST = "239.255.72.91"
+const val WEB_URL = "https://kgy9948.github.io/ShareNow/app/"
+
+data class Trusted(val id: String, val name: String, val key: String, val addr: String?)
+
+object Store {
+    private lateinit var p: android.content.SharedPreferences
+    lateinit var id: String; var name = ""; var autoAccept = false; var theme = "auto"; var gistToken = ""
+    val trusted = mutableStateListOf<Trusted>()
+    val manual = mutableStateListOf<String>()
+    fun init(c: Context) {
+        if (::p.isInitialized) return
+        p = c.getSharedPreferences("sharenow", 0)
+        id = p.getString("id", null) ?: rnd(8).also { p.edit().putString("id", it).apply() }
+        name = p.getString("name", null) ?: (Build.MODEL ?: "Android")
+        autoAccept = p.getBoolean("autoAccept", false); theme = p.getString("theme", "auto")!!; gistToken = p.getString("gist", "")!!
+        JSONArray(p.getString("trusted", "[]")).let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { trusted += Trusted(it.getString("id"), it.getString("name"), it.getString("key"), it.optString("addr").ifEmpty { null }) } }
+        JSONArray(p.getString("manual", "[]")).let { a -> for (i in 0 until a.length()) manual += a.getString(i) }
+    }
+    fun save() {
+        p.edit().putString("name", name).putBoolean("autoAccept", autoAccept).putString("theme", theme).putString("gist", gistToken)
+            .putString("trusted", JSONArray(trusted.map { JSONObject().put("id", it.id).put("name", it.name).put("key", it.key).put("addr", it.addr ?: "") }).toString())
+            .putString("manual", JSONArray(manual.toList()).toString()).apply()
+    }
+    fun trust(t: Trusted) { trusted.removeAll { it.id == t.id }; trusted += t; save() }
+    fun rnd(n: Int): String { val b = ByteArray(n); SecureRandom().nextBytes(b); return b.joinToString("") { "%02x".format(it) } }
+    fun rndUrl(n: Int): String { val b = ByteArray(n); SecureRandom().nextBytes(b); return android.util.Base64.encodeToString(b, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP) }
+}
+
+fun niceSize(b: Long) = when { b < 1024 -> "$b B"; b < 1 shl 20 -> "%.1f KB".format(b / 1024.0); b < 1 shl 30 -> "%.1f MB".format(b / 1048576.0); else -> "%.2f GB".format(b / 1073741824.0) }
+fun safeName(n: String?) = (n ?: "file").substringAfterLast('/').substringAfterLast('\\').replace(Regex("[\\u0000-\\u001f<>:\"|?*]"), "_").trim().trimStart('.').ifEmpty { "file" }.take(180)
+
+/** 이 기기의 사설 IPv4 (Wi-Fi · 핫스팟 · Tailscale) — 받기 주소 */
+fun localIps(): List<String> = try {
+    NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }.flatMap { ni ->
+        ni.inetAddresses.toList().filterIsInstance<Inet4Address>().map { ni.name to it.hostAddress!! }
+    }.sortedBy { (n, a) -> when { n.startsWith("wlan") && !a.startsWith("100.") -> 0; n.startsWith("ap") || n.startsWith("swlan") -> 1; a.startsWith("100.") -> 3; else -> 2 } }.map { it.second }
+} catch (e: Exception) { emptyList() }
+
+// ───────────── 작은 HTTP/1.1 서버 (PC MiniHttp 와 같은 동작: Connection: close · CORS) ─────────────
+class Req(val method: String, val path: String, val q: Map<String, String>, val h: Map<String, String>, val body: InputStream, val length: Long, val remote: String) {
+    fun text(max: Int = 1 shl 20): String { if (length > max) throw IOException("too big"); return String(body.readNBytesCompat(length.toInt()), Charsets.UTF_8) }
+    fun json() = try { JSONObject(text()) } catch (e: Exception) { JSONObject() }
+}
+private fun InputStream.readNBytesCompat(n: Int): ByteArray { val b = ByteArray(n); var o = 0; while (o < n) { val r = read(b, o, n - o); if (r < 0) break; o += r }; return if (o == n) b else b.copyOf(o) }
+
+class Res(private val out: OutputStream) {
+    var sent = false
+    fun head(code: Int, type: String, len: Long, extra: Map<String, String> = emptyMap()) {
+        sent = true
+        val sb = StringBuilder("HTTP/1.1 $code ${if (code < 300) "OK" else "Error"}\r\nContent-Type: $type\r\nContent-Length: $len\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, OPTIONS\r\nCache-Control: no-store\r\n")
+        extra.forEach { (k, v) -> sb.append("$k: $v\r\n") }
+        out.write(sb.append("\r\n").toString().toByteArray(Charsets.UTF_8))
+    }
+    fun bytes(code: Int, type: String, b: ByteArray) { head(code, type, b.size.toLong()); out.write(b); out.flush() }
+    fun json(o: Any, code: Int = 200) = bytes(code, "application/json; charset=utf-8", o.toString().toByteArray())
+    fun html(s: String) = bytes(200, "text/html; charset=utf-8", s.toByteArray())
+    fun stream(input: InputStream, len: Long, type: String, name: String) {
+        head(200, type, len, mapOf("Content-Disposition" to "attachment; filename=\"${name.filter { it.code in 32..126 && it != '"' }}\"; filename*=UTF-8''${URLEncoder.encode(name, "UTF-8").replace("+", "%20")}"))
+        input.use { it.copyTo(out, 64 * 1024) }; out.flush()
+    }
+}
+
+class MiniHttp(private val handler: suspend (Req, Res) -> Unit) {
+    private var ss: ServerSocket? = null
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    var port = 0; private set
+    fun start(want: Int): Int {
+        for (p in want until want + 20) {
+            try { ss = ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(p)) }; port = p; break } catch (_: IOException) {}
+        }
+        val s = ss ?: throw IOException("no port")
+        scope.launch { while (isActive) { val c = try { s.accept() } catch (e: Exception) { break }; launch { serve(c) } } }
+        return port
+    }
+    fun stop() { try { ss?.close() } catch (_: Exception) {}; scope.cancel() }
+    private suspend fun serve(c: Socket) = c.use {
+        try {
+            c.soTimeout = 120_000
+            val ins = BufferedInputStream(c.getInputStream(), 64 * 1024); val out = BufferedOutputStream(c.getOutputStream(), 64 * 1024)
+            fun line(): String? { val sb = StringBuilder(); while (true) { val b = ins.read(); if (b < 0) return if (sb.isEmpty()) null else sb.toString(); if (b == '\n'.code) return sb.toString().trimEnd('\r'); sb.append(b.toChar()); if (sb.length > 16384) return null } }
+            val first = line() ?: return@use
+            val parts = first.split(' '); if (parts.size < 2) return@use
+            val h = HashMap<String, String>()
+            while (true) { val l = line() ?: break; if (l.isEmpty()) break; val i = l.indexOf(':'); if (i > 0) h[l.substring(0, i).trim().lowercase()] = String(l.substring(i + 1).trim().toByteArray(Charsets.ISO_8859_1), Charsets.UTF_8) }
+            val target = parts[1]; val qi = target.indexOf('?')
+            val path = URLDecoder.decode(if (qi < 0) target else target.substring(0, qi), "UTF-8")
+            val q = if (qi < 0) emptyMap() else target.substring(qi + 1).split('&').filter { it.contains('=') }.associate { URLDecoder.decode(it.substringBefore('='), "UTF-8") to URLDecoder.decode(it.substringAfter('='), "UTF-8") }
+            val len = h["content-length"]?.toLongOrNull() ?: 0L
+            if (h["expect"]?.equals("100-continue", true) == true) { out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray()); out.flush() }
+            val body = object : InputStream() {
+                var left = len
+                override fun read(): Int { if (left <= 0) return -1; val b = ins.read(); if (b >= 0) left--; return b }
+                override fun read(b: ByteArray, off: Int, n: Int): Int { if (left <= 0) return -1; val r = ins.read(b, off, minOf(n.toLong(), left).toInt()); if (r > 0) left -= r; return r }
+            }
+            val res = Res(out)
+            if (parts[0] == "OPTIONS") { res.bytes(204, "text/plain", ByteArray(0)); return@use }
+            try { handler(Req(parts[0], path, q, h, body, len, (c.inetAddress as? InetAddress)?.hostAddress ?: ""), res) }
+            catch (e: Exception) { if (!res.sent) res.json(JSONObject().put("ok", false).put("error", e.message ?: "error"), 500) }
+            out.flush()
+        } catch (_: Exception) {}
+    }
+}
+
+// ───────────── 주고받기 상태 ─────────────
+enum class XState { Asking, Receiving, Done, Rejected, Failed }
+class InFile(val name: String, val size: Long) { var got = 0L; var done = false; var uri: Uri? = null }
+class Incoming(val token: String, val fromId: String?, val fromName: String, val trusted: Boolean, val files: List<InFile>) {
+    val state = mutableStateOf(XState.Asking); val progress = mutableStateOf(0f); var error: String? = null
+    val total get() = files.sumOf { it.size }
+    val decision = CompletableDeferred<Boolean>()
+}
+class TextMsg(val fromName: String, val text: String, val at: Long = System.currentTimeMillis())
+class SharedItem(val uri: Uri, val name: String, val size: Long, val mime: String)
+class Share(val token: String, val items: List<SharedItem>, val text: String?, val expires: Long)
+
+data class Peer(val id: String, val name: String, val os: String, val addr: String, val port: Int, val manual: Boolean = false, val seen: Long = System.currentTimeMillis()) {
+    val base get() = "http://" + (if (addr.contains(':')) "[$addr]" else addr) + ":" + port
+}
+
+/** 이 기기에서 도는 ShareNow 노드: 받기 서버 + 주변 찾기 */
+@SuppressLint("StaticFieldLeak")
+object Node {
+    lateinit var ctx: Context
+    private var http: MiniHttp? = null
+    val running = mutableStateOf(false)
+    var port = 0
+    val incoming = mutableStateListOf<Incoming>()
+    val texts = mutableStateListOf<TextMsg>()
+    val peers = mutableStateListOf<Peer>()
+    val shares = ConcurrentHashMap<String, Share>()
+    val pin = mutableStateOf<String?>(null); private var pinUntil = 0L; private var pinFails = 0; private var pinWindow = 0L
+    var onAsk: ((Incoming) -> Unit)? = null
+    var onReceived: ((Incoming) -> Unit)? = null
+    var onText: ((TextMsg, Boolean) -> Unit)? = null
+    private val byToken = ConcurrentHashMap<String, Incoming>()
+    private var disc: Job? = null; private var udp: MulticastSocket? = null; private var mlock: WifiManager.MulticastLock? = null
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    fun start(c: Context) {
+        if (running.value) return
+        ctx = c.applicationContext; Store.init(ctx)
+        http = MiniHttp(::handle).also { port = it.start(DEFAULT_PORT) }
+        running.value = true
+        startDiscovery()
+    }
+    fun stop() { http?.stop(); http = null; disc?.cancel(); try { udp?.close() } catch (_: Exception) {}; try { mlock?.release() } catch (_: Exception) {}; running.value = false }
+    fun mainUrl() = localIps().firstOrNull()?.let { "http://$it:$port/" }
+    fun currentPin(renew: Boolean = false): String {
+        if (renew || pin.value == null || System.currentTimeMillis() > pinUntil) { pin.value = (SecureRandom().nextInt(900000) + 100000).toString(); pinUntil = System.currentTimeMillis() + 10 * 60_000 }
+        return pin.value!!
+    }
+    fun createShare(items: List<SharedItem>, text: String?, hours: Int = 24): Share {
+        val s = Share(Store.rndUrl(9), items, text, System.currentTimeMillis() + hours * 3600_000L); shares[s.token] = s; return s
+    }
+
+    private fun trustedFrom(r: Req, id: String?): Trusted? {
+        val key = r.h["x-sharenow-key"] ?: return null; if (id.isNullOrEmpty()) return null
+        val t = Store.trusted.firstOrNull { it.id == id } ?: return null
+        return if (MessageDigest.isEqual(t.key.toByteArray(), key.toByteArray())) t else null
+    }
+    private fun asset(n: String) = ctx.assets.open(n).use { String(it.readBytes(), Charsets.UTF_8) }
+
+    private suspend fun handle(r: Req, w: Res) {
+        val p = r.path
+        if (r.method == "GET" && (p == "/" || p == "/index.html")) return w.html(asset("node.html").replace("{{NAME}}", Store.name.replace("<", "&lt;")))
+        if (r.method == "GET" && p == "/api/info") return w.json(JSONObject().put("app", "ShareNow").put("id", Store.id).put("name", Store.name).put("os", "android").put("ver", VERSION).put("port", port))
+        if (r.method == "GET" && p.startsWith("/s/")) {
+            val seg = p.removePrefix("/s/").split('/'); val sh = shares[seg[0]]
+            if (sh == null || System.currentTimeMillis() > sh.expires) return w.json(JSONObject().put("ok", false).put("error", "링크가 끝났습니다"), 404)
+            if (seg.size == 1 || seg[1].isEmpty()) return w.html(asset("share.html").replace("{{NAME}}", Store.name.replace("<", "&lt;")))
+            if (seg[1] == "info") return w.json(JSONObject().put("from", Store.name).put("text", sh.text ?: "").put("expires", java.time.Instant.ofEpochMilli(sh.expires).toString())
+                .put("files", JSONArray(sh.items.mapIndexed { i, f -> JSONObject().put("i", i).put("name", f.name).put("size", f.size) })))
+            val f = seg[1].toIntOrNull()?.let { sh.items.getOrNull(it) } ?: return w.json(JSONObject().put("ok", false), 404)
+            val ins = ctx.contentResolver.openInputStream(f.uri) ?: return w.json(JSONObject().put("ok", false), 404)
+            return w.stream(ins, f.size, f.mime, f.name)
+        }
+        if (r.method == "POST" && p == "/api/ask") return ask(r, w)
+        if (r.method == "PUT" && p == "/api/upload") return upload(r, w)
+        if (r.method == "POST" && p == "/api/text") {
+            val o = r.json(); val fid = o.optJSONObject("from")?.optString("id"); val tp = trustedFrom(r, fid)
+            val t = o.optString("text"); if (t.isEmpty()) return w.json(JSONObject().put("ok", false), 400)
+            val m = TextMsg(tp?.name ?: o.optJSONObject("from")?.optString("name")?.ifEmpty { null } ?: r.remote, t)
+            withContext(Dispatchers.Main) { texts.add(0, m); onText?.invoke(m, o.optBoolean("clip") && tp != null) }
+            return w.json(JSONObject().put("ok", true))
+        }
+        if (r.method == "POST" && p == "/api/pair") {
+            val o = r.json(); val pinIn = o.optString("pin"); val from = o.optJSONObject("from"); val id = from?.optString("id") ?: ""
+            val now = System.currentTimeMillis()
+            val ok = synchronized(this) {
+                if (now > pinWindow) { pinFails = 0; pinWindow = now + 10 * 60_000 }
+                val good = pinFails < 5 && pin.value != null && now < pinUntil && pinIn == pin.value && id.isNotEmpty()
+                if (!good) pinFails++ else pin.value = null; good
+            }
+            if (!ok) return w.json(JSONObject().put("ok", false).put("error", "PIN 이 맞지 않습니다"), 403)
+            val key = Store.rndUrl(24)
+            withContext(Dispatchers.Main) { Store.trust(Trusted(id, from?.optString("name")?.ifEmpty { null } ?: id, key, r.remote)) }
+            return w.json(JSONObject().put("ok", true).put("key", key).put("id", Store.id).put("name", Store.name))
+        }
+        w.json(JSONObject().put("ok", false).put("error", "not found"), 404)
+    }
+
+    private suspend fun ask(r: Req, w: Res) {
+        val o = r.json(); val arr = o.optJSONArray("files")
+        if (arr == null || arr.length() == 0 || arr.length() > 5000) return w.json(JSONObject().put("ok", false).put("error", "파일이 없습니다"), 400)
+        val from = o.optJSONObject("from"); val fid = from?.optString("id"); val tp = trustedFrom(r, fid)
+        val inc = Incoming(Store.rndUrl(12), fid, tp?.name ?: from?.optString("name")?.ifEmpty { null } ?: r.remote, tp != null,
+            (0 until arr.length()).map { arr.getJSONObject(it).let { f -> InFile(safeName(f.optString("name")), maxOf(0L, f.optLong("size"))) } })
+        withContext(Dispatchers.Main) { incoming.add(0, inc) }
+        val ok = if (tp != null || Store.autoAccept) true else {
+            withContext(Dispatchers.Main) { onAsk?.invoke(inc) }
+            withTimeoutOrNull(90_000) { inc.decision.await() } ?: false
+        }
+        if (!ok) { inc.state.value = XState.Rejected; return w.json(JSONObject().put("ok", false).put("error", "받는 쪽에서 거절했습니다"), 403) }
+        inc.state.value = XState.Receiving; byToken[inc.token] = inc
+        w.json(JSONObject().put("ok", true).put("token", inc.token))
+    }
+
+    private suspend fun upload(r: Req, w: Res) {
+        val inc = byToken[r.q["t"] ?: ""]; val i = r.q["i"]?.toIntOrNull()
+        if (inc == null || inc.state.value != XState.Receiving || i == null || i !in inc.files.indices || inc.files[i].done) return w.json(JSONObject().put("ok", false).put("error", "잘못된 요청"), 400)
+        val f = inc.files[i]
+        if (r.length > f.size + 1) return w.json(JSONObject().put("ok", false).put("error", "크기가 다릅니다"), 400)
+        val cr = ctx.contentResolver
+        val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, f.name); put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ShareNow"); put(MediaStore.Downloads.IS_PENDING, 1)
+        }) ?: return w.json(JSONObject().put("ok", false).put("error", "저장할 수 없습니다"), 500)
+        try {
+            cr.openOutputStream(uri)!!.use { out ->
+                val buf = ByteArray(128 * 1024); var last = 0L
+                while (true) { val n = r.body.read(buf); if (n < 0) break; out.write(buf, 0, n); f.got += n
+                    if (System.currentTimeMillis() - last > 250) { last = System.currentTimeMillis(); inc.progress.value = inc.files.sumOf { it.got }.toFloat() / maxOf(1L, inc.total) } }
+            }
+            if (f.got != f.size) throw IOException("끊겼습니다")
+            cr.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+            f.uri = uri; f.done = true
+            if (inc.files.all { it.done }) { inc.state.value = XState.Done; inc.progress.value = 1f; byToken.remove(inc.token); withContext(Dispatchers.Main) { onReceived?.invoke(inc) } }
+            w.json(JSONObject().put("ok", true))
+        } catch (e: Exception) {
+            try { cr.delete(uri, null, null) } catch (_: Exception) {}
+            inc.state.value = XState.Failed; inc.error = e.message; byToken.remove(inc.token)
+            if (!w.sent) w.json(JSONObject().put("ok", false).put("error", e.message ?: "error"), 500)
+        }
+    }
+
+    // ───── 주변 찾기: UDP 47291 멀티캐스트 + 브로드캐스트 (PC Discovery.cs 와 같은 패킷) ─────
+    private fun packet(t: String) = JSONObject().put("app", "ShareNow").put("t", t).put("id", Store.id).put("name", Store.name).put("os", "android").put("ver", VERSION).put("port", port).toString().toByteArray()
+    private fun announce(t: String = "hi") = scope.launch {
+        val d = packet(t); val s = udp ?: return@launch
+        for (a in listOf(MCAST, "255.255.255.255") + localIps().filter { !it.startsWith("100.") }.map { it.substringBeforeLast('.') + ".255" })
+            try { s.send(DatagramPacket(d, d.size, InetAddress.getByName(a), UDP_PORT)) } catch (_: Exception) {}
+    }
+    fun refresh() { announce(); scope.launch { probeManual() } }
+    private fun upsert(pe: Peer) = scope.launch(Dispatchers.Main) {
+        if (pe.id == Store.id) return@launch
+        val i = peers.indexOfFirst { it.id == pe.id }; if (i >= 0) peers[i] = pe else peers += pe
+    }
+    private fun startDiscovery() {
+        try {
+            mlock = (ctx.getSystemService(Context.WIFI_SERVICE) as WifiManager).createMulticastLock("sharenow").apply { setReferenceCounted(false); acquire() }
+            udp = MulticastSocket(null).apply { reuseAddress = true; broadcast = true; bind(InetSocketAddress(UDP_PORT)); try { joinGroup(InetAddress.getByName(MCAST)) } catch (_: Exception) {} }
+        } catch (e: Exception) { udp = null }
+        disc = scope.launch {
+            launch { while (isActive) { announce(); probeManual(); delay(30_000) } }
+            launch { while (isActive) { delay(10_000); withContext(Dispatchers.Main) { peers.removeAll { !it.manual && System.currentTimeMillis() - it.seen > 95_000 } } } }
+            val s = udp ?: return@launch; val buf = ByteArray(2048)
+            while (isActive) {
+                val pk = DatagramPacket(buf, buf.size)
+                try { s.receive(pk) } catch (e: Exception) { break }
+                try {
+                    val o = JSONObject(String(pk.data, 0, pk.length)); if (o.optString("app") != "ShareNow" || o.optString("id") == Store.id) continue
+                    val addr = pk.address.hostAddress ?: continue
+                    upsert(Peer(o.getString("id"), o.optString("name"), o.optString("os"), addr, o.optInt("port", DEFAULT_PORT)))
+                    if (o.optString("t") == "hi") { val d = packet("here"); s.send(DatagramPacket(d, d.size, pk.address, UDP_PORT)) }
+                } catch (_: Exception) {}
+            }
+        }
+    }
+    /** 직접 넣은 주소(다른 망 · Tailscale) 와 짝지은 기기의 마지막 주소를 HTTP 로 확인 */
+    private suspend fun probeManual() {
+        val addrs = Store.manual.toList() + Store.trusted.mapNotNull { it.addr }.map { "$it:$DEFAULT_PORT" }
+        for (a in addrs.distinct()) {
+            val base = if (a.startsWith("http")) a.trimEnd('/') else "http://$a"
+            try { val o = Client.info(base, 2500); upsert(Peer(o.getString("id"), o.optString("name"), o.optString("os"), URI(base).host.trim('[', ']'), URI(base).port.takeIf { it > 0 } ?: DEFAULT_PORT, manual = a in Store.manual)) } catch (_: Exception) {}
+        }
+    }
+}
+
+/** 다른 ShareNow 로 보내기 (PC core/Client.cs 와 같은 순서: ask → upload × n) */
+object Client {
+    val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).writeTimeout(120, TimeUnit.SECONDS).build()
+    private val JSON = "application/json; charset=utf-8".toMediaType()
+    fun info(base: String, timeoutMs: Long = 4000): JSONObject {
+        val c = http.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
+        c.newCall(Request.Builder().url("$base/api/info").build()).execute().use { val o = JSONObject(it.body!!.string()); if (o.optString("app") != "ShareNow") throw IOException("ShareNow 가 아닙니다"); return o }
+    }
+    private fun keyFor(id: String?) = Store.trusted.firstOrNull { it.id == id }?.key
+    private fun from() = JSONObject().put("id", Store.id).put("name", Store.name).put("os", "android")
+    private fun post(base: String, path: String, o: JSONObject, peerId: String?, timeoutS: Long = 120): JSONObject {
+        val rb = Request.Builder().url(base + path).post(o.toString().toRequestBody(JSON)); keyFor(peerId)?.let { rb.header("X-ShareNow-Key", it) }
+        http.newBuilder().readTimeout(timeoutS, TimeUnit.SECONDS).build().newCall(rb.build()).execute().use { val t = it.body!!.string(); val r = try { JSONObject(t) } catch (e: Exception) { JSONObject().put("ok", false).put("error", "HTTP ${it.code}") }
+            if (!it.isSuccessful || !r.optBoolean("ok", true)) throw IOException(r.optString("error").ifEmpty { "HTTP ${it.code}" }); return r }
+    }
+    fun sendText(base: String, peerId: String?, text: String, clip: Boolean = false) { post(base, "/api/text", JSONObject().put("from", from()).put("text", text).put("clip", clip), peerId, 15) }
+    fun pair(base: String, pin: String): Trusted {
+        val r = post(base, "/api/pair", JSONObject().put("from", from()).put("pin", pin.trim()), null, 15)
+        return Trusted(r.getString("id"), r.optString("name"), r.getString("key"), URI(base).host).also { Store.trust(it) }
+    }
+    fun sendFiles(c: Context, base: String, peerId: String?, items: List<SharedItem>, progress: (Long, Long) -> Unit) {
+        val total = items.sumOf { it.size }
+        val r = post(base, "/api/ask", JSONObject().put("from", from()).put("files", JSONArray(items.map { JSONObject().put("name", it.name).put("size", it.size) })), peerId, 100)
+        val token = r.getString("token"); var done = 0L
+        items.forEachIndexed { i, it ->
+            val body = object : RequestBody() {
+                override fun contentType() = "application/octet-stream".toMediaType()
+                override fun contentLength() = it.size
+                override fun writeTo(sink: BufferedSink) {
+                    c.contentResolver.openInputStream(it.uri)!!.use { ins -> val buf = ByteArray(128 * 1024); var last = 0L
+                        while (true) { val n = ins.read(buf); if (n < 0) break; sink.write(buf, 0, n); done += n; if (System.currentTimeMillis() - last > 200) { last = System.currentTimeMillis(); progress(done, total) } } }
+                }
+            }
+            val rb = Request.Builder().url("$base/api/upload?t=$token&i=$i").put(body); keyFor(peerId)?.let { k -> rb.header("X-ShareNow-Key", k) }
+            http.newCall(rb.build()).execute().use { res -> if (!res.isSuccessful) throw IOException(try { JSONObject(res.body!!.string()).optString("error") } catch (e: Exception) { "HTTP ${res.code}" }) }
+        }
+        progress(total, total)
+    }
+}
+
+/** content:// 를 이름 · 크기 · 형식과 함께 */
+fun describe(c: Context, uri: Uri): SharedItem? = try {
+    var name = uri.lastPathSegment ?: "file"; var size = -1L
+    c.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst()) { it.getString(0)?.let { n -> name = n }; if (!it.isNull(1)) size = it.getLong(1) } }
+    if (size < 0) size = c.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1
+    if (size < 0) null else SharedItem(uri, safeName(name), size, c.contentResolver.getType(uri) ?: "application/octet-stream")
+} catch (e: Exception) { null }
+
+/** 글을 파일로 (공유 메뉴의 긴 글 · 링크 공유용) */
+fun textItem(c: Context, text: String): SharedItem {
+    val f = File(c.cacheDir, "ShareNow-" + System.currentTimeMillis() + ".txt"); f.writeText(text)
+    return SharedItem(androidx.core.content.FileProvider.getUriForFile(c, "com.namulabs.sharenow.files", f), f.name, f.length(), "text/plain")
+}
+
+/** GitHub 비밀 Gist 'ShareNow memos' (PC core/Gist.cs · 웹과 같은 메모) */
+object Gist {
+    data class Memo(val name: String, val text: String)
+    private var gid: String? = null
+    private fun req(path: String, method: String = "GET", body: JSONObject? = null): String {
+        val rb = Request.Builder().url("https://api.github.com$path").header("Authorization", "Bearer " + Store.gistToken).header("Accept", "application/vnd.github+json")
+        when (method) { "POST" -> rb.post(body!!.toString().toRequestBody("application/json".toMediaType())); "PATCH" -> rb.patch(body!!.toString().toRequestBody("application/json".toMediaType())) }
+        Client.http.newCall(rb.build()).execute().use { if (!it.isSuccessful) throw IOException(if (it.code == 401) "토큰이 맞지 않습니다" else "GitHub ${it.code}"); return it.body!!.string() }
+    }
+    private fun id(): String {
+        gid?.let { return it }
+        for (p in 1..10) { val a = JSONArray(req("/gists?per_page=100&page=$p")); if (a.length() == 0) break
+            for (i in 0 until a.length()) if (a.getJSONObject(i).optString("description") == "ShareNow memos") return a.getJSONObject(i).getString("id").also { gid = it } }
+        val c = JSONObject(req("/gists", "POST", JSONObject().put("description", "ShareNow memos").put("public", false).put("files", JSONObject().put("README.md", JSONObject().put("content", "ShareNow 클라우드 메모 · ShareNow cloud memos")))))
+        return c.getString("id").also { gid = it }
+    }
+    fun reset() { gid = null }
+    fun list(): List<Memo> { val f = JSONObject(req("/gists/" + id())).getJSONObject("files"); return f.keys().asSequence().filter { it != "README.md" }.map { Memo(it, f.getJSONObject(it).optString("content")) }.sortedByDescending { it.name }.toList() }
+    fun save(name: String?, text: String): String { val n = name ?: ("memo-" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date()) + ".md")
+        req("/gists/" + id(), "PATCH", JSONObject().put("files", JSONObject().put(n, JSONObject().put("content", text)))); return n }
+    fun delete(name: String) { req("/gists/" + id(), "PATCH", JSONObject().put("files", JSONObject().put(name, JSONObject.NULL))) }
+}
+
+/** 웹 메모 링크: deflate-raw + base64url 을 # 뒤에 (웹 앱 docs/app 과 같은 형식) */
+fun webMemoUrl(text: String): String {
+    val bo = ByteArrayOutputStream(); val d = java.util.zip.Deflater(9, true)
+    java.util.zip.DeflaterOutputStream(bo, d).use { it.write(text.toByteArray()) }
+    return WEB_URL + "#memo=" + android.util.Base64.encodeToString(bo.toByteArray(), android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
+}
