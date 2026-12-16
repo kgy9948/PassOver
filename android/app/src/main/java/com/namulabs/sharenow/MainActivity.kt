@@ -82,7 +82,8 @@ private fun QrImage(text: String, size: Int = 220) {
 private fun Toggle(title: String, sub: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Text(title, color = LP.current.text); sub?.let { Sub(it) } }
-        Switch(checked, onChange)
+        val p = LP.current
+        Switch(checked, onChange, colors = SwitchDefaults.colors(uncheckedThumbColor = p.sub, uncheckedTrackColor = p.surface2, uncheckedBorderColor = p.sub))
     }
 }
 
@@ -319,6 +320,7 @@ private fun ReceivePage() {
 private fun normBase(a: String): String { val s = a.trim().removeSuffix("/"); val b = if (s.startsWith("http")) s else "http://$s"; return if (Regex(":\\d+$").containsMatchIn(b.substringAfter("://"))) b else "$b:$DEFAULT_PORT" }
 
 // ───────────── 클라우드 메모 ─────────────
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MemoPage() {
     val ctx = LocalContext.current; val p = LP.current; val scope = rememberCoroutineScope()
@@ -329,7 +331,7 @@ private fun MemoPage() {
     LaunchedEffect(Unit) { load() }
     NowCard(L("메모", "Memo"), L("PC · 웹과 같은 메모입니다. 토큰 없이도 '웹 메모 링크'는 됩니다 (서버에 올리지 않음).", "Same memos as the PC and web. 'Web memo link' works without a token (nothing is uploaded).")) {
         OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 160.dp), placeholder = { Text(L("메모", "Memo")) }, shape = RoundedCornerShape(11.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Btn(L("Gist 에 저장", "Save to Gist"), Icons.Outlined.CloudUpload, primary = true) { scope.launch { msg = try { cur = withContext(Dispatchers.IO) { Gist.save(cur, text) }; load(); L("저장했습니다 ✓", "Saved ✓") } catch (e: Exception) { e.message ?: "" } } }
             Btn(L("웹 메모 링크", "Web memo link"), Icons.Outlined.Link) { if (text.isNotBlank()) { val u = webMemoUrl(text); copy(ctx, u); ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, u), null)) } }
             Btn(L("새 메모", "New"), Icons.Outlined.Add) { cur = null; text = "" }
@@ -346,6 +348,7 @@ private fun MemoPage() {
 }
 
 // ───────────── 설정 ─────────────
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsPage(setTheme: (String) -> Unit) {
     val ctx = LocalContext.current; val p = LP.current
@@ -353,7 +356,7 @@ private fun SettingsPage(setTheme: (String) -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("auto" to L("자동", "Auto"), "light" to L("심플 라이트", "Simple light"), "dark" to L("심플 다크", "Simple dark")).forEach { (k, n) -> FilterChip(Store.theme == k, { setTheme(k) }, { Text(n) }) } }
     }
     NowCard("ShareNow $VERSION", L("어디서나 · 어떤 기기에서나 보내고 받기. PC · 폰 · 웹 · Linux 명령줄. MIT 라이선스.", "Send and receive anywhere, on any device. PC, phone, web, Linux CLI. MIT license.")) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             fun open(u: String) = ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)))
             Btn(L("웹사이트", "Website"), Icons.Outlined.Public) { open("https://kgy9948.github.io/ShareNow/") }
             Btn("GitHub", Icons.Outlined.Code) { open("https://github.com/kgy9948/ShareNow") }

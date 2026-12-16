@@ -8,7 +8,7 @@
     <Nullable>disable</Nullable>
     <AssemblyName>sharenow</AssemblyName>
     <RootNamespace>ShareNow.Cli</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <InvariantGlobalization>true</InvariantGlobalization>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>

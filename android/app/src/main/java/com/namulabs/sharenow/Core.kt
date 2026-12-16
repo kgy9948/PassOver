@@ -29,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** PC · CLI(core/Settings.cs) 와 같은 값 · 같은 프로토콜 (DESIGN.md) */
-const val VERSION = "1.0.0"
+const val VERSION = "1.0.1"
 const val DEFAULT_PORT = 47290
 const val UDP_PORT = 47291
 const val MCAST = "239.255.72.91"
