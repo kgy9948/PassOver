@@ -8,7 +8,7 @@ namespace ShareNow.App;
 
 public sealed class OutXfer
 {
-    public string To, Title; public long Sent, Total; public string State = "보내는 중"; public bool Done, Failed; public DateTime Time = DateTime.Now;
+    public string To, Title; public long Sent, Total; public string State = L("보내는 중", "Sending"); public bool Done, Failed; public DateTime Time = DateTime.Now;
 }
 
 public sealed class App : ApplicationContext
@@ -34,24 +34,16 @@ public sealed class App : ApplicationContext
         Node.Ask = inc => { var tcs = new TaskCompletionSource<bool>(); Post(() => AskForm.Show(this, inc, tcs)); return tcs.Task; };
         Node.InChanged += inc => Post(() => OnIncoming(inc));
         Node.TextReceived += m => Post(() => OnText(m));
-        Node.Paired += t => Post(() => { Notify("짝지었습니다", t.Name + " 와 이제 묻지 않고 주고받습니다"); Changed?.Invoke(); });
+        Node.Paired += t => Post(() => { Notify(L("짝지었습니다", "Paired"), t.Name + L(" 와 이제 묻지 않고 주고받습니다", " will now send and receive without asking")); Changed?.Invoke(); });
         Node.Disc.Changed += () => Post(() => Changed?.Invoke());
         if (!_shot)
         {
-            try { Node.Start(); } catch (Exception ex) { MessageBox.Show("받기 서버를 열지 못했습니다: " + ex.Message, "ShareNow"); }
+            try { Node.Start(); } catch (Exception ex) { MessageBox.Show(L("받기 서버를 열지 못했습니다: ", "Could not open the receiver: ") + ex.Message, "ShareNow"); }
         }
 
         _tray = new NotifyIcon { Text = "ShareNow", Visible = !_shot };
         try { _tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { _tray.Icon = SystemIcons.Application; }
-        var menu = new ContextMenuStrip();
-        menu.Items.Add("열기", null, (_, _) => ShowMain());
-        menu.Items.Add("파일 보내기…", null, (_, _) => { ShowMain(); Form?.PickFiles(); });
-        menu.Items.Add("클립보드 보내기…", null, (_, _) => { ShowMain("clip"); });
-        menu.Items.Add("QR · 링크", null, (_, _) => ShowMain("links"));
-        menu.Items.Add("받은 폴더 열기", null, (_, _) => OpenFolder(S.SaveDir));
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("끝내기", null, (_, _) => Shutdown());
-        _tray.ContextMenuStrip = menu;
+        BuildTrayMenu();
         _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowMain(); };
         _tray.BalloonTipClicked += (_, _) => _balloonClick?.Invoke();
 
@@ -89,6 +81,20 @@ public sealed class App : ApplicationContext
             else if (File.Exists(p) && !Staged.Contains(p)) Staged.Add(p);
         }
         Changed?.Invoke();
+    }
+
+    /// <summary>알림 영역 메뉴 (언어를 바꾸면 다시 만듦)</summary>
+    public void BuildTrayMenu()
+    {
+        var old = _tray.ContextMenuStrip; var menu = new ContextMenuStrip();
+        menu.Items.Add(L("열기", "Open"), null, (_, _) => ShowMain());
+        menu.Items.Add(L("파일 보내기…", "Send files…"), null, (_, _) => { ShowMain(); Form?.PickFiles(); });
+        menu.Items.Add(L("클립보드 보내기…", "Send clipboard…"), null, (_, _) => { ShowMain("clip"); });
+        menu.Items.Add(L("QR · 링크", "QR · Link"), null, (_, _) => ShowMain("links"));
+        menu.Items.Add(L("받은 폴더 열기", "Open received folder"), null, (_, _) => OpenFolder(S.SaveDir));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(L("끝내기", "Quit"), null, (_, _) => Shutdown());
+        _tray.ContextMenuStrip = menu; old?.Dispose();
     }
 
     public void ShowMain(string page = null)
@@ -132,7 +138,7 @@ public sealed class App : ApplicationContext
         if (inc.State == XferState.Done && _notified.Add(inc.Token))
         {
             string dir = Path.GetDirectoryName(inc.Files[0].SavedPath);
-            Notify($"{inc.FromName} 에서 받음", inc.Files.Count == 1 ? inc.Files[0].Name : $"{inc.Files.Count}개 파일 · {Net.NiceSize(inc.Total)}",
+            Notify(L($"{inc.FromName} 에서 받음", $"Received from {inc.FromName}"), inc.Files.Count == 1 ? inc.Files[0].Name : L($"{inc.Files.Count}개 파일 · {Net.NiceSize(inc.Total)}", $"{inc.Files.Count} files · {Net.NiceSize(inc.Total)}"),
                 () => { if (inc.Files.Count == 1) Process.Start("explorer.exe", $"/select,\"{inc.Files[0].SavedPath}\""); else OpenFolder(dir); });
         }
         Changed?.Invoke();
@@ -144,9 +150,9 @@ public sealed class App : ApplicationContext
         {
             _lastClipSet = m.Text;
             try { Clipboard.SetText(m.Text); } catch { }
-            Notify("클립보드 · " + m.FromName, m.Text);
+            Notify(L("클립보드 · ", "Clipboard · ") + m.FromName, m.Text);
         }
-        else Notify(m.FromName + " 가 보낸 글", m.Text + "\n(누르면 복사)", () => { try { Clipboard.SetText(m.Text); } catch { } });
+        else Notify(m.FromName + L(" 가 보낸 글", " sent text"), m.Text + L("\n(누르면 복사)", "\n(click to copy)"), () => { try { Clipboard.SetText(m.Text); } catch { } });
         Changed?.Invoke();
     }
 
@@ -165,14 +171,14 @@ public sealed class App : ApplicationContext
     public async Task SendTo(string baseUrl, string peerId, string name, List<string> files)
     {
         if (files.Count == 0) return;
-        var x = new OutXfer { To = name, Title = files.Count == 1 ? Path.GetFileName(files[0]) : $"{files.Count}개 파일", Total = files.Sum(f => new FileInfo(f).Length), State = "수락 기다리는 중" };
+        var x = new OutXfer { To = name, Title = files.Count == 1 ? Path.GetFileName(files[0]) : L($"{files.Count}개 파일", $"{files.Count} files"), Total = files.Sum(f => new FileInfo(f).Length), State = L("수락 기다리는 중", "Waiting for them to accept") };
         Outgoing.Insert(0, x); Changed?.Invoke();
         try
         {
-            await Client.SendFiles(S, baseUrl, peerId, files, (d, t, what) => Post(() => { x.Sent = d; x.State = "보내는 중"; Changed?.Invoke(); }));
-            x.Done = true; x.State = "보냄"; x.Sent = x.Total;
+            await Client.SendFiles(S, baseUrl, peerId, files, (d, t, what) => Post(() => { x.Sent = d; x.State = L("보내는 중", "Sending"); Changed?.Invoke(); }));
+            x.Done = true; x.State = L("보냄", "Sent"); x.Sent = x.Total;
         }
-        catch (Exception ex) { x.Failed = true; x.State = "실패: " + ex.Message; }
+        catch (Exception ex) { x.Failed = true; x.State = L("실패: ", "Failed: ") + ex.Message; }
         Changed?.Invoke();
     }
 
@@ -201,7 +207,7 @@ public sealed class App : ApplicationContext
                 if (!value) { File.Delete(SendToLink); return; }
                 dynamic wsh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
                 dynamic l = wsh.CreateShortcut(SendToLink);
-                l.TargetPath = Application.ExecutablePath; l.Arguments = "--send"; l.IconLocation = Application.ExecutablePath + ",0"; l.Description = "ShareNow 로 보내기";
+                l.TargetPath = Application.ExecutablePath; l.Arguments = "--send"; l.IconLocation = Application.ExecutablePath + ",0"; l.Description = L("ShareNow 로 보내기", "Send with ShareNow");
                 l.Save();
             }
             catch { }

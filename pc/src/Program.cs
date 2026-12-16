@@ -33,6 +33,7 @@ static class Program
         }
         ApplicationConfiguration.Initialize();
         var s = Settings.Load();
+        I18n.Set(s.Lang);
         Pal.Cur = Pal.For(s.Theme);
         var app = new App(s, args);
         _ = Task.Run(() => PipeLoop(app));
@@ -60,8 +61,9 @@ static class Program
     {
         ApplicationConfiguration.Initialize();
         Environment.SetEnvironmentVariable("SHARENOW_HOME", Path.Combine(Path.GetTempPath(), "ShareNow-shot"));
-        var s = Settings.Load(); s.Name = "내 PC"; s.GistToken = ""; s.SaveDir = @"D:\Downloads\ShareNow";
-        Pal.Cur = Pal.For(args.Length > 3 ? args[3] : "light");
+        var s = Settings.Load(); s.Lang = args.Length > 4 ? args[4] : "ko"; I18n.Set(s.Lang);
+        s.Name = L("내 PC", "My PC"); s.GistToken = ""; s.SaveDir = @"D:\Downloads\ShareNow";
+        s.Theme = args.Length > 3 ? args[3] : "light"; Pal.Cur = Pal.For(s.Theme);
         var app = new App(s, new[] { "--shot" });
         using var f = new MainForm(app) { StartPosition = FormStartPosition.Manual, Location = new System.Drawing.Point(-4000, -4000), ShowInTaskbar = false };
         f.Show(); f.ShowPage(args.Length > 2 ? args[2] : "home");

@@ -8,7 +8,7 @@ namespace ShareNow.App;
 /// <summary>파일을 끌어다 놓는 칸 (점선 테두리)</summary>
 sealed class DropZone : Control
 {
-    public string Title = "여기에 파일 · 폴더를 끌어다 놓으세요", Sub = "또는 눌러서 고르기";
+    public string Title = L("여기에 파일 · 폴더를 끌어다 놓으세요", "Drop files or folders here"), Sub = L("또는 눌러서 고르기", "or click to choose");
     bool _over;
     public event Action<string[]> Dropped;
     public DropZone()
