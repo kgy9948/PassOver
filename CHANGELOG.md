@@ -1,5 +1,13 @@
 # 변경 기록 · Changelog
 
+## 1.2.1 — 2026-12-18
+- 업데이트 확인이 사이트의 releases.json 을 먼저 읽어 GitHub 요청 한도(403)에 덜 걸립니다.
+
+---
+
+## 1.2.1 — 2026-12-18
+- Update checks read the site's releases.json first, so they hit GitHub's rate limit (403) less often.
+
 ## 1.2.0 — 2026-12-18
 - 실험실 2차 (모두 기본 꺼짐):
   - 🧪 끊기면 다시 보내기 (Windows · Android): Wi-Fi 가 끊기면 3번까지, 다 못 간 파일부터 이어서 보냄

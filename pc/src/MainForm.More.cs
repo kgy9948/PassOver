@@ -213,7 +213,8 @@ public sealed partial class MainForm
         {
             using var h = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
             h.DefaultRequestHeaders.UserAgent.ParseAdd("ShareNow/" + Program.Version);
-            var j = System.Text.Json.Nodes.JsonNode.Parse(await h.GetStringAsync("https://api.github.com/repos/kgy9948/ShareNow/releases/latest"));
+            var j = await SiteReleases.Latest(h, "ShareNow")   // 사이트 releases.json 먼저 (GitHub 한도에 덜 걸림)
+                    ?? System.Text.Json.Nodes.JsonNode.Parse(await h.GetStringAsync("https://api.github.com/repos/kgy9948/ShareNow/releases/latest"));
             string tag = ((string)j["tag_name"] ?? "").TrimStart('v');
             if (Version.TryParse(tag, out var nv) && nv > Version.Parse(Program.Version))
             {
