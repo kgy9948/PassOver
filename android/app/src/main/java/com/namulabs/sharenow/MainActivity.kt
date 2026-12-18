@@ -167,7 +167,8 @@ private fun App(setTheme: (String) -> Unit) {
     if (!Store.setupDone) SetupDialog(setTheme)
 }
 
-/** 처음 설정: 이름 · 테마 → 받기 → 보내기 · 연결 → 끝. 건너뛰어도 다시 묻지 않고, 설정 › '처음 설정 다시 하기' 로 다시 엶 */
+/** 처음 설정: 이름 · 테마 → 받기 → 보내기 · 연결 → 끝. 건너뛰어도 다시 묻지 않고, 설정 › '처음 설정 다시 하기' 로 다시 엶.
+ *  (예전엔 3버튼 내비게이션에서 '건너뛰기 · 다음' 이 바 밑에 깔려 눌리지 않았음) */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SetupDialog(setTheme: (String) -> Unit) {
@@ -178,7 +179,9 @@ private fun SetupDialog(setTheme: (String) -> Unit) {
         if (apply) { if (name.isNotBlank()) Store.name = name.trim(); Store.autoAccept = auto; Store.theme = theme; setTheme(theme); Node.refresh() }
         Store.setupDone = true; Store.save()
     }
-    androidx.compose.ui.window.Dialog({}, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, dismissOnBackPress = false)) {
+    // 별도 창(Dialog) 대신 앱 화면 위에 바로 겹쳐 그림: Dialog 창 안에서는 내비게이션 바 높이가 0 으로 와서 버튼이 바 밑에 깔렸음
+    androidx.activity.compose.BackHandler {}   // 뒤로 가기로 닫히지 않게 (예전과 같음)
+    run {
         Surface(Modifier.fillMaxSize(), color = p.window) {
             Column(Modifier.fillMaxSize().systemBarsPadding().padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 40.dp)) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {

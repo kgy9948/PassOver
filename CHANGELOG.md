@@ -1,5 +1,15 @@
 # 변경 기록 · Changelog
 
+## 1.5.2 — 2026-12-18
+- 고침 (Android): 3버튼 내비게이션을 쓰는 폰에서 처음 설정의 '건너뛰기 · 다음' 버튼이 내비게이션 바 밑에 깔려 눌리지 않던 문제. 처음 설정 화면이 이제 바 위에서 끝납니다
+
+---
+
+## 1.5.2 — 2026-12-18
+- Fixed (Android): on phones with 3-button navigation, the first-run setup's Skip and Next buttons sat under the navigation bar and couldn't be tapped. The setup screen now ends above the bar
+
+---
+
 ## 1.5.1 — 2026-12-18
 - 인터넷 너머로 (웹 P2P): 연결 신호를 ntfy.sh 대신 공개 MQTT 중계(EMQX, 안 되면 HiveMQ)로 보냅니다. ntfy.sh 가 브라우저에서 오는 신호 보내기를 막아 연결이 안 되던 문제를 고쳤습니다. 신호는 여전히 링크 안의 열쇠로 암호화되고, 끊기면 다시 붙습니다
 
