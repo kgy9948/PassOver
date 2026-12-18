@@ -1,5 +1,7 @@
 package com.namulabs.sharenow
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
@@ -40,6 +42,8 @@ data class Trusted(val id: String, val name: String, val key: String, val addr: 
 object Store {
     private lateinit var p: android.content.SharedPreferences
     lateinit var id: String; var name = ""; var autoAccept = false; var theme = "auto"; var gistToken = ""
+    /** 처음 설정을 마쳤거나 건너뜀 */
+    var setupDone by androidx.compose.runtime.mutableStateOf(true)
     val trusted = mutableStateListOf<Trusted>()
     val manual = mutableStateListOf<String>()
     fun init(c: Context) {
@@ -48,11 +52,12 @@ object Store {
         id = p.getString("id", null) ?: rnd(8).also { p.edit().putString("id", it).apply() }
         name = p.getString("name", null) ?: (Build.MODEL ?: "Android")
         autoAccept = p.getBoolean("autoAccept", false); theme = p.getString("theme", "auto")!!; gistToken = p.getString("gist", "")!!
+        setupDone = p.getBoolean("setupDone", false)
         JSONArray(p.getString("trusted", "[]")).let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { trusted += Trusted(it.getString("id"), it.getString("name"), it.getString("key"), it.optString("addr").ifEmpty { null }) } }
         JSONArray(p.getString("manual", "[]")).let { a -> for (i in 0 until a.length()) manual += a.getString(i) }
     }
     fun save() {
-        p.edit().putString("name", name).putBoolean("autoAccept", autoAccept).putString("theme", theme).putString("gist", gistToken)
+        p.edit().putString("name", name).putBoolean("autoAccept", autoAccept).putString("theme", theme).putString("gist", gistToken).putBoolean("setupDone", setupDone)
             .putString("trusted", JSONArray(trusted.map { JSONObject().put("id", it.id).put("name", it.name).put("key", it.key).put("addr", it.addr ?: "") }).toString())
             .putString("manual", JSONArray(manual.toList()).toString()).apply()
     }

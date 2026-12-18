@@ -5,7 +5,7 @@ namespace ShareNow;
 /// <summary>설정 (Windows: %APPDATA%\ShareNow, Linux · macOS: ~/.config/sharenow)</summary>
 public sealed class Settings
 {
-    public const string Version = "1.4.0";
+    public const string Version = "1.5.0";
     public const int DefaultPort = 47290;
     public string Id = Guid.NewGuid().ToString("N")[..12];
     public string Name = Environment.MachineName;
@@ -22,6 +22,8 @@ public sealed class Settings
     public Dictionary<string, List<string>> PeerAddrs = new();
     /// <summary>UPnP: 공유기에 받기 포트를 자동으로 열기 (기본 꺼짐). UpnpPort = 지금 열어 둔 바깥 포트 (제거할 때 닫기용)</summary>
     public bool Upnp; public int UpnpPort;
+    /// <summary>처음 설정을 마쳤거나 건너뜀 (PC 앱이 처음 창을 열 때 묻는 데 씀)</summary>
+    public bool SetupDone;
     public string GistToken = "";
     public string Theme = "auto";
     public string Lang = "auto";
@@ -74,7 +76,7 @@ public sealed class Settings
                 s.ManualPeers = (o["manualPeers"] as JsonArray)?.Select(x => (string)x).Where(x => x != null).ToList() ?? new();
                 s.ClipSync = (bool?)o["clipSync"] ?? false;
                 if (o["peerAddrs"] is JsonObject pa) foreach (var kv in pa) if (kv.Value is JsonArray a) s.PeerAddrs[kv.Key] = a.Select(x => (string)x).Where(x => !string.IsNullOrEmpty(x)).ToList();
-                s.Upnp = (bool?)o["upnp"] ?? false; s.UpnpPort = (int?)o["upnpPort"] ?? 0;
+                s.Upnp = (bool?)o["upnp"] ?? false; s.UpnpPort = (int?)o["upnpPort"] ?? 0; s.SetupDone = (bool?)o["setupDone"] ?? false;
                 s.GistToken = Secret.Unprotect((string)o["gistToken"] ?? "");
                 s.Theme = (string)o["theme"] ?? "auto";
                 s.Lang = (string)o["lang"] ?? "auto";
@@ -97,7 +99,7 @@ public sealed class Settings
                 ["id"] = Id, ["name"] = Name, ["port"] = Port, ["saveDir"] = SaveDir, ["autoAccept"] = AutoAccept,
                 ["trusted"] = new JsonArray(Trusted.Select(x => (JsonNode)new JsonObject { ["id"] = x.Id, ["name"] = x.Name, ["key"] = x.Key, ["addr"] = x.Addr }).ToArray()),
                 ["manualPeers"] = new JsonArray(ManualPeers.Select(x => (JsonNode)x).ToArray()),
-                ["clipSync"] = ClipSync, ["upnp"] = Upnp, ["upnpPort"] = UpnpPort,
+                ["clipSync"] = ClipSync, ["upnp"] = Upnp, ["upnpPort"] = UpnpPort, ["setupDone"] = SetupDone,
                 ["peerAddrs"] = new JsonObject(PeerAddrs.Select(x => KeyValuePair.Create(x.Key, (JsonNode)new JsonArray(x.Value.Select(v => (JsonNode)v).ToArray())))), ["gistToken"] = Secret.Protect(GistToken), ["theme"] = Theme, ["lang"] = Lang,
                 ["labs"] = new JsonObject(Labs.Where(x => x.Value).Select(x => KeyValuePair.Create(x.Key, (JsonNode)true)))
             };

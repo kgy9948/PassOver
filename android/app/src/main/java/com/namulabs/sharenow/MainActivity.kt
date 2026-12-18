@@ -164,6 +164,69 @@ private fun App(setTheme: (String) -> Unit) {
         }
     }
     AskDialog()
+    if (!Store.setupDone) SetupDialog(setTheme)
+}
+
+/** 처음 설정: 이름 · 테마 → 받기 → 보내기 · 연결 → 끝. 건너뛰어도 다시 묻지 않고, 설정 › '처음 설정 다시 하기' 로 다시 엶 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SetupDialog(setTheme: (String) -> Unit) {
+    val p = LP.current; val ctx = LocalContext.current
+    var step by remember { mutableIntStateOf(0) }
+    var name by remember { mutableStateOf(Store.name) }; var theme by remember { mutableStateOf(Store.theme) }; var auto by remember { mutableStateOf(Store.autoAccept) }
+    fun finish(apply: Boolean) {
+        if (apply) { if (name.isNotBlank()) Store.name = name.trim(); Store.autoAccept = auto; Store.theme = theme; setTheme(theme); Node.refresh() }
+        Store.setupDone = true; Store.save()
+    }
+    androidx.compose.ui.window.Dialog({}, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, dismissOnBackPress = false)) {
+        Surface(Modifier.fillMaxSize(), color = p.window) {
+            Column(Modifier.fillMaxSize().systemBarsPadding().padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 40.dp)) {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("${step + 1} / 4", color = p.sub, fontSize = 13.sp)
+                    when (step) {
+                        0 -> {
+                            Text(L("ShareNow 에 오신 걸 환영합니다", "Welcome to ShareNow"), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.text)
+                            Sub(L("어떤 기기로든 보내고 받습니다. 받는 쪽에 앱이 없어도, Wi-Fi 가 없어도 됩니다. 몇 가지만 정하면 바로 씁니다 (나중에 언제든 바꿈).", "Send to and receive from any device, even without the app or Wi-Fi on the other side. Pick a few things and you're ready (change them anytime)."))
+                            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(L("이 기기 이름 (다른 기기에 보이는 이름)", "This device's name (what others see)")) }, singleLine = true, shape = RoundedCornerShape(11.dp))
+                            Text(L("테마", "Theme"), fontWeight = FontWeight.SemiBold, color = p.text)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("auto" to L("자동", "Auto"), "light" to L("심플 라이트", "Simple light"), "dark" to L("심플 다크", "Simple dark")).forEach { (k, n) ->
+                                    FilterChip(theme == k, { theme = k; setTheme(k) }, { Text(n) }) }
+                            }
+                        }
+                        1 -> {
+                            Text(L("받기", "Receiving"), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.text)
+                            Sub(L("앱을 열면 받기가 켜지고, 알림 한 줄로 계속 받을 수 있습니다 (알림의 '끄기' 나 빠른 설정 타일로 끔). 받은 파일은 다운로드/ShareNow 에 저장됩니다.", "Opening the app turns receiving on, and one notification keeps it going (turn it off from the notification or the Quick Settings tile). Files are saved to Download/ShareNow."))
+                            Toggle(L("모든 기기에서 묻지 않고 받기", "Accept from everyone without asking"), L("끄면 짝지은 기기만 바로 받고 나머지는 묻습니다 (권장)", "Off: only paired devices skip the question (recommended)"), auto) { auto = it }
+                            Sub(L("짝짓기: 받기 · 기기 › 짝짓기에서 상대 기기의 PIN 을 넣으면 서로 묻지 않고 주고받습니다.", "Pairing: enter the other device's PIN under Receive › Pairing and you send without asking."))
+                        }
+                        2 -> {
+                            Text(L("보내기 · 연결", "Sending · connections"), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.text)
+                            listOf(
+                                L("📤 여러 기기에 한 번에: 주변 기기 왼쪽 칸을 여러 개 골라 보냅니다.", "📤 Several at once: tick several nearby devices and send."),
+                                L("🔔 뒤에서 끝까지: 앱을 나가거나 화면을 꺼도 계속 보내고, 알림에서 진행 · 취소.", "🔔 Keeps going: leave the app or turn the screen off; progress and cancel in the notification."),
+                                L("↗ 공유 메뉴에 기기가 바로: 갤러리 등의 '공유' 에 최근 · 짝지은 기기가 'ShareNow · 이름' 으로 뜹니다.", "↗ Devices in the Share menu: recent and paired devices appear as 'ShareNow · name' in any app's Share."),
+                                L("📡 Wi-Fi 없이 (핫스팟): 이 폰이 인터넷 없는 Wi-Fi 를 열고, 상대는 QR 두 개만 찍습니다.", "📡 No Wi-Fi (hotspot): this phone opens an offline Wi-Fi; the other side scans two QR codes."),
+                                L("🌐 인터넷 너머로 (P2P): 다른 망이어도 링크 하나로, 파일은 서버를 거치지 않습니다.", "🌐 Over the internet (P2P): one link, even on another network; files never touch a server."),
+                                L("🛰️ 짝지은 기기는 같은 Wi-Fi → Tailscale · VPN → 인터넷 순으로 알아서 길을 찾습니다.", "🛰️ Paired devices find the way: same Wi-Fi → Tailscale · VPN → internet.")
+                            ).forEach { Text(it, color = p.text, fontSize = 15.sp) }
+                        }
+                        else -> {
+                            Text(L("다 됐습니다", "All set"), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.text)
+                            Sub(L("PC 에도 ShareNow 를 깔면 같은 Wi-Fi 에서 바로 보입니다. 이 설정은 설정 › '처음 설정 다시 하기' 에서 다시 열 수 있습니다.", "Install ShareNow on your PC and it shows up right away on the same Wi-Fi. Reopen this anytime from Settings › 'Run setup again'."))
+                            Sub(L("이름: ", "Name: ") + name)
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (step < 3) TextButton({ finish(false) }) { Text(L("건너뛰기", "Skip"), color = p.sub) }
+                    Spacer(Modifier.weight(1f))
+                    if (step > 0) Btn(L("이전", "Back")) { step-- }
+                    Btn(if (step == 3) L("시작하기", "Get started") else L("다음", "Next"), primary = true) { if (step == 3) finish(true) else step++ }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -469,6 +532,7 @@ private fun SettingsPage(setTheme: (String) -> Unit) {
     val ctx = LocalContext.current; val p = LP.current
     NowCard(L("테마", "Theme")) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("auto" to L("자동", "Auto"), "light" to L("심플 라이트", "Simple light"), "dark" to L("심플 다크", "Simple dark")).forEach { (k, n) -> FilterChip(Store.theme == k, { setTheme(k) }, { Text(n) }) } }
+        Btn(L("처음 설정 다시 하기", "Run setup again"), Icons.Outlined.Refresh) { Store.setupDone = false }
     }
     NowCard(L("실험실", "Labs"), L("시험 중인 기능 · 모두 기본은 꺼져 있습니다", "Features being tried out · all off by default")) {
         Text(L("⚠ 실험 기능은 불안정하거나 예고 없이 바뀌거나 빠질 수 있습니다. 문제가 생기면 끄세요.", "⚠ Lab features may be unstable and may change or disappear without notice. If something goes wrong, turn them off."),

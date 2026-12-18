@@ -80,6 +80,7 @@ static class Program
         s.Name = L("내 PC", "My PC"); s.GistToken = ""; s.SaveDir = @"D:\Downloads\ShareNow";
         s.Theme = args.Length > 3 ? args[3] : "light"; Pal.Cur = Pal.For(s.Theme);
         var app = new App(s, new[] { "--shot" });
+        if (args.Length > 2 && args[2].StartsWith("setup")) return SetupForm.Shot(app, args[1], args[2].Length > 5 ? args[2][5] - '0' : 0);
         using var f = new MainForm(app) { StartPosition = FormStartPosition.Manual, Location = new System.Drawing.Point(-4000, -4000), ShowInTaskbar = false };
         if (args.Length > 5 && int.TryParse(args[5], out int h)) f.Height = h;   // shot <png> <page> <theme> <lang> <height>: 아래쪽 칸까지 찍기
         f.Show(); f.ShowPage(args.Length > 2 ? args[2] : "home");

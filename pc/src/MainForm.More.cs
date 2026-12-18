@@ -192,7 +192,8 @@ public sealed partial class MainForm
         var v = Card(page, L("업데이트", "Updates"));
         v.Add(Ui.Text(L("지금 버전 ", "Version ") + Program.Version, Pal.Bold));
         _upd = v.Add(Ui.Sub(L("GitHub 의 최신 릴리스와 비교합니다.", "Compares with the latest release on GitHub.")));
-        v.Add(new Row(Btn(L("업데이트 확인", "Check for updates"), async (_, _) => await CheckUpdate(), glyph: Ui.GSync)));
+        v.Add(new Row(Btn(L("업데이트 확인", "Check for updates"), async (_, _) => await CheckUpdate(), glyph: Ui.GSync),
+            Btn(L("처음 설정 다시 하기", "Run setup again"), (_, _) => SetupForm.Run(_app, this), glyph: Ui.GSync)));
         var a = Card(page, "ShareNow", L("어디서나 · 어떤 기기에서나 보내고 받기. MIT 라이선스 · AI(Claude Code)로 만들었습니다.", "Send and receive anywhere, on any device. MIT license · made with AI (Claude Code)."));
         a.Add(new Row(Btn(L("웹사이트", "Website"), (_, _) => App.OpenUrl("https://kgy9948.github.io/ShareNow/"), glyph: Ui.GGlobe),
             Btn("GitHub", (_, _) => App.OpenUrl("https://github.com/kgy9948/ShareNow"), glyph: Ui.GLink),

@@ -1,5 +1,18 @@
 # 변경 기록 · Changelog
 
+## 1.5.0 — 2026-12-18
+- **처음 실행 설정** (PC · 폰): 처음 열 때 4단계로 정합니다. 언제든 건너뛸 수 있고, PC 는 정보 › '처음 설정 다시 하기', 폰은 설정 › '처음 설정 다시 하기' 로 다시 엶. 이미 쓰던 사람도 업데이트 후 한 번 보여 줌
+  - PC: 이 PC 이름 · 테마 · 언어 → 저장 폴더 · 받는 방식(짝지은 기기만 바로 / 모두) · Windows 시작할 때 켜기 · 탐색기 보내기 메뉴(기기별 항목 포함) → 클립보드 함께 쓰기 · UPnP(경고 후) · 새 보내기 기능과 핫스팟 사용 가능 여부 안내 → 끝
+  - 폰: 이 기기 이름 · 테마 → 받는 방식 · 받기 안내 → 여러 기기 · 뒤에서 보내기 · 공유 메뉴 기기 · Wi-Fi 없이 · 인터넷 P2P · 길 자동 찾기 안내 → 끝
+
+---
+
+## 1.5.0 — 2026-12-18
+- **First-run setup** (PC and phone): four short steps the first time you open it. Skip anytime; reopen from About › 'Run setup again' on the PC or Settings › 'Run setup again' on the phone. Existing users see it once after updating
+  - PC: this PC's name, theme, language → save folder, who can send without asking, start with Windows, Explorer Send to (with per-device entries) → shared clipboard, UPnP (after a warning), the new send features and whether the hotspot works here → done
+  - Phone: device name, theme → who can send without asking, how receiving works → several devices, background sending, devices in the Share menu, no-Wi-Fi hotspot, internet P2P, automatic paths → done
+
+
 ## 1.4.0 — 2026-12-18
 - 받는 쪽에 Wi-Fi 가 없어도 보내기:
   - **폰 · Wi-Fi 없이 (핫스팟)**: 버튼 하나로 폰이 인터넷 없는 Wi-Fi 를 열고, 상대는 카메라로 Wi-Fi QR → 주소 QR. 골라 둔 파일이 있으면 바로 그 파일 받기 링크(1시간), 없으면 보내기 · 받기 페이지. 모바일 데이터를 쓰지 않음. '핫스팟 끄기' 버튼

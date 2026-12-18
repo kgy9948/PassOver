@@ -181,6 +181,7 @@ public sealed class App : ApplicationContext
 
     public void ShowMain(string page = null)
     {
+        if (!S.SetupDone && !_shot && (Form == null || Form.IsDisposed)) SetupForm.Run(this);   // 처음 창을 열 때 한 번 (건너뛰어도 다시 묻지 않음)
         if (Form == null || Form.IsDisposed)
         {
             Form = new MainForm(this);
