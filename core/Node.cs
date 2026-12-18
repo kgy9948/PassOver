@@ -227,6 +227,8 @@ public sealed class Node : IDisposable
         }
         catch { }
         // 폴더째 보낸 것: 맨 위 폴더 이름이 이미 있으면 "이름 (2)" 로 (기존 폴더에 섞이지 않게)
+        // 단, 짝지은 기기가 끊긴 전송을 이어 보내는 것(resume)이면 같은 폴더에 이어 담음 (파일은 여전히 덮어쓰지 않음)
+        if (!(inc.Trusted && (bool?)o["resume"] == true))
         try
         {
             foreach (var top in inc.Files.Where(f => f.Dir.Length > 0).Select(f => f.Dir.Split(Path.DirectorySeparatorChar)[0]).Distinct().ToList())

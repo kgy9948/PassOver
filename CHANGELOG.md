@@ -1,5 +1,27 @@
 # 변경 기록 · Changelog
 
+## 1.2.0 — 2026-12-18
+- 실험실 2차 (모두 기본 꺼짐):
+  - 🧪 끊기면 다시 보내기 (Windows · Android): Wi-Fi 가 끊기면 3번까지, 다 못 간 파일부터 이어서 보냄
+  - 🧪 주고받는 동안 PC 잠들지 않게 (Windows · 시스템): 전송 중에만 전원 요청, 설정 값은 안 바꿈
+  - 🧪 주고받는 동안 Wi-Fi 절전 끄기 (Windows · 시스템): 지금 전원 계획의 '무선 어댑터 절전 모드' 를 전송 중에만 최대 성능으로, 끝나면 원래 값
+  - 🧪 주고받는 동안 Wi-Fi 고성능 · CPU 깨어 있기 (Android · 시스템): 전송 중에만 Wi-Fi · CPU 잠금
+  - 🧪 배터리 최적화에서 빼기 (Android · 시스템): 받기를 켜 둔 동안 Android 가 앱을 재우지 않게 (시스템 창에서 허락)
+- 시스템을 건드리는 실험 기능은 켤 때 무엇을 바꾸는지 · 생길 수 있는 문제 · 되돌리는 법을 보여 주고 '이해했고 켭니다' 를 눌러야 켜짐. 바꾸기 전 값을 저장해 두고 끄면 정확히 원래대로
+- 실험실 › 모두 되돌리기 버튼 (Windows · Android). Windows 는 앱을 끌 때 · 다음에 켤 때 · 제거할 때도 자동으로 되돌림
+
+---
+
+## 1.2.0 — 2026-12-18
+- Labs, round 2 (all off by default):
+  - 🧪 Retry when the connection drops (Windows, Android): up to 3 times, picking up from the files that didn't arrive
+  - 🧪 Keep the PC awake while transferring (Windows, system): a power request only during transfers; no settings are changed
+  - 🧪 Turn off Wi-Fi power saving while transferring (Windows, system): the current power plan's 'Wireless adapter power saving mode' goes to maximum performance only during transfers, then back
+  - 🧪 Wi-Fi high performance and CPU awake while transferring (Android, system): Wi-Fi and CPU locks only during transfers
+  - 🧪 Exclude from battery optimization (Android, system): Android won't put the app to sleep while receiving is on (you approve it in the system dialog)
+- Lab features that touch the system show what they change, what can go wrong and how to undo it, and only turn on after 'I understand, turn on'. The previous values are saved and restored exactly when turned off
+- Labs › Undo everything button (Windows, Android). On Windows the changes are also undone when ShareNow quits, the next time it starts, and on uninstall
+
 ## 1.1.0 — 2026-12-18
 - 폴더째 보내기: 받는 쪽에 같은 폴더 구조로 저장 (Windows · Android · 명령줄. Windows · 명령줄은 같은 이름의 폴더가 있으면 '이름 (2)')
 - 보내는 중 취소: Windows '주고받은 기록'과 Android 보내기 화면에 '취소' 버튼

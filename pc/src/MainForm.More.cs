@@ -133,16 +133,54 @@ public sealed partial class MainForm
         LabSwitch(c, "lab.autoOpenLinks", L("🧪 짝지은 기기가 보낸 링크 바로 열기", "🧪 Open links from paired devices right away"),
             L("짝지은 기기가 링크(주소 하나)만 보내면 묻지 않고 브라우저로 엽니다.", "When a paired device sends just a link, it opens in the browser without asking."),
             L("짝지은 기기가 보낸 링크를 묻지 않고 바로 엽니다. 그 기기를 다른 사람이 쓰면 원하지 않는 페이지가 열릴 수 있습니다. 켤까요?", "Links from paired devices will open without asking. If someone else uses that device, unwanted pages may open. Turn this on?"));
+        LabSwitch(c, "lab.autoRetry", L("🧪 끊기면 다시 보내기 (3번까지)", "🧪 Retry when the connection drops (up to 3 times)"),
+            L("Wi-Fi 가 끊기면 못 간 파일부터 다시 보냅니다. 짝짓지 않은 기기는 다시 수락해야 합니다.", "Resends the files that didn't arrive when Wi-Fi drops. Unpaired devices must accept again."));
+
+        var sys = Card(page, L("🧪 시스템 튜닝 (Windows 설정을 건드림)", "🧪 System tuning (touches Windows settings)"),
+            L("주고받는 동안에만 켜지고, 끝나고 15초 뒤 · 끌 때 · 앱을 끌 때 · 제거할 때 원래 값으로 돌아갑니다. 켤 때 무엇을 바꾸는지 보여 줍니다.", "Active only while sending or receiving; restored 15 s after, when turned off, when ShareNow quits and on uninstall. You'll see exactly what changes before turning one on."));
+        LabSwitch(sys, "lab.keepAwake", L("🧪 주고받는 동안 PC 잠들지 않게", "🧪 Keep the PC awake while transferring"),
+            L("큰 파일을 받는 중에 PC 가 절전 모드로 들어가 끊기는 것을 막습니다.", "Stops the PC from going to sleep in the middle of a big transfer."),
+            warn: () => LabWarnForm.Ask(this, L("주고받는 동안 PC 잠들지 않게", "Keep the PC awake while transferring"),
+                L("• 주고받는 동안 Windows 에 'ShareNow 가 시스템을 쓰는 중' 전원 요청을 겁니다 (SetThreadExecutionState · ES_SYSTEM_REQUIRED).\n• 레지스트리 · 전원 계획은 바꾸지 않습니다. 'powercfg /requests' 에 ShareNow 가 보입니다.",
+                  "• While transferring, ShareNow tells Windows the system is in use (SetThreadExecutionState · ES_SYSTEM_REQUIRED).\n• No registry or power plan values change. ShareNow shows up in 'powercfg /requests'."),
+                L("• 전송이 멈춘 채 오래 남아 있으면 그동안 PC 가 자동으로 잠들지 않아 배터리가 더 닳습니다.\n• 노트북 덮개를 닫거나 직접 절전하는 것은 막지 않습니다.",
+                  "• If a transfer hangs, the PC won't fall asleep on its own meanwhile, using more battery.\n• Closing the lid or choosing Sleep yourself still works."),
+                L("이 스위치를 끄거나 ShareNow 를 끄면 바로 풀립니다 (Windows 가 자동으로 풉니다).", "Turn this switch off or quit ShareNow; Windows releases it right away.")));
+        LabSwitch(sys, "lab.wifiPerf", L("🧪 주고받는 동안 Wi-Fi 절전 끄기", "🧪 Turn off Wi-Fi power saving while transferring"),
+            L("노트북에서 Wi-Fi 어댑터 절전 때문에 속도가 들쭉날쭉하거나 끊기는 것을 줄입니다.", "On laptops, reduces the stutter and drops caused by Wi-Fi adapter power saving."),
+            warn: () =>
+            {
+                var w = SysLabs.ReadWifiPower();
+                if (w == null) { MessageBox.Show(this, L("이 PC 의 전원 계획에는 '무선 어댑터 설정' 이 없어 켤 수 없습니다.", "This PC's power plan has no 'Wireless Adapter Settings', so this can't be turned on."), L("실험실", "Labs")); return false; }
+                return LabWarnForm.Ask(this, L("주고받는 동안 Wi-Fi 절전 끄기", "Turn off Wi-Fi power saving while transferring"),
+                    L($"• 지금 전원 계획 ({w.Value.scheme}) 의 '무선 어댑터 설정 › 절전 모드'\n   (powercfg 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 / 12bbebe6-58d6-4636-95bb-3217ef867c1a)\n• 전원 연결 {w.Value.ac} → 0, 배터리 {w.Value.dc} → 0 (0 = 최대 성능)\n• 주고받는 동안만 바꾸고, 끝나고 15초 뒤 원래 값으로. 원래 값은 설정 폴더의 labs-backup.json 에 저장합니다.",
+                      $"• 'Wireless Adapter Settings › Power Saving Mode' of the current power plan ({w.Value.scheme})\n   (powercfg 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 / 12bbebe6-58d6-4636-95bb-3217ef867c1a)\n• Plugged in {w.Value.ac} → 0, on battery {w.Value.dc} → 0 (0 = maximum performance)\n• Only while transferring, restored 15 s after. The original values are saved in labs-backup.json in the settings folder."),
+                    L("• 전송 중에는 노트북 배터리가 조금 더 빨리 닳습니다.\n• 회사 · 학교 PC 는 정책으로 막혀 있을 수 있습니다 (그러면 알림을 띄우고 아무것도 바꾸지 않습니다).\n• 전송 중에 PC 가 갑자기 꺼지면, 다음에 ShareNow 를 켤 때 되돌립니다.",
+                      "• Laptop battery drains a bit faster during transfers.\n• Work or school PCs may block this by policy (you'll get a notice and nothing changes).\n• If the PC shuts down mid-transfer, ShareNow restores it the next time it starts."),
+                    L($"• 이 스위치 끄기 · '모두 되돌리기' 버튼 · ShareNow 끄기 · 앱 제거 때 자동으로 되돌립니다.\n• 직접: 제어판 › 전원 옵션 › 고급 설정 › 무선 어댑터 설정, 또는\n   powercfg /setacvalueindex SCHEME_CURRENT 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a {w.Value.ac}\n   powercfg /setdcvalueindex SCHEME_CURRENT 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a {w.Value.dc}",
+                      $"• Turn this switch off, press 'Undo everything', quit ShareNow or uninstall it — all restore automatically.\n• By hand: Control Panel › Power Options › Advanced settings › Wireless Adapter Settings, or\n   powercfg /setacvalueindex SCHEME_CURRENT 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a {w.Value.ac}\n   powercfg /setdcvalueindex SCHEME_CURRENT 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a {w.Value.dc}"));
+            });
+
+        var undo = Card(page, L("모두 되돌리기", "Undo everything"), L("실험 기능을 모두 끄고, 실험실이 바꾼 Windows 설정을 원래 값으로 돌려놓습니다.", "Turns every lab feature off and puts any Windows setting the Labs changed back to its original value."));
+        undo.Add(new Row(Btn(L("실험실 › 모두 되돌리기", "Labs › Undo everything"), (_, _) =>
+        {
+            if (MessageBox.Show(this, L("실험 기능을 모두 끄고 바꾼 시스템 설정을 되돌릴까요?", "Turn every lab feature off and restore the system settings?"), L("실험실", "Labs"), MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            S.Labs.Clear(); S.Save();
+            var fails = SysLabs.RestoreAll();
+            MessageBox.Show(this, fails.Count == 0 ? L("모두 되돌렸습니다 ✓", "Everything is back to normal ✓") : L("일부를 되돌리지 못했습니다:\n", "Some settings could not be restored:\n") + string.Join("\n", fails), L("실험실", "Labs"));
+            BeginInvoke(_app.ReopenMain);
+        }, FlatButton.Kind.Danger, Ui.GSync)));
     }
 
-    void LabSwitch(Card c, string key, string title, string desc, string confirm = null)
+    /// <summary>실험실 스위치. confirm: 켤 때 한 번 더 묻기, warn: 시스템을 건드리는 것 — 경고 창에서 '이해했고 켭니다' 를 눌러야 켜짐</summary>
+    void LabSwitch(Card c, string key, string title, string desc, string confirm = null, Func<bool> warn = null)
     {
         var sw = c.Add(new Switch(title, desc)); sw.Checked = S.Lab(key);
         bool busy = false;
         sw.CheckedChanged += (_, _) =>
         {
             if (busy) return;
-            if (sw.Checked && confirm != null && MessageBox.Show(this, confirm, L("실험실", "Labs"), MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK)
+            if (sw.Checked && ((confirm != null && MessageBox.Show(this, confirm, L("실험실", "Labs"), MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) || (warn != null && !warn())))
             { busy = true; sw.Checked = false; busy = false; return; }
             S.SetLab(key, sw.Checked);
         };

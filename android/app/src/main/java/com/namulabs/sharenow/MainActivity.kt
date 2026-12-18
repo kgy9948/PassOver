@@ -88,7 +88,9 @@ private fun Toggle(title: String, sub: String?, checked: Boolean, onChange: (Boo
 }
 
 class MainActivity : ComponentActivity() {
-    companion object { var visible = false; val asking = mutableStateOf<Incoming?>(null); val staged = mutableStateListOf<SharedItem>(); val stagedText = mutableStateOf("") }
+    companion object { var visible = false; val asking = mutableStateOf<Incoming?>(null); val staged = mutableStateListOf<SharedItem>(); val stagedText = mutableStateOf("")
+        /** 실험실 › 모두 되돌리기 뒤 스위치를 다시 그리기 */
+        val labsVer = mutableIntStateOf(0) }
     private val perm = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
 
     override fun onCreate(b: Bundle?) {
@@ -175,7 +177,7 @@ private fun SendPage() {
             try {
                 withContext(Dispatchers.IO) {
                     if (txt.isNotBlank()) Client.sendText(base, id, txt)
-                    if (its.isNotEmpty()) Client.sendFiles(ctx, base, id, its) { d, t -> if (t0 == 0L) t0 = System.currentTimeMillis(); sent = d; tot = t; prog = d.toFloat() / maxOf(1L, t) }
+                    if (its.isNotEmpty()) Client.sendFiles(ctx, base, id, its, { s -> status = s }) { d, t -> if (t0 == 0L) t0 = System.currentTimeMillis(); sent = d; tot = t; prog = d.toFloat() / maxOf(1L, t) }
                 }
                 status = L("✓ $name 에게 보냈습니다", "✓ Sent to $name"); MainActivity.staged.clear(); MainActivity.stagedText.value = ""
             } catch (e: Exception) { status = if (stopped) L("보내기를 취소했습니다", "Sending cancelled") else L("보내지 못했습니다: ", "Could not send: ") + (e.message ?: "") }
@@ -363,13 +365,22 @@ private fun MemoPage() {
 }
 
 // ───────────── 설정 ─────────────
-/** 실험실 스위치: 기본 꺼짐, 위험한 것은 켤 때 한 번 더 묻기 */
+/** 실험실 스위치: 기본 꺼짐, 위험한 것은 켤 때 한 번 더 묻기.
+ *  warn(바꾸는 것, 문제, 되돌리기): 시스템을 건드리는 것 — 경고 창에서 '이해했고 켭니다' 를 눌러야 켜짐. onOn/onOff: 켜고 끌 때 할 일 */
 @Composable
-private fun LabToggle(key: String, title: String, sub: String, confirm: String? = null) {
+private fun LabToggle(key: String, title: String, sub: String, confirm: String? = null, warn: Triple<String, String, String>? = null, onOn: () -> Unit = {}, onOff: () -> Unit = {}) {
     var on by remember { mutableStateOf(Store.lab(key)) }; var ask by remember { mutableStateOf(false) }
-    Toggle(title, sub, on) { v -> if (v && confirm != null) ask = true else { on = v; Store.setLab(key, v) } }
-    if (ask) AlertDialog(onDismissRequest = { ask = false }, title = { Text(L("실험실", "Labs")) }, text = { Text(confirm ?: "") },
-        confirmButton = { Button({ on = true; Store.setLab(key, true); ask = false }) { Text(L("켜기", "Turn on")) } },
+    Toggle(title, sub, on) { v -> if (v && (confirm != null || warn != null)) ask = true else { on = v; Store.setLab(key, v); if (v) onOn() else onOff() } }
+    if (ask && warn != null) AlertDialog(onDismissRequest = { ask = false }, title = { Text(L("⚠ 시스템 설정을 바꾸는 실험 기능", "⚠ A lab feature that changes system settings")) },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, fontWeight = FontWeight.Bold)
+            Text(L("바꾸는 것", "What changes"), fontWeight = FontWeight.SemiBold); Text(warn.first, fontSize = 13.sp)
+            Text(L("생길 수 있는 문제", "Possible problems"), fontWeight = FontWeight.SemiBold); Text(warn.second, fontSize = 13.sp)
+            Text(L("되돌리는 법", "How to undo"), fontWeight = FontWeight.SemiBold); Text(warn.third, fontSize = 13.sp) } },
+        confirmButton = { Button({ on = true; Store.setLab(key, true); ask = false; onOn() }) { Text(L("이해했고 켭니다", "I understand, turn on")) } },
+        dismissButton = { TextButton({ ask = false }) { Text(L("취소", "Cancel")) } })
+    else if (ask) AlertDialog(onDismissRequest = { ask = false }, title = { Text(L("실험실", "Labs")) }, text = { Text(confirm ?: "") },
+        confirmButton = { Button({ on = true; Store.setLab(key, true); ask = false; onOn() }) { Text(L("켜기", "Turn on")) } },
         dismissButton = { TextButton({ ask = false }) { Text(L("취소", "Cancel")) } })
 }
 
@@ -383,11 +394,15 @@ private fun SettingsPage(setTheme: (String) -> Unit) {
     NowCard(L("실험실", "Labs"), L("시험 중인 기능 · 모두 기본은 꺼져 있습니다", "Features being tried out · all off by default")) {
         Text(L("⚠ 실험 기능은 불안정하거나 예고 없이 바뀌거나 빠질 수 있습니다. 문제가 생기면 끄세요.", "⚠ Lab features may be unstable and may change or disappear without notice. If something goes wrong, turn them off."),
             color = if (p.dark) Color(0xFFFFC14D) else Color(0xFFB06F00), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        key(MainActivity.labsVer.intValue) {
         LabToggle("lab.speedLimit", L("🧪 보내기 속도 제한 (초당 5 MB)", "🧪 Limit send speed (5 MB/s)"), L("큰 파일을 보내는 동안에도 같은 Wi-Fi 가 느려지지 않게", "Keeps the Wi-Fi usable while big files are sent"))
         LabToggle("lab.senderFolders", L("🧪 보낸 기기별 폴더에 받기", "🧪 Receive into a folder per device"), L("다운로드/ShareNow/보낸 기기 이름 에 나눠 담기", "Saves to Download/ShareNow/<sending device>"))
         LabToggle("lab.autoOpenLinks", L("🧪 짝지은 기기가 보낸 링크 바로 열기", "🧪 Open links from paired devices right away"), L("링크(주소 하나)만 오면 브라우저로 엽니다. 앱이 뒤에 있으면 누르면 열리는 알림", "A link on its own opens in the browser; in the background you get a tap-to-open notification"),
             L("짝지은 기기가 보낸 링크를 묻지 않고 바로 엽니다. 그 기기를 다른 사람이 쓰면 원하지 않는 페이지가 열릴 수 있습니다. 켤까요?", "Links from paired devices will open without asking. If someone else uses that device, unwanted pages may open. Turn this on?"))
+        LabToggle("lab.autoRetry", L("🧪 끊기면 다시 보내기 (3번까지)", "🧪 Retry when the connection drops (up to 3 times)"), L("Wi-Fi 가 끊기면 못 간 파일부터 다시 보냅니다. 짝짓지 않은 기기는 다시 수락해야 합니다", "Resends the files that didn't arrive when Wi-Fi drops. Unpaired devices must accept again"))
+        }
     }
+    SysLabsCard()
     NowCard("ShareNow $VERSION", L("어디서나 · 어떤 기기에서나 보내고 받기. PC · 폰 · 웹 · Linux 명령줄. MIT 라이선스.", "Send and receive anywhere, on any device. PC, phone, web, Linux CLI. MIT license.")) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             fun open(u: String) = ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)))
@@ -398,4 +413,50 @@ private fun SettingsPage(setTheme: (String) -> Unit) {
         }
         Sub(L("문의 kgy9948@naver.com · AI(Claude Code)로 만들었습니다", "Contact kgy9948@naver.com · Made with AI (Claude Code)"))
     }
+}
+
+/** 실험실 › 시스템 튜닝 (Android 설정 · 전원을 건드림) + 모두 되돌리기 */
+@Composable
+private fun SysLabsCard() {
+    val ctx = LocalContext.current; val p = LP.current
+    var ver by remember { mutableIntStateOf(0) }; var pending by remember { mutableStateOf(SysLabs.exemptPending(ctx)) }; var askAll by remember { mutableStateOf(false) }
+    // 배터리 예외 창 · 설정 화면에서 돌아오면 상태를 다시 봄 (허락 안 했으면 스위치도 끔)
+    val battery = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (Store.lab("lab.batteryExempt") && !SysLabs.isExempt(ctx)) { Store.setLab("lab.batteryExempt", false); SysLabs.settleExempt(ctx); ver++ }
+        if (!Store.lab("lab.batteryExempt")) SysLabs.settleExempt(ctx)
+        pending = SysLabs.exemptPending(ctx) && !Store.lab("lab.batteryExempt")
+    }
+    NowCard(L("🧪 시스템 튜닝", "🧪 System tuning"), L("Android 의 전원 · 배터리 설정을 건드립니다. 켤 때 무엇을 바꾸는지 보여 주고, 끄면 원래대로 돌립니다.", "These touch Android power and battery settings. You'll see what changes before turning one on, and turning it off puts things back.")) {
+        key(ver) {
+            LabToggle("lab.wifiLock", L("🧪 주고받는 동안 Wi-Fi 고성능 · CPU 깨어 있기", "🧪 Wi-Fi high performance and CPU awake while transferring"),
+                L("화면이 꺼져도 전송이 느려지거나 끊기지 않게 합니다", "Keeps transfers fast and alive with the screen off"),
+                warn = Triple(
+                    L("• 주고받는 동안 Wi-Fi 잠금(WIFI_MODE_FULL_HIGH_PERF · FULL_LOW_LATENCY)과 CPU 잠금(PARTIAL_WAKE_LOCK)을 겁니다.\n• 끝나고 10초 뒤 풉니다 (안전을 위해 길어도 2시간). Android 설정 값은 바꾸지 않습니다.\n• Android 14 이상은 Wi-Fi 고성능이 앱이 화면에 있을 때만 효과가 있습니다.",
+                      "• While transferring, holds a Wi-Fi lock (WIFI_MODE_FULL_HIGH_PERF · FULL_LOW_LATENCY) and a CPU lock (PARTIAL_WAKE_LOCK).\n• Released 10 s after (2 hours at most). No Android setting values change.\n• On Android 14+, Wi-Fi high performance only works while the app is on screen."),
+                    L("• 전송 중에는 배터리가 더 빨리 닳습니다.\n• 전송이 멈춘 채 남으면 최대 2시간 동안 잠금이 남을 수 있습니다.", "• Battery drains faster during transfers.\n• If a transfer hangs, the locks can stay for up to 2 hours."),
+                    L("이 스위치를 끄거나 '모두 되돌리기' 를 누르면 바로 풉니다. 앱을 강제 종료 · 삭제해도 Android 가 자동으로 풉니다.", "Turn this switch off or press 'Undo everything' to release them now. Force-stopping or uninstalling the app also releases them.")),
+                onOff = { SysLabs.releaseLocks() })
+            LabToggle("lab.batteryExempt", L("🧪 배터리 최적화에서 빼기", "🧪 Exclude from battery optimization"),
+                L("받기를 켜 둔 동안 Android 가 ShareNow 를 재우거나 끄지 않게 합니다 (지금: ", "Stops Android from putting ShareNow to sleep while receiving is on (now: ") + (if (SysLabs.isExempt(ctx)) L("예외", "excluded") else L("최적화", "optimized")) + ")",
+                warn = Triple(
+                    L("• 이 앱의 '배터리 최적화' 를 '최적화 안 함' 으로 (Android 시스템 창에서 직접 허락합니다).\n• 원래 상태를 앱 안에 저장해 둡니다.", "• Sets this app's 'Battery optimization' to 'Not optimized' (you approve it in Android's own dialog).\n• The original state is saved inside the app."),
+                    L("• 받기를 켜 두면 배터리가 조금 더 닳을 수 있습니다.\n• 일부 제조사 폰은 따로 '절전 예외' 설정이 있습니다.", "• Leaving receiving on may use a bit more battery.\n• Some phone makers have their own separate battery saver settings."),
+                    L("이 스위치를 끄면 원래 '최적화' 였을 때 배터리 최적화 화면을 엽니다 — 'ShareNow → 최적화' 로 바꾸면 끝입니다. 앱을 지우면 Android 가 자동으로 없앱니다.", "Turning this off opens the battery optimization screen if it was 'Optimized' before — set ShareNow back to 'Optimize'. Uninstalling the app removes it automatically.")),
+                onOn = { SysLabs.backupExempt(ctx); if (!SysLabs.isExempt(ctx)) try { battery.launch(SysLabs.requestExemptIntent(ctx)) } catch (_: Exception) { battery.launch(SysLabs.settingsIntent()) } },
+                onOff = { if (!SysLabs.settleExempt(ctx)) { Toast.makeText(ctx, L("ShareNow 를 '최적화' 로 바꾸면 원래대로 돌아갑니다", "Set ShareNow back to 'Optimize' to restore it"), Toast.LENGTH_LONG).show(); battery.launch(SysLabs.settingsIntent()) } })
+        }
+        if (pending) {
+            Text(L("⚠ 배터리 최적화 예외가 아직 남아 있습니다 (원래는 '최적화').", "⚠ The battery optimization exception is still on (it was 'Optimized' before)."), color = p.danger, fontSize = 13.sp)
+            Btn(L("배터리 최적화 화면 열기", "Open battery optimization"), Icons.Outlined.BatteryStd) { battery.launch(SysLabs.settingsIntent()) }
+        }
+    }
+    NowCard(L("모두 되돌리기", "Undo everything"), L("실험 기능을 모두 끄고, 실험실이 바꾼 것을 원래대로 돌립니다.", "Turns every lab feature off and puts back what the Labs changed.")) {
+        Btn(L("실험실 › 모두 되돌리기", "Labs › Undo everything"), Icons.Outlined.Restore) { askAll = true }
+    }
+    if (askAll) AlertDialog(onDismissRequest = { askAll = false }, title = { Text(L("모두 되돌리기", "Undo everything")) },
+        text = { Text(L("실험 기능을 모두 끄고 잠금을 풉니다. 배터리 최적화 예외가 남았으면 그 설정 화면을 엽니다.", "Every lab feature is turned off and the locks are released. If the battery exception is still on, its settings screen opens.")) },
+        confirmButton = { Button({ askAll = false; val i = SysLabs.revertAll(ctx); MainActivity.labsVer.intValue++; ver++
+            if (i != null) { pending = true; Toast.makeText(ctx, L("ShareNow 를 '최적화' 로 바꾸세요", "Set ShareNow back to 'Optimize'"), Toast.LENGTH_LONG).show(); battery.launch(i) }
+            else Toast.makeText(ctx, L("모두 되돌렸습니다 ✓", "Everything is back to normal ✓"), Toast.LENGTH_SHORT).show() }) { Text(L("되돌리기", "Undo")) } },
+        dismissButton = { TextButton({ askAll = false }) { Text(L("취소", "Cancel")) } })
 }

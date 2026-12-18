@@ -40,12 +40,14 @@ public static class Client
     public static long LimitFor(Settings s) => s.Lab("lab.speedLimit") ? 5L << 20 : 0;
 
     /// <summary>파일 보내기. 받는 쪽이 수락할 때까지(최대 90초) 기다림. progress(보낸 바이트, 전체)
+    /// fileDone(i): i 번째 파일을 받는 쪽이 다 받음 · resume: 끊긴 뒤 남은 파일을 이어 보냄 (끊긴 뒤 이어 보내기용)
     /// names: 받는 쪽에 알릴 이름 (폴더째 보낼 때 "폴더/하위/파일" — 받는 쪽이 같은 구조로 저장). ct 로 취소</summary>
-    public static async Task SendFiles(Settings s, string baseUrl, string peerId, IReadOnlyList<string> files, Action<long, long, string> progress = null, CancellationToken ct = default, IReadOnlyList<string> names = null)
+    public static async Task SendFiles(Settings s, string baseUrl, string peerId, IReadOnlyList<string> files, Action<long, long, string> progress = null, CancellationToken ct = default, IReadOnlyList<string> names = null, Action<int> fileDone = null, bool resume = false)
     {
         var infos = files.Select(f => new FileInfo(f)).ToList();
         long total = infos.Sum(f => f.Length), done = 0, limit = LimitFor(s);
         var ask = new JsonObject { ["from"] = From(s), ["files"] = new JsonArray(infos.Select((f, i) => (JsonNode)new JsonObject { ["name"] = names != null && i < names.Count && !string.IsNullOrEmpty(names[i]) ? names[i].Replace('\\', '/') : f.Name, ["size"] = f.Length }).ToArray()) };
+        if (resume) ask["resume"] = true;   // 끊긴 뒤 이어 보내기: 받는 쪽(짝지은 기기)이 같은 폴더에 이어 담음
         progress?.Invoke(0, total, "받는 쪽의 수락을 기다리는 중…");
         var o = await Call(Req(s, HttpMethod.Post, baseUrl + "/api/ask", peerId, new StringContent(ask.ToJsonString(), Encoding.UTF8, "application/json")), ct);
         string token = (string)o["token"];
@@ -58,6 +60,7 @@ public static class Client
             content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
             await Call(Req(s, HttpMethod.Put, $"{baseUrl}/api/upload?t={Uri.EscapeDataString(token)}&i={i}", peerId, content), ct);
             done += f.Length;
+            fileDone?.Invoke(i);
         }
         progress?.Invoke(total, total, "완료");
     }

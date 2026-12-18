@@ -30,6 +30,9 @@ public sealed class App : ApplicationContext
     readonly ClipWatcher _clip;
     string _lastClipSet;
     readonly bool _shot;
+    System.Windows.Forms.Timer _labTimer;
+    /// <summary>지금 보내거나(수락 기다림 포함) 받는 중인지</summary>
+    public bool Busy => Outgoing.Any(x => x.Active) || Node.Transfers.Any(x => x.State == XferState.Receiving);
 
     public App(Settings s, string[] args)
     {
@@ -54,6 +57,15 @@ public sealed class App : ApplicationContext
         _tray.BalloonTipClicked += (_, _) => _balloonClick?.Invoke();
 
         _clip = new ClipWatcher(OnClipboard);
+        if (!_shot)
+        {
+            // 실험실 시스템 튜닝: 지난번에 갑자기 꺼져 남은 변경이 있으면 먼저 되돌리고, 2초마다 '주고받는 중'을 보고 켜고 끔
+            SysLabs.RestoreAll();
+            SysLabs.Error += e => Post(() => Notify(L("실험실", "Labs"), e));
+            _labTimer = new System.Windows.Forms.Timer { Interval = 2000 };
+            _labTimer.Tick += (_, _) => { try { SysLabs.Tick(S, Busy); } catch { } };
+            _labTimer.Start();
+        }
         if (!_shot) HandleArgs(args, false);
         SystemEvents.UserPreferenceChanged += OnSystemTheme;
     }
@@ -214,7 +226,25 @@ public sealed class App : ApplicationContext
                 x.Title = zipName + L($" ({x.Title})", $" ({x.Title})"); x.Total = new FileInfo(zip).Length;
                 x.State = L("수락 기다리는 중", "Waiting for them to accept"); Changed?.Invoke();
             }
-            await Client.SendFiles(S, baseUrl, peerId, files, (d, t, what) => Post(() => { if (x.SendStarted == default) x.SendStarted = DateTime.Now; x.Sent = d; x.State = L("보내는 중", "Sending"); Changed?.Invoke(); }), x.Cts.Token, names);
+            // 실험실 '끊기면 다시 보내기': 망 오류면 3번까지, 이미 다 간 파일은 빼고 이어서 (짝지은 기기는 묻지 않고 · 아니면 다시 수락을 받아야 함)
+            int doneFiles = 0, tries = 0; long doneBytes = 0;
+            while (true)
+            {
+                var part = files.Skip(doneFiles).ToList(); var partNames = names?.Skip(doneFiles).ToList();
+                int start = doneFiles; long baseBytes = doneBytes;
+                try
+                {
+                    await Client.SendFiles(S, baseUrl, peerId, part, (d, t, what) => Post(() => { if (x.SendStarted == default) x.SendStarted = DateTime.Now; x.Sent = baseBytes + d; x.State = L("보내는 중", "Sending"); Changed?.Invoke(); }), x.Cts.Token, partNames,
+                        k => { doneFiles = start + k + 1; doneBytes += new FileInfo(files[start + k]).Length; }, resume: tries > 0);
+                    break;
+                }
+                catch (Exception ex) when (!x.Cts.IsCancellationRequested && S.Lab("lab.autoRetry") && tries < 3 && IsNetError(ex))
+                {
+                    tries++;
+                    Post(() => { x.State = L($"끊겨서 다시 보내는 중 ({tries}/3)", $"Connection lost, retrying ({tries}/3)"); Changed?.Invoke(); });
+                    await Task.Delay(2000 * tries, x.Cts.Token);
+                }
+            }
             x.Done = true; x.State = L("보냄", "Sent"); x.Sent = x.Total;
         }
         catch (Exception) when (x.Cts.IsCancellationRequested) { x.Failed = true; x.State = L("취소함", "Cancelled"); }
@@ -222,6 +252,10 @@ public sealed class App : ApplicationContext
         finally { if (zip != null) try { File.Delete(zip); } catch { } }
         Changed?.Invoke();
     }
+
+    /// <summary>다시 보내 볼 만한 오류 (연결 끊김 · 시간 초과). 받는 쪽의 거절 · 공간 부족 같은 답은 아님</summary>
+    static bool IsNetError(Exception ex) => ex is HttpRequestException or IOException or System.Net.Sockets.SocketException or TimeoutException
+        || (ex is TaskCanceledException tc && tc.InnerException is TimeoutException) || (ex.InnerException != null && IsNetError(ex.InnerException));
 
     /// <summary>파일들을 임시 zip 하나로 (같은 폴더 구조, 이미 압축된 사진 · 동영상은 저장만)</summary>
     static (string path, string name) MakeZip(List<string> files, List<string> names, CancellationToken ct)
@@ -279,6 +313,8 @@ public sealed class App : ApplicationContext
 
     public void Shutdown()
     {
+        _labTimer?.Dispose();
+        SysLabs.RestoreAll();
         SystemEvents.UserPreferenceChanged -= OnSystemTheme;
         _tray.Visible = false; _tray.Dispose();
         _clip.Dispose();
