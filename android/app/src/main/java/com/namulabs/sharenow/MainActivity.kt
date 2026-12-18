@@ -95,7 +95,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        enableEdgeToEdge(); Store.init(this); NodeService.channels(this)
+        enableEdgeToEdge(); Store.init(this); NodeService.channels(this); History.load(this); Known.publish(this)
+        // 공유 메뉴에서 기기를 바로 고름: 창을 띄우지 않고 뒤에서 보냄
+        if (directShare(intent)) { finish(); return }
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             perm.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
         // 앱을 열면 받기도 켬 (같은 Wi-Fi 기기 찾기 · 받기). 알림의 '끄기'로 끔
@@ -109,18 +111,36 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(LP provides p) { MaterialTheme(scheme) { App { theme = it; Store.theme = it; Store.save() } } }
         }
     }
-    override fun onNewIntent(i: Intent) { super.onNewIntent(i); handleShare(i) }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (directShare(i)) moveTaskToBack(true) else handleShare(i) }
+
+    private fun shareUris(i: Intent): List<Uri> = when (i.action) {
+        Intent.ACTION_SEND -> listOfNotNull(if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") i.getParcelableExtra(Intent.EXTRA_STREAM))
+        Intent.ACTION_SEND_MULTIPLE -> (if (Build.VERSION.SDK_INT >= 33) i.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") i.getParcelableArrayListExtra(Intent.EXTRA_STREAM)) ?: emptyList()
+        else -> emptyList()
+    }
+
+    /** 공유 메뉴의 'ShareNow · 기기' 를 누름 → 그 기기로 바로 (알림에 진행률). 기기를 못 찾으면 평소처럼 보내기 화면 */
+    private fun directShare(i: Intent?): Boolean {
+        i ?: return false
+        if (i.action != Intent.ACTION_SEND && i.action != Intent.ACTION_SEND_MULTIPLE) return false
+        val sc = i.getStringExtra(Intent.EXTRA_SHORTCUT_ID)?.takeIf { it.startsWith("dev:") } ?: return false
+        val t = Sends.targetFor(this, sc.removePrefix("dev:")) ?: return false
+        val uris = shareUris(i); val items = uris.mapNotNull { describe(this, it) }
+        val text = if (uris.isEmpty()) i.getStringExtra(Intent.EXTRA_TEXT) else null
+        if (items.isEmpty() && text.isNullOrBlank()) return false
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false   // 진행 알림을 못 보이면 화면에서
+        Sends.start(this, listOf(t), items, text)
+        Toast.makeText(this, L("${t.name} 에게 보내는 중 · 알림에서 볼 수 있습니다", "Sending to ${t.name} · see the notification"), Toast.LENGTH_SHORT).show()
+        return true
+    }
     override fun onResume() { super.onResume(); visible = true; NodeService.hook(this) }
     override fun onPause() { visible = false; super.onPause() }
 
     /** 다른 앱의 '공유 → ShareNow' */
     private fun handleShare(i: Intent?) {
         i ?: return
-        val uris = when (i.action) {
-            Intent.ACTION_SEND -> listOfNotNull(if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") i.getParcelableExtra(Intent.EXTRA_STREAM))
-            Intent.ACTION_SEND_MULTIPLE -> (if (Build.VERSION.SDK_INT >= 33) i.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") i.getParcelableArrayListExtra(Intent.EXTRA_STREAM)) ?: emptyList()
-            else -> return
-        }
+        if (i.action != Intent.ACTION_SEND && i.action != Intent.ACTION_SEND_MULTIPLE) return
+        val uris = shareUris(i)
         staged.clear(); uris.mapNotNull { describe(this, it) }.let { staged.addAll(it) }
         i.getStringExtra(Intent.EXTRA_TEXT)?.let { if (uris.isEmpty()) stagedText.value = it }
         tab.intValue = 0
@@ -161,29 +181,25 @@ private fun AskDialog() {
 @Composable
 private fun SendPage() {
     val ctx = LocalContext.current; val p = LP.current; val scope = rememberCoroutineScope()
-    var status by remember { mutableStateOf("") }; var prog by remember { mutableFloatStateOf(-1f) }
-    var t0 by remember { mutableLongStateOf(0L) }; var sent by remember { mutableLongStateOf(0L) }; var tot by remember { mutableLongStateOf(0L) }; var stopped by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    val sel = remember { mutableStateListOf<String>() }
     var linkUrl by remember { mutableStateOf<String?>(null) }; var hotspot by remember { mutableStateOf<Pair<String, String>?>(null) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { l -> l.mapNotNull { describe(ctx, it) }.let { MainActivity.staged.addAll(it) } }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { l ->
+        // 기록의 '다시 보내기' 를 위해 읽기 권한을 남겨 둠 (안 되는 곳은 그냥 넘어감)
+        l.forEach { runCatching { ctx.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+        l.mapNotNull { describe(ctx, it) }.let { MainActivity.staged.addAll(it) } }
     // 폴더째: 받는 쪽이 같은 폴더 구조로 저장
     val pickDir = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> u ?: return@rememberLauncherForActivityResult
         scope.launch { val l = withContext(Dispatchers.IO) { describeTree(ctx, u) }; if (l.isEmpty()) status = L("폴더가 비어 있거나 읽을 수 없습니다", "The folder is empty or unreadable") else MainActivity.staged.addAll(l) } }
     fun items(): List<SharedItem> = MainActivity.staged.toList().ifEmpty { MainActivity.stagedText.value.takeIf { it.isNotBlank() }?.let { emptyList() } ?: emptyList() }
-    fun sendTo(base: String, id: String?, name: String) {
+    /** 기기마다 따로 · 동시에 보냄 (SendService 가 앱 밖에서도 끝까지). 진행은 아래 '보내는 중' 과 알림에 */
+    fun sendTo(targets: List<Target>) {
         val its = items(); val txt = MainActivity.stagedText.value
         if (its.isEmpty() && txt.isBlank()) { pick.launch(arrayOf("*/*")); return }
-        scope.launch {
-            status = L("$name 에게 보내는 중… (받는 쪽이 수락해야 합니다)", "Sending to $name… (they need to accept)"); prog = 0f; t0 = 0L; sent = 0L; tot = 0L; stopped = false
-            try {
-                withContext(Dispatchers.IO) {
-                    if (txt.isNotBlank()) Client.sendText(base, id, txt)
-                    if (its.isNotEmpty()) Client.sendFiles(ctx, base, id, its, { s -> status = s }) { d, t -> if (t0 == 0L) t0 = System.currentTimeMillis(); sent = d; tot = t; prog = d.toFloat() / maxOf(1L, t) }
-                }
-                status = L("✓ $name 에게 보냈습니다", "✓ Sent to $name"); MainActivity.staged.clear(); MainActivity.stagedText.value = ""
-            } catch (e: Exception) { status = if (stopped) L("보내기를 취소했습니다", "Sending cancelled") else L("보내지 못했습니다: ", "Could not send: ") + (e.message ?: "") }
-            prog = -1f
-        }
+        Sends.start(ctx, targets, its, txt); status = ""
+        MainActivity.staged.clear(); MainActivity.stagedText.value = ""; sel.clear()
     }
+    fun sendTo(base: String, id: String?, name: String) = sendTo(listOf(Target(id, name, base)))
     fun scan() = GmsBarcodeScanning.getClient(ctx, GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()).startScan()
         .addOnSuccessListener { bc -> val v = bc.rawValue ?: return@addOnSuccessListener
             when {
@@ -209,21 +225,26 @@ private fun SendPage() {
             Btn(L("클립보드", "Clipboard"), Icons.Outlined.ContentPaste) { ctx.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(ctx)?.let { MainActivity.stagedText.value = it.toString() } }
         }
     }
-    if (status.isNotEmpty()) NowCard { Text(status, color = p.text)
-        if (prog >= 0f) {
-            LinearProgressIndicator({ prog }, Modifier.fillMaxWidth())
-            val secs = (System.currentTimeMillis() - t0) / 1000.0; val spd = if (t0 > 0 && secs > 0.5) sent / secs else 0.0
-            if (spd > 0) Sub("${(prog * 100).toInt()}% · ${niceSize(spd.toLong())}/s · " + L("남은 시간 ", "") + niceEta((tot - sent) / spd) + L("", " left"))
-            Btn(L("취소", "Cancel"), Icons.Outlined.Close) { stopped = true; Thread { Client.cancel() }.start() }
-        } }
+    if (status.isNotEmpty()) NowCard { Text(status, color = p.text) }
+    if (Sends.jobs.isNotEmpty()) NowCard(L("보내는 중 · 보낸 것", "Sending")) {
+        Sends.jobs.take(6).forEach { JobRow(it) }
+        if (Sends.active) { Sub(L("앱을 나가거나 화면을 꺼도 끝까지 보냅니다. 알림에서도 취소할 수 있습니다.", "Keeps sending if you leave the app or turn the screen off. You can cancel from the notification too."))
+            if (Sends.jobs.count { it.active } > 1) Btn(L("모두 취소", "Cancel all"), Icons.Outlined.Close) { Sends.cancelAll() } }
+        else Btn(L("목록 비우기", "Clear list"), Icons.Outlined.Close) { Sends.jobs.clear() }
+    }
 
     NowCard(L("주변 기기", "Nearby devices"), L("같은 Wi-Fi 의 ShareNow (PC · 폰 · Linux). 누르면 보냅니다.", "ShareNow on this Wi-Fi (PC, phone, Linux). Tap to send.")) {
         if (Node.peers.isEmpty()) Sub(L("아직 없습니다. 상대 기기에서 ShareNow 를 켜거나, 그 기기의 QR 을 찍으세요.", "None yet. Open ShareNow on the other device, or scan its QR."))
-        Node.peers.forEach { pe -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { sendTo(pe.base, pe.id, pe.name) }.background(p.surface2).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Node.peers.forEach { pe -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { sendTo(pe.base, pe.id, pe.name) }.background(p.surface2).padding(start = 2.dp, top = 6.dp, end = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(pe.id in sel, { on -> if (on) sel += pe.id else sel -= pe.id })
             Icon(when (pe.os) { "android", "ios" -> Icons.Outlined.PhoneAndroid; "linux", "macos" -> Icons.Outlined.Terminal; else -> Icons.Outlined.Computer }, null, tint = p.accent)
             Spacer(Modifier.width(10.dp)); Column(Modifier.weight(1f)) { Text(pe.name, color = p.text, fontWeight = FontWeight.SemiBold); Sub(pe.os + " · " + pe.addr + if (Store.trusted.any { it.id == pe.id }) L(" · 짝지음", " · paired") else "") }
             Icon(Icons.Outlined.Send, null, tint = p.sub) } }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn(L("QR 찍기", "Scan QR"), Icons.Outlined.QrCodeScanner, primary = true) { scan() }; Btn(L("다시 찾기", "Refresh"), Icons.Outlined.Refresh) { Node.refresh() } }
+        val chosen = Node.peers.filter { it.id in sel }
+        if (chosen.isNotEmpty()) Btn(L("고른 ${chosen.size}대에 한 번에 보내기", "Send to ${chosen.size} at once"), Icons.Outlined.Send, primary = true) { sendTo(chosen.map { Target(it.id, it.name, it.base) }) }
+        else if (Node.peers.size >= 2) Sub(L("왼쪽 칸을 여러 개 고르면 한 번에 보냅니다.", "Tick several to send to all of them at once."))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn(L("QR 찍기", "Scan QR"), Icons.Outlined.QrCodeScanner, primary = chosen.isEmpty()) { scan() }; Btn(L("다시 찾기", "Refresh"), Icons.Outlined.Refresh) { Node.refresh() } }
+        Sub(L("다른 앱의 '공유' 메뉴에도 최근에 보낸 기기 · 짝지은 기기가 바로 뜹니다.", "Recent and paired devices also show up directly in other apps' Share menu."))
     }
 
     NowCard(L("앱이 없는 기기로", "To devices without the app")) {
@@ -248,6 +269,53 @@ private fun SendPage() {
             QrImage(u); Text(u, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = p.sub)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn(L("링크 복사", "Copy link"), Icons.Outlined.ContentCopy) { copy(ctx, u) }; Btn(L("링크 공유…", "Share link…"), Icons.Outlined.Share) { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, u), null)) } }
         }
+    }
+    HistoryCard()
+}
+
+@Composable
+private fun JobRow(j: SendJob) {
+    val p = LP.current
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.surface2).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("${j.title} → ${j.target.name}", Modifier.weight(1f), color = p.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (j.active) TextButton({ j.cancel() }) { Text(L("취소", "Cancel"), color = p.danger) }
+        }
+        if (j.state == SState.Sending && j.total > 0) {
+            LinearProgressIndicator({ j.sent.toFloat() / j.total }, Modifier.fillMaxWidth())
+            val spd = j.speed
+            Sub("${j.sent * 100 / j.total}% · ${niceSize(j.sent)} / ${niceSize(j.total)}" + if (spd > 0) " · ${niceSize(spd.toLong())}/s · " + L("남은 시간 ", "") + niceEta((j.total - j.sent) / spd) + L("", " left") else "")
+        } else Text(j.msg, fontSize = 13.sp, color = when (j.state) { SState.Failed -> p.danger; SState.Done -> p.good; else -> p.sub })
+    }
+}
+
+/** 주고받은 기록: 다시 보내기 · 열기 · 복사 */
+@Composable
+private fun HistoryCard() {
+    val ctx = LocalContext.current; val p = LP.current
+    val fmt = remember { java.text.SimpleDateFormat("M/d HH:mm", java.util.Locale.getDefault()) }
+    NowCard(L("주고받은 기록", "History")) {
+        if (History.items.isEmpty()) Sub(L("아직 주고받은 것이 없습니다", "Nothing sent or received yet"))
+        History.items.take(15).forEach { h -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(if (h.out) "↑ ${h.title} → ${h.peer}" else "↓ ${h.title} ← ${h.peer}", color = if (h.ok) p.text else p.danger, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Sub(fmt.format(java.util.Date(h.at)) + " · " + h.state + if (h.ok && h.bytes > 0) " · " + niceSize(h.bytes) else "")
+            }
+            when {
+                h.out && h.uris.isNotEmpty() -> TextButton({
+                    val its = h.uris.mapIndexedNotNull { k, u -> describe(ctx, Uri.parse(u))?.let { s -> SharedItem(s.uri, h.names.getOrNull(k) ?: s.name, s.size, s.mime) } }
+                    if (its.size == h.uris.size) { MainActivity.staged.addAll(its); Toast.makeText(ctx, L("보낼 것에 다시 넣었습니다", "Added back to What to send"), Toast.LENGTH_SHORT).show() }
+                    else Toast.makeText(ctx, L("원본 파일을 더 이상 열 수 없습니다", "The original files can't be opened anymore"), Toast.LENGTH_SHORT).show()
+                }) { Text(L("다시", "Again")) }
+                h.out && h.text != null -> TextButton({ MainActivity.stagedText.value = h.text }) { Text(L("다시", "Again")) }
+                !h.out && h.ok && h.uris.isNotEmpty() -> TextButton({
+                    val v = if (h.uris.size == 1) Intent(Intent.ACTION_VIEW, Uri.parse(h.uris[0])).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) else Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)
+                    try { ctx.startActivity(v) } catch (_: Exception) { try { ctx.startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)) } catch (_: Exception) {} }
+                }) { Text(L("열기", "Open")) }
+                !h.out && h.text != null -> TextButton({ copy(ctx, h.text) }) { Text(L("복사", "Copy")) }
+            }
+        } }
+        if (History.items.isNotEmpty()) TextButton({ History.clear(ctx) }) { Text(L("기록 지우기", "Clear history"), color = p.danger) }
     }
 }
 

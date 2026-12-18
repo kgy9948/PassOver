@@ -15,6 +15,7 @@
 - 클립보드 주고받기 (짝지은 기기) · Shared clipboard between paired devices
 - 클라우드 메모: 내 GitHub 비밀 Gist · 웹 메모 링크 (서버 없이 링크 안에) · Cloud memos in your private Gist, or a web memo link with no server
 - 폴더째 보내면 받는 쪽에 같은 폴더 구조로 · 보내는 중 취소 · 속도 · 남은 시간 · Send whole folders (same structure on the other side), cancel, speed and time left
+- 폰도 PC 처럼: 뒤에서 끝까지 보내기 (알림에 진행률) · 여러 기기에 한 번에 · 공유 메뉴에서 기기 바로 고르기 · 주고받은 기록 · Phone sends like the PC: keeps going in the background, several devices at once, pick a device right in the Share menu, saved history
 - Android 빠른 설정 타일로 받기 켜기 · 끄기 · Android Quick Settings tile to turn receiving on or off
 - 실험실 (Labs): 시험 중인 기능, 기본 꺼짐 · experimental features, off by default
 - 모르는 기기는 먼저 묻고, PIN 으로 짝지은 기기만 바로 받기 · Unknown devices must be accepted; only PIN-paired devices skip the question

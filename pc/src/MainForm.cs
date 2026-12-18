@@ -149,7 +149,8 @@ public sealed partial class MainForm : Form
 
         var h = Card(page, L("주고받은 기록", "History"));
         _history = h.Add(List());
-        h.Add(new Row(Btn(L("받은 폴더 열기", "Open received folder"), (_, _) => App.OpenFolder(S.SaveDir), glyph: Ui.GOpen)));
+        h.Add(new Row(Btn(L("받은 폴더 열기", "Open received folder"), (_, _) => App.OpenFolder(S.SaveDir), glyph: Ui.GOpen),
+            Btn(L("기록 지우기", "Clear history"), (_, _) => { History.Clear(); MarkDirty(); }, glyph: Ui.GDelete)));
     }
 
     public void PickFiles()
@@ -198,6 +199,13 @@ public sealed partial class MainForm : Form
         var bt = new TargetTile(Ui.GBluetooth, L("블루투스", "Bluetooth"), L("Windows 파일 전송", "Windows file transfer"));
         bt.Click += (_, _) => Bluetooth();
         bt.Dropped += _ => Bluetooth();
+        if (peers.Count >= 2)
+        {
+            var many = new TargetTile(Ui.GPc, L("여러 기기로…", "Several devices…"), L("골라서 한 번에", "Pick, send at once"));
+            many.Click += (_, _) => SendMany(TakeOrPick());
+            many.Dropped += f => { _app.Stage(f); SendMany(_app.Staged.ToList()); };
+            _targets.Controls.Add(many);
+        }
         _targets.Controls.AddRange(new Control[] { qr, web, bt });
         if (peers.Count == 0)
             _targets.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(600, 0), ForeColor = P.SubText, Margin = new Padding(0, 10, 0, 4), Text = L("주변에 ShareNow 기기가 아직 없습니다. 상대 기기에서 ShareNow 를 켜거나(폰 · PC · Linux), 앱이 없으면 'QR · 링크'를 쓰세요. 다른 망(Tailscale)이면 '받기 · 기기'에서 주소를 추가합니다.", "No ShareNow devices nearby yet. Open ShareNow on the other device (phone, PC or Linux), or use 'QR · Link' if it has no app. For other networks (Tailscale), add the address under 'Receive · Devices'.") });
@@ -205,21 +213,34 @@ public sealed partial class MainForm : Form
 
         _history.SuspendLayout();
         Clear(_history);
-        var rows = new List<(DateTime t, string text, Color c, OutXfer cancel)>();
-        foreach (var o in _app.Outgoing.Take(10))
-            rows.Add((o.Time, $"↑ {o.Title} → {o.To} · {(o.Active ? $"{o.State} {Pct(o.Sent, o.Total)}{Rate(o.Speed, o.EtaSec)}" : o.State)}", o.Failed ? P.Danger : o.Done ? P.Text : P.Accent, o.Active ? o : null));
-        foreach (var i in _app.Node.Transfers.Take(10))
-            rows.Add((i.Started, $"↓ {i.Title} ← {i.FromName} · " + i.State switch
-            {
-                XferState.Asking => L("묻는 중", "Asking"), XferState.Receiving => L("받는 중 ", "Receiving ") + Pct(i.Received, i.Total) + Rate(i.Speed, i.EtaSec), XferState.Done => L("받음 · ", "Received · ") + Net.NiceSize(i.Total),
-                XferState.Rejected => L("거절함", "Declined"), _ => L("실패 ", "Failed ") + i.Error
-            }, i.State == XferState.Failed ? P.Danger : i.State == XferState.Receiving ? P.Accent : P.Text, null));
-        foreach (var r in rows.OrderByDescending(r => r.t).Take(12))
+        // 지금 주고받는 것 (진행 · 취소) 위에, 끝난 것은 저장된 기록에서 (다시 보내기 · 열기)
+        var rows = new List<(DateTime t, string text, Color c, OutXfer cancel, HistItem h)>();
+        foreach (var o in _app.Outgoing.Where(o => o.Active).Take(10))
+            rows.Add((o.Time, $"↑ {o.Title} → {o.To} · {o.State} {Pct(o.Sent, o.Total)}{Rate(o.Speed, o.EtaSec)}", P.Accent, o, null));
+        foreach (var i in _app.Node.Transfers.Where(i => i.State is XferState.Asking or XferState.Receiving).Take(10))
+            rows.Add((i.Started, $"↓ {i.Title} ← {i.FromName} · " + (i.State == XferState.Asking ? L("묻는 중", "Asking") : L("받는 중 ", "Receiving ") + Pct(i.Received, i.Total) + Rate(i.Speed, i.EtaSec)), P.Accent, null, null));
+        foreach (var hi in History.Items.Take(15))
+            rows.Add((hi.T, (hi.Out ? $"↑ {hi.Title} → {hi.Peer}" : $"↓ {hi.Title} ← {hi.Peer}") + $" · {hi.State}" + (hi.Ok && hi.Bytes > 0 ? " · " + Net.NiceSize(hi.Bytes) : ""), hi.Ok ? P.Text : P.Danger, null, hi));
+        foreach (var r in rows.Take(20))
         {
-            var lbl = new Label { AutoSize = true, Text = $"{r.t:HH:mm}  {r.text}", ForeColor = r.c, Margin = new Padding(0, 3, 0, 3) };
-            if (r.cancel == null) { _history.Controls.Add(lbl); continue; }
-            var x = r.cancel; lbl.Margin = new Padding(0, 10, 8, 3);
-            _history.Controls.Add(new Row(lbl, Btn(L("취소", "Cancel"), (_, _) => { x.Cts.Cancel(); x.State = L("취소하는 중", "Cancelling"); MarkDirty(); }, FlatButton.Kind.Danger, Ui.GCancel)));
+            var lbl = new Label { AutoSize = true, Text = $"{(r.t.Date == DateTime.Today ? r.t.ToString("HH:mm") : r.t.ToString("M/d HH:mm"))}  {r.text}", ForeColor = r.c, Margin = new Padding(0, 3, 0, 3), MaximumSize = new Size(560, 0) };
+            if (r.cancel != null)
+            {
+                var x = r.cancel; lbl.Margin = new Padding(0, 10, 8, 3);
+                _history.Controls.Add(new Row(lbl, Btn(L("취소", "Cancel"), (_, _) => { x.Cts.Cancel(); x.State = L("취소하는 중", "Cancelling"); MarkDirty(); }, FlatButton.Kind.Danger, Ui.GCancel)));
+                continue;
+            }
+            var h = r.h; var acts = new List<Control> { lbl };
+            if (h != null && h.Out && h.Paths.Count > 0 && h.Paths.All(File.Exists))
+                acts.Add(Btn(L("다시 보내기", "Send again"), (_, _) => { _app.Stage(h.Paths); if (h.Names != null) for (int k = 0; k < h.Paths.Count && k < h.Names.Count; k++) if (h.Names[k] != null) _app.StagedName[h.Paths[k]] = h.Names[k]; MarkDirty(); }, glyph: Ui.GAdd));
+            if (h != null && h.Out && h.Text != null)
+                acts.Add(Btn(L("다시 쓰기", "Reuse"), (_, _) => { _sendText.Text = h.Text; }, glyph: Ui.GCopy));
+            if (h != null && !h.Out && h.Ok && h.Paths.Count > 0 && h.Paths.Any(File.Exists))
+                acts.Add(Btn(L("열기", "Open"), (_, _) => { var f = h.Paths.First(File.Exists); if (h.Paths.Count == 1) Process.Start("explorer.exe", $"/select,\"{f}\""); else App.OpenFolder(Path.GetDirectoryName(f)); }, glyph: Ui.GOpen));
+            if (h != null && !h.Out && h.Text != null)
+                acts.Add(Btn(L("복사", "Copy"), (_, _) => { try { Clipboard.SetText(h.Text); } catch { } }, glyph: Ui.GCopy));
+            if (acts.Count == 1) _history.Controls.Add(lbl);
+            else { lbl.Margin = new Padding(0, 10, 8, 3); _history.Controls.Add(new Row(acts.ToArray())); }
         }
         if (rows.Count == 0) _history.Controls.Add(Ui.Sub(L("아직 주고받은 것이 없습니다", "Nothing sent or received yet")));
         _history.ResumeLayout();
@@ -234,15 +255,44 @@ public sealed partial class MainForm : Form
         if (files.Count == 0 && text.Length == 0) return;
         var names = files.Select(f => _app.StagedName.TryGetValue(f, out var n) ? n : null).ToList();
         _app.ClearStaged(); _sendText.Text = ""; MarkDirty();
-        if (text.Length > 0)
-        {
-            var x = new OutXfer { To = p.Name, Title = "✉ " + (text.Length > 40 ? text[..40] + "…" : text).Replace("\r", "").Replace('\n', ' '), State = L("보내는 중", "Sending") };
-            _app.Outgoing.Insert(0, x); MarkDirty();
-            try { await Client.SendText(S, p.BaseUrl, p.Id, text); x.Done = true; x.State = L("보냄", "Sent"); }
-            catch (Exception ex) { x.Failed = true; x.State = L("실패: ", "Failed: ") + ex.Message; }
-            MarkDirty();
-        }
+        if (text.Length > 0) await _app.SendText(p.BaseUrl, p.Id, p.Name, text);
         if (files.Count > 0) await _app.SendTo(p.BaseUrl, p.Id, p.Name, files, names);
+    }
+
+    /// <summary>여러 기기에 한 번에: 기기를 고르는 작은 창 → 기기마다 동시에 보냄</summary>
+    async void SendMany(List<string> files)
+    {
+        string text = _sendText.Text.Trim();
+        if (files.Count == 0 && text.Length == 0) return;
+        var peers = _app.Node.Disc.Peers;
+        var pick = PickPeers(peers);
+        if (pick.Count == 0) return;
+        var names = files.Select(f => _app.StagedName.TryGetValue(f, out var n) ? n : null).ToList();
+        _app.ClearStaged(); _sendText.Text = ""; MarkDirty();
+        await _app.SendMany(pick, files, names, text);
+    }
+
+    List<Peer> PickPeers(List<Peer> peers)
+    {
+        var p = Pal.Cur;
+        using var f = new Form { Text = L("ShareNow · 여러 기기로 보내기", "ShareNow · Send to several devices"), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent,
+            BackColor = p.Surface, ForeColor = p.Text, Font = Pal.Body, Padding = new Padding(18), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ShowInTaskbar = false };
+        f.HandleCreated += (_, _) => Pal.DarkTitle(f.Handle, p.Dark);
+        var body = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, BackColor = p.Surface, Dock = DockStyle.Fill };
+        body.Controls.Add(Ui.Text(L("보낼 기기를 고르세요", "Choose the devices"), Pal.CardTitle));
+        body.Controls.Add(Ui.Sub(L("기기마다 따로 보내서, 하나가 실패해도 나머지는 계속 갑니다.", "Each device gets its own transfer, so one failure doesn't stop the rest.")));
+        var checks = peers.Select(x => new CheckBox { Text = $"{x.Name}  ·  {x.Addr}" + (S.Trusted.Any(t => t.Id == x.Id) ? L("  · 짝지음", "  · paired") : ""), Tag = x, AutoSize = true, Checked = true, ForeColor = p.Text, Margin = new Padding(0, 6, 0, 0) }).ToList();
+        foreach (var c in checks) body.Controls.Add(c);
+        var ok = new FlatButton(L("보내기", "Send"), FlatButton.Kind.Primary, Ui.GSend);
+        var cancel = new FlatButton(L("취소", "Cancel"), FlatButton.Kind.Normal, Ui.GCancel);
+        ok.Click += (_, _) => { f.DialogResult = DialogResult.OK; f.Close(); };
+        cancel.Click += (_, _) => { f.DialogResult = DialogResult.Cancel; f.Close(); };
+        foreach (var c in checks) c.CheckedChanged += (_, _) => { int n = checks.Count(k => k.Checked); ok.Enabled = n > 0; ok.Text = L($"{n}대에 보내기", $"Send to {n}"); ok.Invalidate(); };
+        ok.Text = L($"{checks.Count}대에 보내기", $"Send to {checks.Count}");
+        var row = new Row(ok, cancel) { Margin = new Padding(0, 14, 0, 0) };
+        body.Controls.Add(row);
+        f.Controls.Add(body);
+        return f.ShowDialog(this) == DialogResult.OK ? checks.Where(c => c.Checked).Select(c => (Peer)c.Tag).ToList() : new List<Peer>();
     }
 
     static void Bluetooth()
@@ -275,7 +325,7 @@ public sealed partial class MainForm : Form
         startup.CheckedChanged += (_, _) => App.StartWithWindows = startup.Checked;
         var sendto = c.Add(new Switch(L("탐색기 오른쪽 클릭 › 보내기 › ShareNow", "Explorer right-click › Send to › ShareNow"), L("파일을 고르고 바로 ShareNow 로 넘깁니다", "Pick files and hand them straight to ShareNow")));
         sendto.Checked = App.InSendTo;
-        sendto.CheckedChanged += (_, _) => App.InSendTo = sendto.Checked;
+        sendto.CheckedChanged += (_, _) => { App.InSendTo = sendto.Checked; _app.SyncSendToDevices(); };
 
         var p = Card(page, L("짝짓기 (믿는 기기)", "Pairing (trusted devices)"), L("짝지은 기기끼리는 묻지 않고 받고, 클립보드를 함께 씁니다. 상대 기기에서 아래 PIN 을 넣거나, 상대 PIN 을 여기에 넣으세요.", "Paired devices send without asking and share the clipboard. Enter the PIN below on the other device, or enter its PIN here."));
         _pin = p.Add(Ui.Text("", Pal.Huge, P.Accent));
@@ -319,7 +369,7 @@ public sealed partial class MainForm : Form
         {
             bool online = peers.Any(p => p.Id == t.Id);
             _paired.Controls.Add(new Row(Ui.Text((online ? "● " : "○ ") + t.Name, Pal.Body, online ? P.Good : P.SubText, new Padding(0, 10, 12, 0)),
-                Btn(L("짝 끊기", "Unpair"), (_, _) => { S.Trusted.RemoveAll(x => x.Id == t.Id); S.Save(); MarkDirty(); }, glyph: Ui.GDelete)));
+                Btn(L("짝 끊기", "Unpair"), (_, _) => { S.Trusted.RemoveAll(x => x.Id == t.Id); S.Save(); _app.SyncSendToDevices(); MarkDirty(); }, glyph: Ui.GDelete)));
         }
         if (S.Trusted.Count == 0) _paired.Controls.Add(Ui.Sub(L("짝지은 기기가 없습니다", "No paired devices")));
         _paired.ResumeLayout();

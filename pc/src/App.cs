@@ -43,7 +43,7 @@ public sealed class App : ApplicationContext
         Node.Ask = inc => { var tcs = new TaskCompletionSource<bool>(); Post(() => AskForm.Show(this, inc, tcs)); return tcs.Task; };
         Node.InChanged += inc => Post(() => OnIncoming(inc));
         Node.TextReceived += m => Post(() => OnText(m));
-        Node.Paired += t => Post(() => { Notify(L("짝지었습니다", "Paired"), t.Name + L(" 와 이제 묻지 않고 주고받습니다", " will now send and receive without asking")); Changed?.Invoke(); });
+        Node.Paired += t => Post(() => { SyncSendToDevices(); Notify(L("짝지었습니다", "Paired"), t.Name + L(" 와 이제 묻지 않고 주고받습니다", " will now send and receive without asking")); Changed?.Invoke(); });
         Node.Disc.Changed += () => Post(() => Changed?.Invoke());
         if (!_shot)
         {
@@ -66,7 +66,7 @@ public sealed class App : ApplicationContext
             _labTimer.Tick += (_, _) => { try { SysLabs.Tick(S, Busy); } catch { } };
             _labTimer.Start();
         }
-        if (!_shot) HandleArgs(args, false);
+        if (!_shot) { SyncSendToDevices(); HandleArgs(args, false); }
         SystemEvents.UserPreferenceChanged += OnSystemTheme;
     }
 
@@ -80,6 +80,12 @@ public sealed class App : ApplicationContext
 
     public void HandleArgs(string[] args, bool fromOther)
     {
+        int ti = Array.IndexOf(args, "--send-to");
+        if (ti >= 0 && ti + 1 < args.Length)
+        {
+            _ = SendToId(args[ti + 1], args.Skip(ti + 2).Where(a => File.Exists(a) || Directory.Exists(a)).ToList());
+            return;
+        }
         int si = Array.IndexOf(args, "--send");
         if (si >= 0)
         {
@@ -109,6 +115,51 @@ public sealed class App : ApplicationContext
             else if (File.Exists(p) && !Staged.Contains(p)) Staged.Add(p);
         }
         Changed?.Invoke();
+    }
+
+    /// <summary>탐색기 '보내기 › ShareNow · 기기' : 창을 열지 않고 그 기기로 바로 보냄 (주변에 없으면 짝지을 때 주소로)</summary>
+    async Task SendToId(string id, List<string> paths)
+    {
+        var files = new List<string>(); var names = new List<string>();
+        foreach (var p in paths)
+            if (Directory.Exists(p))
+            {
+                string root = Path.GetFullPath(p), top = Path.GetFileName(root.TrimEnd('\\', '/'));
+                if (string.IsNullOrEmpty(top)) top = "folder";
+                try { foreach (var f in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Take(5000)) { files.Add(f); names.Add((top + "/" + Path.GetRelativePath(root, f)).Replace('\\', '/')); } } catch { }
+            }
+            else { files.Add(p); names.Add(null); }
+        if (files.Count == 0) return;
+        Peer peer = null;
+        for (int i = 0; i < 20 && (peer = Node.Disc.Peers.FirstOrDefault(x => x.Id == id)) == null; i++) await Task.Delay(250);   // 막 켜졌으면 찾을 때까지 잠깐
+        var tp = S.Trusted.FirstOrDefault(x => x.Id == id);
+        string baseUrl = peer?.BaseUrl ?? (tp?.Addr is { Length: > 0 } a ? Net.ToBaseUrl(a.Contains(':') ? a : $"{a}:{Settings.DefaultPort}") : null);
+        string name = peer?.Name ?? tp?.Name ?? id;
+        if (baseUrl == null) { Notify(L("보내지 못했습니다", "Could not send"), L($"{name} 을(를) 찾지 못했습니다. 그 기기에서 ShareNow 를 켜 주세요.", $"Could not find {name}. Open ShareNow on it.")); return; }
+        Notify(L($"{name} 에게 보내는 중", $"Sending to {name}"), files.Count == 1 ? Path.GetFileName(files[0]) : L($"{files.Count}개 파일", $"{files.Count} files"));
+        await SendTo(baseUrl, id, name, files, names);
+    }
+
+    // 탐색기 '보내기' 메뉴의 기기별 항목: 짝지은 기기마다 "ShareNow · 이름.lnk" (--send-to 아이디)
+    static string SendToDir => Environment.GetFolderPath(Environment.SpecialFolder.SendTo);
+    public void SyncSendToDevices()
+    {
+        try
+        {
+            foreach (var f in Directory.EnumerateFiles(SendToDir, "ShareNow · *.lnk")) File.Delete(f);
+            if (!InSendTo) return;
+            dynamic wsh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+            foreach (var t in S.Trusted.Take(8))
+            {
+                string n = string.Concat((t.Name ?? t.Id).Split(Path.GetInvalidFileNameChars())).Trim();
+                if (n.Length == 0) continue;
+                dynamic l = wsh.CreateShortcut(Path.Combine(SendToDir, $"ShareNow · {n}.lnk"));
+                l.TargetPath = Application.ExecutablePath; l.Arguments = "--send-to " + t.Id; l.IconLocation = Application.ExecutablePath + ",0";
+                l.Description = L($"ShareNow 로 {t.Name} 에게 바로 보내기", $"Send straight to {t.Name} with ShareNow");
+                l.Save();
+            }
+        }
+        catch { }
     }
 
     public void ClearStaged() { Staged.Clear(); StagedName.Clear(); Changed?.Invoke(); }
@@ -163,8 +214,13 @@ public sealed class App : ApplicationContext
     }
 
     readonly HashSet<string> _notified = new();
+    readonly HashSet<string> _logged = new();
     void OnIncoming(Incoming inc)
     {
+        if (inc.State is XferState.Done or XferState.Failed or XferState.Rejected && _logged.Add(inc.Token))
+            History.Add(new HistItem { Out = false, Peer = inc.FromName ?? "", PeerId = inc.FromId, Title = inc.Title, Ok = inc.State == XferState.Done, Bytes = inc.Total,
+                State = inc.State switch { XferState.Done => L("받음", "Received"), XferState.Rejected => L("거절함", "Declined"), _ => L("실패 ", "Failed ") + inc.Error },
+                Paths = inc.Files.Where(f => f.SavedPath != null).Select(f => f.SavedPath).ToList() });
         if (inc.State == XferState.Done && _notified.Add(inc.Token))
         {
             string dir = Path.GetDirectoryName(inc.Files[0].SavedPath);
@@ -180,6 +236,7 @@ public sealed class App : ApplicationContext
 
     void OnText(TextMsg m)
     {
+        History.Add(new HistItem { Out = false, Peer = m.FromName ?? "", PeerId = m.FromId, Title = "✉ " + Short(m.Text), Ok = true, State = m.Clip ? L("클립보드", "Clipboard") : L("받은 글", "Text"), Text = m.Text.Length <= 20000 ? m.Text : null });
         if (!m.Clip && m.Trusted && S.Lab("lab.autoOpenLinks") && IsSingleUrl(m.Text))
         {
             OpenUrl(m.Text.Trim());
@@ -211,6 +268,7 @@ public sealed class App : ApplicationContext
     public async Task SendTo(string baseUrl, string peerId, string name, List<string> files, List<string> names = null)
     {
         if (files.Count == 0) return;
+        var origFiles = files.ToList(); var origNames = names?.ToList();
         var x = new OutXfer { To = name, Title = files.Count == 1 ? Path.GetFileName(files[0]) : L($"{files.Count}개 파일", $"{files.Count} files"), Total = files.Sum(f => new FileInfo(f).Length), State = L("수락 기다리는 중", "Waiting for them to accept") };
         Outgoing.Insert(0, x); Changed?.Invoke();
         string zip = null;
@@ -250,8 +308,32 @@ public sealed class App : ApplicationContext
         catch (Exception) when (x.Cts.IsCancellationRequested) { x.Failed = true; x.State = L("취소함", "Cancelled"); }
         catch (Exception ex) { x.Failed = true; x.State = L("실패: ", "Failed: ") + ex.Message; }
         finally { if (zip != null) try { File.Delete(zip); } catch { } }
+        History.Add(new HistItem { Out = true, Peer = name, PeerId = peerId, Title = x.Title, Ok = x.Done, State = x.State, Bytes = x.Total, Paths = origFiles, Names = origNames });
+        if (Form == null || !Form.Visible || Form.WindowState == FormWindowState.Minimized || !Form.ContainsFocus)
+            Notify(x.Done ? L($"{name} 에게 보냈습니다", $"Sent to {name}") : L($"{name} 에게 보내지 못했습니다", $"Could not send to {name}"), x.Title + (x.Done ? "" : " · " + x.State), () => ShowMain("home"));
         Changed?.Invoke();
     }
+
+    public static string Short(string t) => (t.Length > 40 ? t[..40] + "…" : t).Replace("\r", "").Replace('\n', ' ');
+
+    /// <summary>글 보내기 (기록 · 진행은 Outgoing 에)</summary>
+    public async Task SendText(string baseUrl, string peerId, string name, string text)
+    {
+        var x = new OutXfer { To = name, Title = "✉ " + Short(text), State = L("보내는 중", "Sending") };
+        Outgoing.Insert(0, x); Changed?.Invoke();
+        try { await Client.SendText(S, baseUrl, peerId, text); x.Done = true; x.State = L("보냄", "Sent"); }
+        catch (Exception ex) { x.Failed = true; x.State = L("실패: ", "Failed: ") + ex.Message; }
+        History.Add(new HistItem { Out = true, Peer = name, PeerId = peerId, Title = x.Title, Ok = x.Done, State = x.State, Text = text.Length <= 20000 ? text : null });
+        Changed?.Invoke();
+    }
+
+    /// <summary>여러 기기에 한 번에: 기기마다 따로 (하나가 실패해도 나머지는 계속)</summary>
+    public Task SendMany(IEnumerable<Peer> peers, List<string> files, List<string> names, string text) =>
+        Task.WhenAll(peers.Select(async p =>
+        {
+            if (!string.IsNullOrEmpty(text)) await SendText(p.BaseUrl, p.Id, p.Name, text);
+            if (files.Count > 0) await SendTo(p.BaseUrl, p.Id, p.Name, files.ToList(), names?.ToList());
+        }));
 
     /// <summary>다시 보내 볼 만한 오류 (연결 끊김 · 시간 초과). 받는 쪽의 거절 · 공간 부족 같은 답은 아님</summary>
     static bool IsNetError(Exception ex) => ex is HttpRequestException or IOException or System.Net.Sockets.SocketException or TimeoutException

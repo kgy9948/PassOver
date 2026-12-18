@@ -229,6 +229,7 @@ object Node {
             val t = o.optString("text"); if (t.isEmpty()) return w.json(JSONObject().put("ok", false), 400)
             val m = TextMsg(tp?.name ?: o.optJSONObject("from")?.optString("name")?.ifEmpty { null } ?: r.remote, t, trusted = tp != null)
             withContext(Dispatchers.Main) { texts.add(0, m); onText?.invoke(m, o.optBoolean("clip") && tp != null) }
+            History.add(ctx, Hist(out = false, peer = m.fromName, peerId = fid, title = "✉ " + shortText(m.text), ok = true, state = if (o.optBoolean("clip") && tp != null) L("클립보드", "Clipboard") else L("받은 글", "Text"), text = m.text.takeIf { it.length <= 20000 }))
             return w.json(JSONObject().put("ok", true))
         }
         if (r.method == "POST" && p == "/api/pair") {
@@ -288,7 +289,8 @@ object Node {
             if (f.got != f.size) throw IOException("끊겼습니다")
             cr.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
             f.uri = uri; f.done = true
-            if (inc.files.all { it.done }) { inc.state.value = XState.Done; inc.progress.value = 1f; byToken.remove(inc.token); withContext(Dispatchers.Main) { onReceived?.invoke(inc) } }
+            if (inc.files.all { it.done }) { inc.state.value = XState.Done; inc.progress.value = 1f; byToken.remove(inc.token); withContext(Dispatchers.Main) { onReceived?.invoke(inc) }
+                History.add(ctx, Hist(out = false, peer = inc.fromName, peerId = inc.fromId, title = if (inc.files.size == 1) inc.files[0].name else L("${inc.files.size}개 파일", "${inc.files.size} files"), ok = true, state = L("받음", "Received"), bytes = inc.total, uris = inc.files.mapNotNull { it.uri?.toString() })) }
             w.json(JSONObject().put("ok", true))
         } catch (e: Exception) {
             try { cr.delete(uri, null, null) } catch (_: Exception) {}
@@ -308,6 +310,7 @@ object Node {
     private fun upsert(pe: Peer) = scope.launch(Dispatchers.Main) {
         if (pe.id == Store.id) return@launch
         val i = peers.indexOfFirst { it.id == pe.id }; if (i >= 0) peers[i] = pe else peers += pe
+        Known.see(ctx, pe.id, pe.name, pe.os, pe.base)
     }
     private fun startDiscovery() {
         try {
@@ -341,11 +344,14 @@ object Node {
 }
 
 /** 다른 ShareNow 로 보내기 (PC core/Client.cs 와 같은 순서: ask → upload × n) */
-object Client {
-    /** 보내기 취소: 지금 걸린 요청을 끊고, 파일 읽기를 멈춤 */
-    @Volatile private var cancelled = false; @Volatile private var call: okhttp3.Call? = null
+/** 보내기 하나의 취소 손잡이: 지금 걸린 요청을 끊고, 파일 읽기를 멈춤 (여러 기기로 동시에 보내도 따로) */
+class Sender {
+    @Volatile var cancelled = false; @Volatile var call: okhttp3.Call? = null
     fun cancel() { cancelled = true; try { call?.cancel() } catch (_: Exception) {} }
-    private fun exec(c: OkHttpClient, r: Request): okhttp3.Response { if (cancelled) throw IOException(L("취소했습니다", "Cancelled")); return c.newCall(r).also { call = it }.execute() }
+}
+
+object Client {
+    private fun exec(s: Sender, c: OkHttpClient, r: Request): okhttp3.Response { if (s.cancelled) throw IOException(L("취소했습니다", "Cancelled")); return c.newCall(r).also { s.call = it }.execute() }
     val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).writeTimeout(120, TimeUnit.SECONDS).build()
     private val JSON = "application/json; charset=utf-8".toMediaType()
     fun info(base: String, timeoutMs: Long = 4000): JSONObject {
@@ -354,12 +360,12 @@ object Client {
     }
     private fun keyFor(id: String?) = Store.trusted.firstOrNull { it.id == id }?.key
     private fun from() = JSONObject().put("id", Store.id).put("name", Store.name).put("os", "android")
-    private fun post(base: String, path: String, o: JSONObject, peerId: String?, timeoutS: Long = 120): JSONObject {
+    private fun post(base: String, path: String, o: JSONObject, peerId: String?, timeoutS: Long = 120, s: Sender = Sender()): JSONObject {
         val rb = Request.Builder().url(base + path).post(o.toString().toRequestBody(JSON)); keyFor(peerId)?.let { rb.header("X-ShareNow-Key", it) }
-        exec(http.newBuilder().readTimeout(timeoutS, TimeUnit.SECONDS).build(), rb.build()).use { val t = it.body!!.string(); val r = try { JSONObject(t) } catch (e: Exception) { JSONObject().put("ok", false).put("error", "HTTP ${it.code}") }
+        exec(s, http.newBuilder().readTimeout(timeoutS, TimeUnit.SECONDS).build(), rb.build()).use { val t = it.body!!.string(); val r = try { JSONObject(t) } catch (e: Exception) { JSONObject().put("ok", false).put("error", "HTTP ${it.code}") }
             if (!it.isSuccessful || !r.optBoolean("ok", true)) throw PeerError(r.optString("error").ifEmpty { "HTTP ${it.code}" }); return r }
     }
-    fun sendText(base: String, peerId: String?, text: String, clip: Boolean = false) { post(base, "/api/text", JSONObject().put("from", from()).put("text", text).put("clip", clip), peerId, 15) }
+    fun sendText(base: String, peerId: String?, text: String, clip: Boolean = false, s: Sender = Sender()) { post(base, "/api/text", JSONObject().put("from", from()).put("text", text).put("clip", clip), peerId, 15, s) }
     fun pair(base: String, pin: String): Trusted {
         val r = post(base, "/api/pair", JSONObject().put("from", from()).put("pin", pin.trim()), null, 15)
         return Trusted(r.getString("id"), r.optString("name"), r.getString("key"), URI(base).host).also { Store.trust(it) }
@@ -369,29 +375,28 @@ object Client {
 
     /** items 의 name 에 "폴더/하위/파일" 이 있으면 받는 쪽이 같은 구조로 저장. cancel() 로 멈춤. 실험실 '속도 제한'이면 초당 5 MB
      *  실험실 '끊기면 다시 보내기': 연결 오류면 3번까지, 다 간 파일은 빼고 이어서. status(글) 로 다시 시도 중임을 알림 */
-    fun sendFiles(c: Context, base: String, peerId: String?, items: List<SharedItem>, status: ((String) -> Unit)? = null, progress: (Long, Long) -> Unit) {
-        cancelled = false
+    fun sendFiles(c: Context, base: String, peerId: String?, items: List<SharedItem>, s: Sender, status: ((String) -> Unit)? = null, progress: (Long, Long) -> Unit) {
         SysLabs.begin(c)
         try {
             val total = items.sumOf { it.size }; var doneFiles = 0; var doneBytes = 0L; var tries = 0
             while (true) {
                 val start = doneFiles; val base0 = doneBytes
-                try { sendBatch(c, base, peerId, items.drop(start), tries > 0, { k -> doneFiles = start + k + 1; doneBytes += items[start + k].size }) { d, _ -> progress(base0 + d, total) }; break }
+                try { sendBatch(c, base, peerId, items.drop(start), tries > 0, s, { k -> doneFiles = start + k + 1; doneBytes += items[start + k].size }) { d, _ -> progress(base0 + d, total) }; break }
                 catch (e: IOException) {
-                    if (cancelled || e is PeerError || !Store.lab("lab.autoRetry") || tries >= 3) throw e
+                    if (s.cancelled || e is PeerError || !Store.lab("lab.autoRetry") || tries >= 3) throw e
                     tries++; status?.invoke(L("끊겨서 다시 보내는 중 ($tries/3)", "Connection lost, retrying ($tries/3)"))
-                    Thread.sleep(2000L * tries); if (cancelled) throw IOException(L("취소했습니다", "Cancelled"))
+                    Thread.sleep(2000L * tries); if (s.cancelled) throw IOException(L("취소했습니다", "Cancelled"))
                 }
             }
             progress(total, total)
         } finally { SysLabs.end() }
     }
 
-    private fun sendBatch(c: Context, base: String, peerId: String?, items: List<SharedItem>, resume: Boolean, onFileDone: (Int) -> Unit, progress: (Long, Long) -> Unit) {
+    private fun sendBatch(c: Context, base: String, peerId: String?, items: List<SharedItem>, resume: Boolean, s: Sender, onFileDone: (Int) -> Unit, progress: (Long, Long) -> Unit) {
         val total = items.sumOf { it.size }; val limit = if (Store.lab("lab.speedLimit")) 5L shl 20 else 0L; var t0 = 0L
         val ask = JSONObject().put("from", from()).put("files", JSONArray(items.map { JSONObject().put("name", it.name).put("size", it.size) }))
         if (resume) ask.put("resume", true)   // 끊긴 뒤 이어 보내기: 받는 쪽(짝지은 PC)이 같은 폴더에 이어 담음
-        val r = post(base, "/api/ask", ask, peerId, 100)
+        val r = post(base, "/api/ask", ask, peerId, 100, s)
         val token = r.getString("token"); var done = 0L
         items.forEachIndexed { i, it ->
             val body = object : RequestBody() {
@@ -400,13 +405,13 @@ object Client {
                 override fun writeTo(sink: BufferedSink) {
                     c.contentResolver.openInputStream(it.uri)!!.use { ins -> val buf = ByteArray(128 * 1024); var last = 0L
                         if (t0 == 0L) t0 = System.currentTimeMillis()
-                        while (true) { if (cancelled) throw IOException(L("취소했습니다", "Cancelled")); val n = ins.read(buf); if (n < 0) break; sink.write(buf, 0, n); done += n
+                        while (true) { if (s.cancelled) throw IOException(L("취소했습니다", "Cancelled")); val n = ins.read(buf); if (n < 0) break; sink.write(buf, 0, n); done += n
                             if (limit > 0) { val ahead = done * 1000 / limit - (System.currentTimeMillis() - t0); if (ahead > 5) Thread.sleep(minOf(ahead, 2000)) }
                             if (System.currentTimeMillis() - last > 200) { last = System.currentTimeMillis(); progress(done, total) } } }
                 }
             }
             val rb = Request.Builder().url("$base/api/upload?t=$token&i=$i").put(body); keyFor(peerId)?.let { k -> rb.header("X-ShareNow-Key", k) }
-            exec(http, rb.build()).use { res -> if (!res.isSuccessful) throw PeerError(try { JSONObject(res.body!!.string()).optString("error") } catch (e: Exception) { "HTTP ${res.code}" }) }
+            exec(s, http, rb.build()).use { res -> if (!res.isSuccessful) throw PeerError(try { JSONObject(res.body!!.string()).optString("error") } catch (e: Exception) { "HTTP ${res.code}" }) }
             onFileDone(i)
         }
         progress(total, total)

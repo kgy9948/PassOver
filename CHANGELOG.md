@@ -1,5 +1,24 @@
 # 변경 기록 · Changelog
 
+## 1.3.0 — 2026-12-18
+- 폰도 PC 처럼 보내기 (Android · Windows 모두):
+  - **뒤에서 끝까지 보내기**: 앱을 나가거나 화면을 꺼도 계속 보냅니다. 폰은 알림에 진행률 · 속도 · '모두 취소', 끝나면 결과 알림. PC 는 창을 닫아도 트레이에서 보내고 끝나면 알림
+  - **여러 기기에 한 번에**: 폰은 주변 기기 왼쪽 칸을 여러 개 골라 '고른 n대에 한 번에 보내기', PC 는 '여러 기기로…' 타일. 기기마다 따로 보내서 하나가 실패해도 나머지는 계속
+  - **공유 메뉴에서 바로 기기 고르기**: 폰은 다른 앱의 '공유' 메뉴에 최근에 보낸 기기 · 짝지은 기기가 'ShareNow · 기기 이름' 으로 바로 뜨고, 누르면 앱을 열지 않고 보냄. PC 는 탐색기 '보내기' 메뉴에 짝지은 기기마다 'ShareNow · 이름' 항목 (설정의 '보내기 메뉴' 를 켰을 때)
+  - **주고받은 기록**: 보낸 것 · 받은 것을 앱을 껐다 켜도 남기고 (최근 200개), 다시 보내기 · 열기 · 복사 · 기록 지우기
+- 보내는 중 화면은 기기마다 진행 · 속도 · 남은 시간 · 취소
+
+---
+
+## 1.3.0 — 2026-12-18
+- Send from your phone like from the PC (Android and Windows):
+  - **Keeps sending in the background**: leave the app or turn the screen off and it keeps going. On the phone a notification shows progress, speed and Cancel all, then the result; on the PC it keeps sending from the tray after you close the window and tells you when it's done
+  - **Several devices at once**: tick several nearby devices on the phone and tap 'Send to n at once'; on the PC use the 'Several devices…' tile. Each device gets its own transfer, so one failure doesn't stop the rest
+  - **Pick a device right in the Share menu**: on the phone, recent and paired devices show up in other apps' Share menu as 'ShareNow · device name' and send without opening the app. On the PC, Explorer's 'Send to' menu gets a 'ShareNow · name' entry for each paired device (when the Send to menu option is on)
+  - **History**: what you sent and received is kept across restarts (last 200), with Send again, Open, Copy and Clear history
+- The sending view shows progress, speed, time left and Cancel for each device
+
+
 ## 1.2.1 — 2026-12-18
 - 업데이트 확인이 사이트의 releases.json 을 먼저 읽어 GitHub 요청 한도(403)에 덜 걸립니다.
 

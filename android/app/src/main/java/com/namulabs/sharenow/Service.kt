@@ -36,6 +36,7 @@ class NodeService : Service() {
             nm.createNotificationChannel(NotificationChannel("run", L("받기 대기", "Receiving"), NotificationManager.IMPORTANCE_MIN))
             nm.createNotificationChannel(NotificationChannel("ask", L("받을지 묻기", "Incoming requests"), NotificationManager.IMPORTANCE_HIGH))
             nm.createNotificationChannel(NotificationChannel("got", L("받은 것", "Received"), NotificationManager.IMPORTANCE_DEFAULT))
+            nm.createNotificationChannel(NotificationChannel("send", L("보내는 중", "Sending"), NotificationManager.IMPORTANCE_LOW))
         }
         /** 앱이 화면에 없을 때: 알림으로 묻고 · 알림으로 알림 */
         fun hook(c: Context) {

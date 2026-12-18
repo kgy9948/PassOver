@@ -19,7 +19,12 @@ static class Program
     {
         if (args.Length >= 2 && args[0] == "shot") return Shot(args);
         // 제거할 때 (setup.ini cleanup.exec): 실험실이 바꾼 시스템 값을 원래대로. 창 없이 끝남
-        if (args.Length >= 1 && args[0] == "--labs-restore") return SysLabs.RestoreAll().Count == 0 ? 0 : 1;
+        if (args.Length >= 1 && args[0] == "--labs-restore")
+        {
+            // 제거할 때 (설치 프로그램 cleanup.exec): 실험실 되돌리기 + 탐색기 '보내기' 메뉴의 ShareNow 항목 지우기
+            try { foreach (var f in Directory.EnumerateFiles(Environment.GetFolderPath(Environment.SpecialFolder.SendTo), "ShareNow*.lnk")) File.Delete(f); } catch { }
+            return SysLabs.RestoreAll().Count == 0 ? 0 : 1;
+        }
 #if DEBUG
         if (args.Length >= 2 && args[0] == "--labs-selftest") { File.WriteAllText(args[1], SysLabs.SelfTest()); return 0; }
         if (args.Length >= 2 && args[0] == "--labs-warnshot") { ApplicationConfiguration.Initialize(); I18n.Set("ko"); Pal.Cur = Pal.DarkPal;
@@ -74,6 +79,7 @@ static class Program
         s.Theme = args.Length > 3 ? args[3] : "light"; Pal.Cur = Pal.For(s.Theme);
         var app = new App(s, new[] { "--shot" });
         using var f = new MainForm(app) { StartPosition = FormStartPosition.Manual, Location = new System.Drawing.Point(-4000, -4000), ShowInTaskbar = false };
+        if (args.Length > 5 && int.TryParse(args[5], out int h)) f.Height = h;   // shot <png> <page> <theme> <lang> <height>: 아래쪽 칸까지 찍기
         f.Show(); f.ShowPage(args.Length > 2 ? args[2] : "home");
         for (int i = 0; i < 15; i++) { Application.DoEvents(); Thread.Sleep(100); }
         using var bmp = new System.Drawing.Bitmap(f.Width, f.Height);

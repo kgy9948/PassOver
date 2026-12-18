@@ -20,5 +20,7 @@
 - `PUT /api/upload?t=token&i=n` 본문 = 파일
 - `POST /api/text` `{from,text}` (메시지 · 클립보드)
 - `GET /s/{token}` 공유 링크 페이지, `GET /s/{token}/{i}` 파일
+- 보내기 (1.3.0~): 기기마다 따로 동시에 (`/api/ask` · `/api/upload` 를 기기마다). Android 는 `SendService`(dataSync 포그라운드 서비스, 공유받은 URI 읽기 권한을 ClipData 로 넘김)가 앱 밖에서도 붙잡고, 다른 앱 공유 메뉴에는 `Known` 이 짝지은 · 최근 기기를 동적 공유 바로가기(`dev:<id>`, shortcuts.xml share-target)로 올림. PC 는 탐색기 '보내기' 에 짝지은 기기마다 `ShareNow · 이름.lnk` (`--send-to <id>`)
+- 주고받은 기록: PC `%APPDATA%\ShareNow\history.json`, Android `files/history.json` (최근 200개)
 - 실험실(Labs) 설정: PC · CLI 는 settings.json 의 `"labs": {"lab.이름": true}`, Android 는 SharedPreferences `lab.이름`. 모두 기본 꺼짐
 - Tailscale 등 다른 망: 주소(IP · MagicDNS 이름)를 직접 넣으면 같은 프로토콜로 동작
