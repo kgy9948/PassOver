@@ -9,6 +9,11 @@ namespace ShareNow.App;
 public sealed class OutXfer
 {
     public string To, Title; public long Sent, Total; public string State = L("보내는 중", "Sending"); public bool Done, Failed; public DateTime Time = DateTime.Now;
+    public readonly CancellationTokenSource Cts = new();
+    public DateTime SendStarted;     // 수락 받고 실제로 보내기 시작한 때
+    public bool Active => !Done && !Failed;
+    public double Speed => SendStarted != default && (DateTime.Now - SendStarted).TotalSeconds > 0.5 ? Sent / (DateTime.Now - SendStarted).TotalSeconds : 0;
+    public double EtaSec => Speed > 0 ? (Total - Sent) / Speed : -1;
 }
 
 public sealed class App : ApplicationContext
@@ -19,6 +24,7 @@ public sealed class App : ApplicationContext
     readonly Control _ui = new();          // UI 스레드로 넘기기용
     public MainForm Form;
     public readonly List<string> Staged = new();      // 보낼 파일 (끌어다 놓은 것)
+    public readonly Dictionary<string, string> StagedName = new();   // 폴더째 올린 파일 → "폴더/하위/파일" (받는 쪽이 같은 구조로 저장)
     public readonly List<OutXfer> Outgoing = new();
     public event Action Changed;            // 기기 · 기록 · 올려 둔 파일이 바뀜
     readonly ClipWatcher _clip;
@@ -77,11 +83,23 @@ public sealed class App : ApplicationContext
     {
         foreach (var p in paths)
         {
-            if (Directory.Exists(p)) { try { Staged.AddRange(Directory.EnumerateFiles(p, "*", SearchOption.AllDirectories).Take(5000)); } catch { } }
+            if (Directory.Exists(p))
+            {
+                try
+                {
+                    string root = Path.GetFullPath(p), top = Path.GetFileName(root.TrimEnd('\\', '/'));
+                    if (string.IsNullOrEmpty(top)) top = "folder";   // 드라이브 뿌리 (D:\)
+                    foreach (var f in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Take(5000))
+                        if (!Staged.Contains(f)) { Staged.Add(f); StagedName[f] = (top + "/" + Path.GetRelativePath(root, f)).Replace('\\', '/'); }
+                }
+                catch { }
+            }
             else if (File.Exists(p) && !Staged.Contains(p)) Staged.Add(p);
         }
         Changed?.Invoke();
     }
+
+    public void ClearStaged() { Staged.Clear(); StagedName.Clear(); Changed?.Invoke(); }
 
     /// <summary>알림 영역 메뉴 (언어를 바꾸면 다시 만듦)</summary>
     public void BuildTrayMenu()
@@ -144,8 +162,18 @@ public sealed class App : ApplicationContext
         Changed?.Invoke();
     }
 
+    /// <summary>실험실 '짝지은 기기의 링크 바로 열기': 글 전체가 http(s) 주소 하나일 때만</summary>
+    static bool IsSingleUrl(string t) => t != null && t.Length < 4000 && !t.Trim().Contains(' ') && !t.Trim().Contains('\n')
+        && Uri.TryCreate(t.Trim(), UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps);
+
     void OnText(TextMsg m)
     {
+        if (!m.Clip && m.Trusted && S.Lab("lab.autoOpenLinks") && IsSingleUrl(m.Text))
+        {
+            OpenUrl(m.Text.Trim());
+            Notify(L("링크를 열었습니다 · ", "Opened a link · ") + m.FromName, m.Text);
+            Changed?.Invoke(); return;
+        }
         if (m.Clip)
         {
             _lastClipSet = m.Text;
@@ -167,19 +195,54 @@ public sealed class App : ApplicationContext
         foreach (var p in targets) _ = Client.SendText(S, p.BaseUrl, p.Id, t, true).ContinueWith(_ => { });
     }
 
-    /// <summary>파일 보내기 (진행은 Outgoing 에)</summary>
-    public async Task SendTo(string baseUrl, string peerId, string name, List<string> files)
+    /// <summary>파일 보내기 (진행은 Outgoing 에). names: 받는 쪽에 알릴 이름 (폴더 구조). 기록의 '취소'로 멈춤</summary>
+    public async Task SendTo(string baseUrl, string peerId, string name, List<string> files, List<string> names = null)
     {
         if (files.Count == 0) return;
         var x = new OutXfer { To = name, Title = files.Count == 1 ? Path.GetFileName(files[0]) : L($"{files.Count}개 파일", $"{files.Count} files"), Total = files.Sum(f => new FileInfo(f).Length), State = L("수락 기다리는 중", "Waiting for them to accept") };
         Outgoing.Insert(0, x); Changed?.Invoke();
+        string zip = null;
         try
         {
-            await Client.SendFiles(S, baseUrl, peerId, files, (d, t, what) => Post(() => { x.Sent = d; x.State = L("보내는 중", "Sending"); Changed?.Invoke(); }));
+            // 실험실 '여러 파일을 zip 하나로': 10개 이상이면 묶어서 한 번에
+            if (S.Lab("lab.zipMany") && files.Count >= 10)
+            {
+                x.State = L("zip 으로 묶는 중", "Zipping");
+                Changed?.Invoke();
+                (zip, string zipName) = await Task.Run(() => MakeZip(files, names, x.Cts.Token));
+                files = new List<string> { zip }; names = new List<string> { zipName };
+                x.Title = zipName + L($" ({x.Title})", $" ({x.Title})"); x.Total = new FileInfo(zip).Length;
+                x.State = L("수락 기다리는 중", "Waiting for them to accept"); Changed?.Invoke();
+            }
+            await Client.SendFiles(S, baseUrl, peerId, files, (d, t, what) => Post(() => { if (x.SendStarted == default) x.SendStarted = DateTime.Now; x.Sent = d; x.State = L("보내는 중", "Sending"); Changed?.Invoke(); }), x.Cts.Token, names);
             x.Done = true; x.State = L("보냄", "Sent"); x.Sent = x.Total;
         }
+        catch (Exception) when (x.Cts.IsCancellationRequested) { x.Failed = true; x.State = L("취소함", "Cancelled"); }
         catch (Exception ex) { x.Failed = true; x.State = L("실패: ", "Failed: ") + ex.Message; }
+        finally { if (zip != null) try { File.Delete(zip); } catch { } }
         Changed?.Invoke();
+    }
+
+    /// <summary>파일들을 임시 zip 하나로 (같은 폴더 구조, 이미 압축된 사진 · 동영상은 저장만)</summary>
+    static (string path, string name) MakeZip(List<string> files, List<string> names, CancellationToken ct)
+    {
+        var entries = files.Select((f, i) => names != null && i < names.Count && !string.IsNullOrEmpty(names[i]) ? names[i] : Path.GetFileName(f)).ToList();
+        var tops = entries.Select(e => e.Contains('/') ? e[..e.IndexOf('/')] : null).Distinct().ToList();
+        string zipName = (tops.Count == 1 && tops[0] != null ? tops[0] : $"ShareNow-{files.Count}-{DateTime.Now:yyyyMMdd-HHmmss}") + ".zip";
+        string dir = Path.Combine(Path.GetTempPath(), "ShareNow-zip", Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(dir);
+        string path = Path.Combine(dir, zipName);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var packed = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".mp4", ".mov", ".mkv", ".webm", ".mp3", ".m4a", ".aac", ".ogg", ".zip", ".7z", ".rar", ".gz", ".apk" };
+        using (var z = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create))
+            for (int i = 0; i < files.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                string e = entries[i];
+                for (int n = 2; !seen.Add(e); n++) e = Path.ChangeExtension(entries[i], null) + $" ({n})" + Path.GetExtension(entries[i]);
+                System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, files[i], e, packed.Contains(Path.GetExtension(files[i])) ? System.IO.Compression.CompressionLevel.NoCompression : System.IO.Compression.CompressionLevel.Fastest);
+            }
+        return (path, zipName);
     }
 
     public static void OpenFolder(string dir) { try { Directory.CreateDirectory(dir); Process.Start("explorer.exe", $"\"{dir}\""); } catch { } }

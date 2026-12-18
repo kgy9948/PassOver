@@ -118,6 +118,36 @@ public sealed partial class MainForm
         lc.Add(lang);
     }
 
+    // ───────────── 실험실 (Labs) ─────────────
+    void BuildLabs(FlowLayoutPanel page)
+    {
+        var w = Card(page, L("⚠ 주의", "⚠ Caution"));
+        w.Add(Ui.Text(L("실험 기능은 불안정하거나 예고 없이 바뀌거나 빠질 수 있습니다. 문제가 생기면 끄세요.", "Lab features may be unstable and may change or disappear without notice. If something goes wrong, turn them off."), Pal.Bold, P.Warn));
+        var c = Card(page, L("실험 기능", "Experimental features"), L("켜고 끄면 다음 보내기 · 받기부터 바로 적용됩니다.", "Changes apply from the next send or receive."));
+        LabSwitch(c, "lab.zipMany", L("🧪 여러 파일을 zip 하나로 보내기", "🧪 Send many files as one zip"),
+            L("10개 이상 보낼 때 이 PC 에서 zip 으로 묶어 한 번에 보냅니다 (작은 파일이 많을 때 빠름). 받는 쪽이 직접 풀어야 합니다.", "With 10 or more files, they are zipped on this PC and sent at once (faster for many small files). The other side has to unzip."));
+        LabSwitch(c, "lab.speedLimit", L("🧪 보내기 속도 제한 (초당 5 MB)", "🧪 Limit send speed (5 MB/s)"),
+            L("큰 파일을 보내는 동안에도 같은 Wi-Fi 의 다른 기기 인터넷이 느려지지 않게 합니다.", "Keeps the Wi-Fi usable for other devices while big files are sent."));
+        LabSwitch(c, "lab.senderFolders", L("🧪 보낸 기기별 폴더에 받기", "🧪 Receive into a folder per device"),
+            L("받은 파일을 저장 폴더 안의 '보낸 기기 이름' 폴더에 나눠 담습니다.", "Received files go into a folder named after the sending device, inside the save folder."));
+        LabSwitch(c, "lab.autoOpenLinks", L("🧪 짝지은 기기가 보낸 링크 바로 열기", "🧪 Open links from paired devices right away"),
+            L("짝지은 기기가 링크(주소 하나)만 보내면 묻지 않고 브라우저로 엽니다.", "When a paired device sends just a link, it opens in the browser without asking."),
+            L("짝지은 기기가 보낸 링크를 묻지 않고 바로 엽니다. 그 기기를 다른 사람이 쓰면 원하지 않는 페이지가 열릴 수 있습니다. 켤까요?", "Links from paired devices will open without asking. If someone else uses that device, unwanted pages may open. Turn this on?"));
+    }
+
+    void LabSwitch(Card c, string key, string title, string desc, string confirm = null)
+    {
+        var sw = c.Add(new Switch(title, desc)); sw.Checked = S.Lab(key);
+        bool busy = false;
+        sw.CheckedChanged += (_, _) =>
+        {
+            if (busy) return;
+            if (sw.Checked && confirm != null && MessageBox.Show(this, confirm, L("실험실", "Labs"), MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK)
+            { busy = true; sw.Checked = false; busy = false; return; }
+            S.SetLab(key, sw.Checked);
+        };
+    }
+
     Label _upd;
     void BuildAbout(FlowLayoutPanel page)
     {

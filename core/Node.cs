@@ -20,10 +20,16 @@ public sealed class Incoming
     public long Total => Files.Sum(f => f.Size);
     public long Received => Files.Sum(f => f.Got);
     public DateTime Started = DateTime.Now;
+    /// <summary>실제로 받기 시작한 때 (속도 · 남은 시간 계산)</summary>
+    public DateTime RecvStarted;
+    /// <summary>이 묶음을 저장할 폴더 (저장 폴더, 실험실 '보낸 기기별 폴더'면 그 아래 기기 이름)</summary>
+    public string BaseDir;
+    public double Speed => State == XferState.Receiving && RecvStarted != default && (DateTime.Now - RecvStarted).TotalSeconds > 0.5 ? Received / (DateTime.Now - RecvStarted).TotalSeconds : 0;
+    public double EtaSec => Speed > 0 ? (Total - Received) / Speed : -1;
     public string Error;
     public string Title => Files.Count == 1 ? Files[0].Name : $"{Files.Count}개 파일";
 }
-public sealed class InFile { public string Name; public long Size, Got; public string SavedPath; public bool Done; }
+public sealed class InFile { public string Name, Dir = ""; public long Size, Got; public string SavedPath; public bool Done; }
 
 /// <summary>공유 링크 (QR · 링크로 받는 쪽은 브라우저만 있으면 됨)</summary>
 public sealed class Share
@@ -36,7 +42,7 @@ public sealed class Share
     public string Title => Text != null && Files.Count == 0 ? "텍스트" : Files.Count == 1 ? Path.GetFileName(Files[0]) : $"{Files.Count}개 파일";
 }
 
-public sealed class TextMsg { public string FromId, FromName; public string Text; public bool Clip; public DateTime Time = DateTime.Now; }
+public sealed class TextMsg { public string FromId, FromName; public string Text; public bool Clip, Trusted; public DateTime Time = DateTime.Now; }
 
 /// <summary>LAN 노드: HTTP 서버 + 찾기. PC 앱 · CLI · 데몬이 함께 씀</summary>
 public sealed class Node : IDisposable
@@ -151,7 +157,7 @@ public sealed class Node : IDisposable
             var o = JsonNode.Parse(await r.TextAsync(1 << 20)) as JsonObject;
             string fid = (string)o?["from"]?["id"];
             var tp = TrustedFrom(r, fid);
-            var m = new TextMsg { FromId = fid, FromName = tp?.Name ?? (string)o?["from"]?["name"] ?? r.Remote?.ToString(), Text = (string)o?["text"] ?? "", Clip = (bool?)o?["clip"] == true && tp != null && S.ClipSync };
+            var m = new TextMsg { FromId = fid, FromName = tp?.Name ?? (string)o?["from"]?["name"] ?? r.Remote?.ToString(), Text = (string)o?["text"] ?? "", Clip = (bool?)o?["clip"] == true && tp != null && S.ClipSync, Trusted = tp != null };
             if (m.Text.Length == 0) { await w.Json(new JsonObject { ["ok"] = false }, 400); return; }
             lock (_lock) { Inbox.Insert(0, m); if (Inbox.Count > 200) Inbox.RemoveAt(Inbox.Count - 1); }
             TextReceived?.Invoke(m);
@@ -185,7 +191,7 @@ public sealed class Node : IDisposable
                 return;
             }
             if (p == "/api/local/pin") { await w.Json(new JsonObject { ["pin"] = CurrentPin(r.Q("renew") == "1"), ["name"] = S.Name }); return; }
-            if (p == "/api/local/reload") { var n = Settings.Load(); S.Trusted = n.Trusted; S.AutoAccept = n.AutoAccept; S.SaveDir = n.SaveDir; S.ClipSync = n.ClipSync; await w.Json(new JsonObject { ["ok"] = true }); return; }
+            if (p == "/api/local/reload") { var n = Settings.Load(); S.Trusted = n.Trusted; S.AutoAccept = n.AutoAccept; S.SaveDir = n.SaveDir; S.ClipSync = n.ClipSync; S.Labs = n.Labs; await w.Json(new JsonObject { ["ok"] = true }); return; }
         }
         await w.Text(404, "not found");
     }
@@ -201,8 +207,10 @@ public sealed class Node : IDisposable
         {
             FromId = fid, FromName = tp?.Name ?? (string)o["from"]?["name"] ?? r.Remote?.ToString(), FromOs = (string)o["from"]?["os"],
             FromIp = r.Remote, Trusted = tp != null, Browser = (bool?)o["from"]?["browser"] == true,
-            Files = files.Select(f => new InFile { Name = Net.SafeName((string)f["name"]), Size = Math.Max(0, (long?)f["size"] ?? 0) }).ToList()
+            Files = files.Select(f => new InFile { Name = Net.SafeName((string)f["name"]), Dir = Net.SafeRelDir((string)f["name"]), Size = Math.Max(0, (long?)f["size"] ?? 0) }).ToList()
         };
+        // 저장 위치: 실험실 '보낸 기기별 폴더'면 저장 폴더\기기 이름
+        inc.BaseDir = S.Lab("lab.senderFolders") ? Path.Combine(S.SaveDir, Net.SafeName(inc.FromName ?? "device")) : S.SaveDir;
         lock (_lock) _in[inc.Token] = inc;
         InChanged?.Invoke(inc);
         bool ok = inc.Trusted || S.AutoAccept;
@@ -218,7 +226,17 @@ public sealed class Node : IDisposable
             if (dir.AvailableFreeSpace < inc.Total + (64 << 20)) { inc.State = XferState.Failed; inc.Error = "받는 쪽 저장 공간이 부족합니다"; InChanged?.Invoke(inc); await w.Json(new JsonObject { ["ok"] = false, ["error"] = inc.Error }, 413); return; }
         }
         catch { }
-        inc.State = XferState.Receiving; InChanged?.Invoke(inc);
+        // 폴더째 보낸 것: 맨 위 폴더 이름이 이미 있으면 "이름 (2)" 로 (기존 폴더에 섞이지 않게)
+        try
+        {
+            foreach (var top in inc.Files.Where(f => f.Dir.Length > 0).Select(f => f.Dir.Split(Path.DirectorySeparatorChar)[0]).Distinct().ToList())
+            {
+                string nu = Net.UniqueDir(inc.BaseDir, top);
+                if (nu != top) foreach (var f in inc.Files.Where(f => f.Dir == top || f.Dir.StartsWith(top + Path.DirectorySeparatorChar))) f.Dir = nu + f.Dir[top.Length..];
+            }
+        }
+        catch { }
+        inc.State = XferState.Receiving; inc.RecvStarted = DateTime.Now; InChanged?.Invoke(inc);
         await w.Json(new JsonObject { ["ok"] = true, ["token"] = inc.Token });
     }
 
@@ -229,8 +247,9 @@ public sealed class Node : IDisposable
         { await w.Json(new JsonObject { ["ok"] = false, ["error"] = "잘못된 요청" }, 400); return; }
         var f = inc.Files[i];
         if (r.Length > f.Size + 1) { await w.Json(new JsonObject { ["ok"] = false, ["error"] = "크기가 다릅니다" }, 400); return; }
-        Directory.CreateDirectory(S.SaveDir);
-        string path; lock (_lock) { path = Net.UniquePath(S.SaveDir, f.Name); File.WriteAllBytes(path + ".part", Array.Empty<byte>()); }
+        string dir = Path.Combine(inc.BaseDir ?? S.SaveDir, f.Dir);
+        Directory.CreateDirectory(dir);
+        string path; lock (_lock) { path = Net.UniquePath(dir, f.Name); File.WriteAllBytes(path + ".part", Array.Empty<byte>()); }
         string part = path + ".part";
         try
         {
@@ -255,7 +274,7 @@ public sealed class Node : IDisposable
         catch (Exception ex)
         {
             try { File.Delete(part); } catch { }
-            f.Got = 0; inc.Error = ex.Message;
+            f.Got = 0; inc.Error = ex.Message; inc.State = XferState.Failed;
             InChanged?.Invoke(inc);
             if (!w.Sent) await w.Json(new JsonObject { ["ok"] = false, ["error"] = ex.Message }, 500);
         }

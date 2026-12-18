@@ -155,25 +155,30 @@ private fun AskDialog() {
 }
 
 // ───────────── 보내기 ─────────────
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SendPage() {
     val ctx = LocalContext.current; val p = LP.current; val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf("") }; var prog by remember { mutableFloatStateOf(-1f) }
+    var t0 by remember { mutableLongStateOf(0L) }; var sent by remember { mutableLongStateOf(0L) }; var tot by remember { mutableLongStateOf(0L) }; var stopped by remember { mutableStateOf(false) }
     var linkUrl by remember { mutableStateOf<String?>(null) }; var hotspot by remember { mutableStateOf<Pair<String, String>?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { l -> l.mapNotNull { describe(ctx, it) }.let { MainActivity.staged.addAll(it) } }
+    // 폴더째: 받는 쪽이 같은 폴더 구조로 저장
+    val pickDir = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> u ?: return@rememberLauncherForActivityResult
+        scope.launch { val l = withContext(Dispatchers.IO) { describeTree(ctx, u) }; if (l.isEmpty()) status = L("폴더가 비어 있거나 읽을 수 없습니다", "The folder is empty or unreadable") else MainActivity.staged.addAll(l) } }
     fun items(): List<SharedItem> = MainActivity.staged.toList().ifEmpty { MainActivity.stagedText.value.takeIf { it.isNotBlank() }?.let { emptyList() } ?: emptyList() }
     fun sendTo(base: String, id: String?, name: String) {
         val its = items(); val txt = MainActivity.stagedText.value
         if (its.isEmpty() && txt.isBlank()) { pick.launch(arrayOf("*/*")); return }
         scope.launch {
-            status = L("$name 에게 보내는 중… (받는 쪽이 수락해야 합니다)", "Sending to $name… (they need to accept)"); prog = 0f
+            status = L("$name 에게 보내는 중… (받는 쪽이 수락해야 합니다)", "Sending to $name… (they need to accept)"); prog = 0f; t0 = 0L; sent = 0L; tot = 0L; stopped = false
             try {
                 withContext(Dispatchers.IO) {
                     if (txt.isNotBlank()) Client.sendText(base, id, txt)
-                    if (its.isNotEmpty()) Client.sendFiles(ctx, base, id, its) { d, t -> prog = d.toFloat() / maxOf(1L, t) }
+                    if (its.isNotEmpty()) Client.sendFiles(ctx, base, id, its) { d, t -> if (t0 == 0L) t0 = System.currentTimeMillis(); sent = d; tot = t; prog = d.toFloat() / maxOf(1L, t) }
                 }
                 status = L("✓ $name 에게 보냈습니다", "✓ Sent to $name"); MainActivity.staged.clear(); MainActivity.stagedText.value = ""
-            } catch (e: Exception) { status = L("보내지 못했습니다: ", "Could not send: ") + (e.message ?: "") }
+            } catch (e: Exception) { status = if (stopped) L("보내기를 취소했습니다", "Sending cancelled") else L("보내지 못했습니다: ", "Could not send: ") + (e.message ?: "") }
             prog = -1f
         }
     }
@@ -191,14 +196,24 @@ private fun SendPage() {
 
     NowCard(L("보낼 것", "What to send")) {
         if (MainActivity.staged.isEmpty()) Sub(L("다른 앱의 '공유 → ShareNow' 로 오거나, 아래에서 고르세요.", "Come here from another app's Share → ShareNow, or pick below."))
-        MainActivity.staged.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, tint = p.sub, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(f.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = p.text); Sub(niceSize(f.size)); IconButton({ MainActivity.staged.remove(f) }) { Icon(Icons.Outlined.Close, null, tint = p.sub) } } }
+        if (MainActivity.staged.size > 1) Sub(L("${MainActivity.staged.size}개 · ${niceSize(MainActivity.staged.sumOf { it.size })}", "${MainActivity.staged.size} files · ${niceSize(MainActivity.staged.sumOf { it.size })}"))
+        if (MainActivity.staged.size > 20) Btn(L("모두 비우기", "Clear all"), Icons.Outlined.Close) { MainActivity.staged.clear() }
+        MainActivity.staged.take(20).forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, tint = p.sub, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(f.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = p.text); Sub(niceSize(f.size)); IconButton({ MainActivity.staged.remove(f) }) { Icon(Icons.Outlined.Close, null, tint = p.sub) } } }
+        if (MainActivity.staged.size > 20) Sub("… +${MainActivity.staged.size - 20}")
         OutlinedTextField(MainActivity.stagedText.value, { MainActivity.stagedText.value = it }, Modifier.fillMaxWidth(), placeholder = { Text(L("보낼 글 · 링크 (선택)", "Text or link (optional)")) }, maxLines = 5, shape = RoundedCornerShape(11.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Btn(L("파일 고르기", "Choose files"), Icons.Outlined.Add) { pick.launch(arrayOf("*/*")) }
+            Btn(L("폴더", "Folder"), Icons.Outlined.Folder) { try { pickDir.launch(null) } catch (_: Exception) {} }
             Btn(L("클립보드", "Clipboard"), Icons.Outlined.ContentPaste) { ctx.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(ctx)?.let { MainActivity.stagedText.value = it.toString() } }
         }
     }
-    if (status.isNotEmpty()) NowCard { Text(status, color = p.text); if (prog >= 0f) LinearProgressIndicator({ prog }, Modifier.fillMaxWidth()) }
+    if (status.isNotEmpty()) NowCard { Text(status, color = p.text)
+        if (prog >= 0f) {
+            LinearProgressIndicator({ prog }, Modifier.fillMaxWidth())
+            val secs = (System.currentTimeMillis() - t0) / 1000.0; val spd = if (t0 > 0 && secs > 0.5) sent / secs else 0.0
+            if (spd > 0) Sub("${(prog * 100).toInt()}% · ${niceSize(spd.toLong())}/s · " + L("남은 시간 ", "") + niceEta((tot - sent) / spd) + L("", " left"))
+            Btn(L("취소", "Cancel"), Icons.Outlined.Close) { stopped = true; Thread { Client.cancel() }.start() }
+        } }
 
     NowCard(L("주변 기기", "Nearby devices"), L("같은 Wi-Fi 의 ShareNow (PC · 폰 · Linux). 누르면 보냅니다.", "ShareNow on this Wi-Fi (PC, phone, Linux). Tap to send.")) {
         if (Node.peers.isEmpty()) Sub(L("아직 없습니다. 상대 기기에서 ShareNow 를 켜거나, 그 기기의 QR 을 찍으세요.", "None yet. Open ShareNow on the other device, or scan its QR."))
@@ -311,7 +326,7 @@ private fun ReceivePage() {
         Node.incoming.take(30).forEach { inc -> Column { Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.Download, null, tint = p.accent, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) { Text(inc.files.first().name + if (inc.files.size > 1) L(" 외 ${inc.files.size - 1}개", " +${inc.files.size - 1}") else "", color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Sub(inc.fromName + " · " + niceSize(inc.total) + " · " + when (inc.state.value) { XState.Asking -> L("묻는 중", "asking"); XState.Receiving -> L("받는 중", "receiving"); XState.Done -> L("받음 ✓", "done ✓"); XState.Rejected -> L("거절함", "declined"); XState.Failed -> L("실패 ", "failed ") + (inc.error ?: "") }) }
+                Sub(inc.fromName + " · " + niceSize(inc.total) + " · " + when (inc.state.value) { XState.Asking -> L("묻는 중", "asking"); XState.Receiving -> L("받는 중", "receiving") + inc.speed.let { sp -> if (sp > 0) " · ${niceSize(sp.toLong())}/s · " + niceEta(inc.eta) else "" }; XState.Done -> L("받음 ✓", "done ✓"); XState.Rejected -> L("거절함", "declined"); XState.Failed -> L("실패 ", "failed ") + (inc.error ?: "") }) }
             if (inc.state.value == XState.Done && inc.files.size == 1) IconButton({ inc.files[0].uri?.let { u -> try { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, ctx.contentResolver.getType(u)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) } catch (_: Exception) {} } }) { Icon(Icons.Outlined.OpenInNew, null, tint = p.sub) } }
             if (inc.state.value == XState.Receiving) LinearProgressIndicator({ inc.progress.value }, Modifier.fillMaxWidth()) } }
         Btn(L("받은 폴더 열기", "Open downloads"), Icons.Outlined.Folder) { try { ctx.startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)) } catch (_: Exception) {} }
@@ -348,12 +363,30 @@ private fun MemoPage() {
 }
 
 // ───────────── 설정 ─────────────
+/** 실험실 스위치: 기본 꺼짐, 위험한 것은 켤 때 한 번 더 묻기 */
+@Composable
+private fun LabToggle(key: String, title: String, sub: String, confirm: String? = null) {
+    var on by remember { mutableStateOf(Store.lab(key)) }; var ask by remember { mutableStateOf(false) }
+    Toggle(title, sub, on) { v -> if (v && confirm != null) ask = true else { on = v; Store.setLab(key, v) } }
+    if (ask) AlertDialog(onDismissRequest = { ask = false }, title = { Text(L("실험실", "Labs")) }, text = { Text(confirm ?: "") },
+        confirmButton = { Button({ on = true; Store.setLab(key, true); ask = false }) { Text(L("켜기", "Turn on")) } },
+        dismissButton = { TextButton({ ask = false }) { Text(L("취소", "Cancel")) } })
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsPage(setTheme: (String) -> Unit) {
     val ctx = LocalContext.current; val p = LP.current
     NowCard(L("테마", "Theme")) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("auto" to L("자동", "Auto"), "light" to L("심플 라이트", "Simple light"), "dark" to L("심플 다크", "Simple dark")).forEach { (k, n) -> FilterChip(Store.theme == k, { setTheme(k) }, { Text(n) }) } }
+    }
+    NowCard(L("실험실", "Labs"), L("시험 중인 기능 · 모두 기본은 꺼져 있습니다", "Features being tried out · all off by default")) {
+        Text(L("⚠ 실험 기능은 불안정하거나 예고 없이 바뀌거나 빠질 수 있습니다. 문제가 생기면 끄세요.", "⚠ Lab features may be unstable and may change or disappear without notice. If something goes wrong, turn them off."),
+            color = if (p.dark) Color(0xFFFFC14D) else Color(0xFFB06F00), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        LabToggle("lab.speedLimit", L("🧪 보내기 속도 제한 (초당 5 MB)", "🧪 Limit send speed (5 MB/s)"), L("큰 파일을 보내는 동안에도 같은 Wi-Fi 가 느려지지 않게", "Keeps the Wi-Fi usable while big files are sent"))
+        LabToggle("lab.senderFolders", L("🧪 보낸 기기별 폴더에 받기", "🧪 Receive into a folder per device"), L("다운로드/ShareNow/보낸 기기 이름 에 나눠 담기", "Saves to Download/ShareNow/<sending device>"))
+        LabToggle("lab.autoOpenLinks", L("🧪 짝지은 기기가 보낸 링크 바로 열기", "🧪 Open links from paired devices right away"), L("링크(주소 하나)만 오면 브라우저로 엽니다. 앱이 뒤에 있으면 누르면 열리는 알림", "A link on its own opens in the browser; in the background you get a tap-to-open notification"),
+            L("짝지은 기기가 보낸 링크를 묻지 않고 바로 엽니다. 그 기기를 다른 사람이 쓰면 원하지 않는 페이지가 열릴 수 있습니다. 켤까요?", "Links from paired devices will open without asking. If someone else uses that device, unwanted pages may open. Turn this on?"))
     }
     NowCard("ShareNow $VERSION", L("어디서나 · 어떤 기기에서나 보내고 받기. PC · 폰 · 웹 · Linux 명령줄. MIT 라이선스.", "Send and receive anywhere, on any device. PC, phone, web, Linux CLI. MIT license.")) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -25,12 +25,12 @@ class NodeService : Service() {
         Node.start(this); hook(this)
     }
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int { if (i?.action == "stop") { stopSelf(); running = false }; return START_STICKY }
-    override fun onDestroy() { Node.stop(); running = false; super.onDestroy() }
+    override fun onDestroy() { Node.stop(); running = false; ReceiveTile.refresh(this); super.onDestroy() }
 
     companion object {
         var running = false
-        fun start(c: Context) { running = true; c.startForegroundService(Intent(c, NodeService::class.java)) }
-        fun stop(c: Context) { running = false; c.stopService(Intent(c, NodeService::class.java)) }
+        fun start(c: Context) { running = true; c.startForegroundService(Intent(c, NodeService::class.java)); ReceiveTile.refresh(c) }
+        fun stop(c: Context) { running = false; c.stopService(Intent(c, NodeService::class.java)); ReceiveTile.refresh(c) }
         fun channels(c: Context) {
             val nm = c.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel("run", L("받기 대기", "Receiving"), NotificationManager.IMPORTANCE_MIN))
@@ -62,11 +62,21 @@ class NodeService : Service() {
                     .setContentIntent(PendingIntent.getActivity(ac, 3, Intent(DownloadManager.ACTION_VIEW_DOWNLOADS), PendingIntent.FLAG_IMMUTABLE)).build())
             }
             Node.onText = { m, clip ->
+                val link = m.text.trim()
+                // 실험실 '짝지은 기기의 링크 바로 열기': 화면에 있으면 바로, 아니면 누르면 열리는 알림 (Android 는 뒤에서 창을 못 띄움)
+                if (!clip && m.trusted && Store.lab("lab.autoOpenLinks") && isSingleUrl(link)) {
+                    val view = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (MainActivity.visible) try { ac.startActivity(view) } catch (_: Exception) {}
+                    else nm.notify(m.at.toInt() + 11, Notification.Builder(ac, "got").setSmallIcon(R.drawable.ic_stat)
+                        .setContentTitle(L("링크 열기 · ${m.fromName}", "Open link · ${m.fromName}")).setContentText(link).setAutoCancel(true)
+                        .setContentIntent(PendingIntent.getActivity(ac, 5, view, PendingIntent.FLAG_IMMUTABLE)).build())
+                } else {
                 if (clip) ac.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("ShareNow", m.text))
                 if (!MainActivity.visible) nm.notify(m.at.toInt(), Notification.Builder(ac, "got").setSmallIcon(R.drawable.ic_stat)
                     .setContentTitle(if (clip) L("클립보드에 넣었습니다 · ${m.fromName}", "Copied to clipboard · ${m.fromName}") else m.fromName)
                     .setContentText(m.text).setStyle(Notification.BigTextStyle().bigText(m.text)).setAutoCancel(true)
                     .setContentIntent(PendingIntent.getActivity(ac, 4, Intent(ac, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build())
+                }
             }
         }
     }
@@ -79,5 +89,8 @@ class AskReceiver : BroadcastReceiver() {
         if (MainActivity.asking.value?.token == i.getStringExtra("t")) MainActivity.asking.value = null
     }
 }
+
+/** 글 전체가 http(s) 주소 하나인지 */
+fun isSingleUrl(t: String) = t.length < 4000 && !t.contains(' ') && !t.contains('\n') && (t.startsWith("http://") || t.startsWith("https://")) && android.util.Patterns.WEB_URL.matcher(t).matches()
 
 fun L(ko: String, en: String) = if (java.util.Locale.getDefault().language == "ko") ko else en

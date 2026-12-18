@@ -5,7 +5,7 @@ namespace ShareNow;
 /// <summary>설정 (Windows: %APPDATA%\ShareNow, Linux · macOS: ~/.config/sharenow)</summary>
 public sealed class Settings
 {
-    public const string Version = "1.0.1";
+    public const string Version = "1.1.0";
     public const int DefaultPort = 47290;
     public string Id = Guid.NewGuid().ToString("N")[..12];
     public string Name = Environment.MachineName;
@@ -21,6 +21,10 @@ public sealed class Settings
     public string GistToken = "";
     public string Theme = "auto";
     public string Lang = "auto";
+    /// <summary>실험실 (Labs): "lab.이름" → 켬. 모두 기본 꺼짐</summary>
+    public Dictionary<string, bool> Labs = new();
+    public bool Lab(string key) => Labs.TryGetValue(key, out var v) && v;
+    public void SetLab(string key, bool on) { if (on) Labs[key] = true; else Labs.Remove(key); Save(); }
 
     /// <summary>설정 폴더: SHARENOW_HOME › 포터블(exe 옆 portable.txt → exe 옆 data) › %APPDATA%\ShareNow · ~/.config/sharenow</summary>
     public static string Dir => Environment.GetEnvironmentVariable("SHARENOW_HOME") is { Length: > 0 } h ? h
@@ -68,6 +72,7 @@ public sealed class Settings
                 s.GistToken = Secret.Unprotect((string)o["gistToken"] ?? "");
                 s.Theme = (string)o["theme"] ?? "auto";
                 s.Lang = (string)o["lang"] ?? "auto";
+                if (o["labs"] is JsonObject lo) foreach (var kv in lo) if (kv.Key.StartsWith("lab.") && kv.Value is JsonValue jv && jv.TryGetValue<bool>(out var b) && b) s.Labs[kv.Key] = true;
                 return s;
             }
         }
@@ -86,7 +91,8 @@ public sealed class Settings
                 ["id"] = Id, ["name"] = Name, ["port"] = Port, ["saveDir"] = SaveDir, ["autoAccept"] = AutoAccept,
                 ["trusted"] = new JsonArray(Trusted.Select(x => (JsonNode)new JsonObject { ["id"] = x.Id, ["name"] = x.Name, ["key"] = x.Key, ["addr"] = x.Addr }).ToArray()),
                 ["manualPeers"] = new JsonArray(ManualPeers.Select(x => (JsonNode)x).ToArray()),
-                ["clipSync"] = ClipSync, ["gistToken"] = Secret.Protect(GistToken), ["theme"] = Theme, ["lang"] = Lang
+                ["clipSync"] = ClipSync, ["gistToken"] = Secret.Protect(GistToken), ["theme"] = Theme, ["lang"] = Lang,
+                ["labs"] = new JsonObject(Labs.Where(x => x.Value).Select(x => KeyValuePair.Create(x.Key, (JsonNode)true)))
             };
             string tmp = FilePath + ".tmp";
             File.WriteAllText(tmp, o.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));

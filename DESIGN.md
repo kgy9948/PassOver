@@ -16,7 +16,9 @@
 - `GET /` 브라우저용 페이지 (설치 없는 기기: 받기 · 보내기 · 텍스트)
 - `GET /api/info`
 - `POST /api/ask` `{from:{id,name},files:[{name,size}],text?}` → 받는 쪽이 수락(최대 60초 대기) → `{ok,token}`
+  - `files[].name` 에 `폴더/하위/파일` 처럼 상대 경로를 넣으면(1.1.0~) 받는 쪽이 같은 폴더 구조로 저장 (칸마다 이름 정리, `..` 버림, 16단계까지, 맨 위 폴더가 이미 있으면 `이름 (2)`). 옛 버전은 파일 이름만 씀
 - `PUT /api/upload?t=token&i=n` 본문 = 파일
 - `POST /api/text` `{from,text}` (메시지 · 클립보드)
 - `GET /s/{token}` 공유 링크 페이지, `GET /s/{token}/{i}` 파일
+- 실험실(Labs) 설정: PC · CLI 는 settings.json 의 `"labs": {"lab.이름": true}`, Android 는 SharedPreferences `lab.이름`. 모두 기본 꺼짐
 - Tailscale 등 다른 망: 주소(IP · MagicDNS 이름)를 직접 넣으면 같은 프로토콜로 동작

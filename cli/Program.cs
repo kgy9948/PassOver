@@ -146,18 +146,23 @@ async Task<(string url, string id, string name)> Target(string to)
 async Task<int> Send()
 {
     string to = Opt("--to");
-    var files = new List<string>();
+    var files = new List<string>(); var names = new List<string>();
     foreach (var a in argv)
     {
-        if (Directory.Exists(a)) files.AddRange(Directory.EnumerateFiles(a, "*", SearchOption.TopDirectoryOnly));
-        else if (File.Exists(a)) files.Add(Path.GetFullPath(a));
+        if (Directory.Exists(a))
+        {
+            // 폴더째: 받는 쪽에 "폴더/하위/파일" 로 알려 같은 구조로 저장
+            string root = Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), top = Path.GetFileName(root);
+            foreach (var f in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Take(5000)) { files.Add(f); names.Add((top + "/" + Path.GetRelativePath(root, f)).Replace('\\', '/')); }
+        }
+        else if (File.Exists(a)) { files.Add(Path.GetFullPath(a)); names.Add(Path.GetFileName(a)); }
         else throw new FileNotFoundException(L("파일이 없습니다: ", "No such file: ") + a);
     }
     if (files.Count == 0) throw new ArgumentException(L("보낼 파일을 적으세요", "Give files to send"));
     var (url, id, name) = await Target(to);
     Console.WriteLine(L($"→ {name} 로 {files.Count}개 ({Net.NiceSize(files.Sum(f => new FileInfo(f).Length))})", $"→ {name}: {files.Count} file(s) ({Net.NiceSize(files.Sum(f => new FileInfo(f).Length))})"));
     var sw = Stopwatch.StartNew();
-    await Client.SendFiles(S, url, id, files, (d, t, what) => Bar(d, t, what, sw));
+    await Client.SendFiles(S, url, id, files, (d, t, what) => Bar(d, t, what, sw), names: names);
     Console.WriteLine();
     Console.WriteLine(L($"✓ 보냈습니다 ({sw.Elapsed.TotalSeconds:0.0}초)", $"✓ Sent ({sw.Elapsed.TotalSeconds:0.0}s)"));
     return 0;

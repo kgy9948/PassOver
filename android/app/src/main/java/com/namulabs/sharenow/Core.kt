@@ -29,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** PC · CLI(core/Settings.cs) 와 같은 값 · 같은 프로토콜 (DESIGN.md) */
-const val VERSION = "1.0.1"
+const val VERSION = "1.1.0"
 const val DEFAULT_PORT = 47290
 const val UDP_PORT = 47291
 const val MCAST = "239.255.72.91"
@@ -56,12 +56,20 @@ object Store {
             .putString("trusted", JSONArray(trusted.map { JSONObject().put("id", it.id).put("name", it.name).put("key", it.key).put("addr", it.addr ?: "") }).toString())
             .putString("manual", JSONArray(manual.toList()).toString()).apply()
     }
+    /** 실험실 (Labs): SharedPreferences "lab.이름", 모두 기본 꺼짐 */
+    fun lab(k: String) = ::p.isInitialized && p.getBoolean(k, false)
+    fun setLab(k: String, on: Boolean) { p.edit().putBoolean(k, on).apply() }
     fun trust(t: Trusted) { trusted.removeAll { it.id == t.id }; trusted += t; save() }
     fun rnd(n: Int): String { val b = ByteArray(n); SecureRandom().nextBytes(b); return b.joinToString("") { "%02x".format(it) } }
     fun rndUrl(n: Int): String { val b = ByteArray(n); SecureRandom().nextBytes(b); return android.util.Base64.encodeToString(b, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP) }
 }
 
 fun niceSize(b: Long) = when { b < 1024 -> "$b B"; b < 1 shl 20 -> "%.1f KB".format(b / 1024.0); b < 1 shl 30 -> "%.1f MB".format(b / 1048576.0); else -> "%.2f GB".format(b / 1073741824.0) }
+/** 보내는 쪽이 준 "폴더/하위/파일" 의 폴더 부분 (칸마다 safeName, '..' 버림, 16단계까지). 없으면 "" */
+fun safeRelDir(n: String?): String { val parts = (n ?: "").replace('\\', '/').split('/').filter { it.isNotBlank() }
+    return parts.dropLast(1).map { it.trim() }.filter { it != "." && it != ".." && it.isNotEmpty() }.map { safeName(it) }.take(16).joinToString("/") }
+fun niceEta(sec: Double): String = if (sec < 0 || sec.isNaN() || sec.isInfinite()) "" else { val s = sec.toLong()
+    if (s < 60) L("${s}초", "${s}s") else if (s < 3600) L("${s / 60}분 ${s % 60}초", "${s / 60}m ${s % 60}s") else L("${s / 3600}시간 ${s % 3600 / 60}분", "${s / 3600}h ${s % 3600 / 60}m") }
 fun safeName(n: String?) = (n ?: "file").substringAfterLast('/').substringAfterLast('\\').replace(Regex("[\\u0000-\\u001f<>:\"|?*]"), "_").trim().trimStart('.').ifEmpty { "file" }.take(180)
 
 /** 이 기기의 사설 IPv4 (Wi-Fi · 핫스팟 · Tailscale) — 받기 주소 */
@@ -138,13 +146,17 @@ class MiniHttp(private val handler: suspend (Req, Res) -> Unit) {
 
 // ───────────── 주고받기 상태 ─────────────
 enum class XState { Asking, Receiving, Done, Rejected, Failed }
-class InFile(val name: String, val size: Long) { var got = 0L; var done = false; var uri: Uri? = null }
+class InFile(val name: String, val size: Long, val dir: String = "") { var got = 0L; var done = false; var uri: Uri? = null }
 class Incoming(val token: String, val fromId: String?, val fromName: String, val trusted: Boolean, val files: List<InFile>) {
     val state = mutableStateOf(XState.Asking); val progress = mutableStateOf(0f); var error: String? = null
     val total get() = files.sumOf { it.size }
+    var recvStarted = 0L; var baseDir = ""
+    /** 받는 속도 (바이트/초) · 남은 초 */
+    val speed: Double get() { val t = (System.currentTimeMillis() - recvStarted) / 1000.0; return if (recvStarted > 0 && t > 0.5) files.sumOf { it.got } / t else 0.0 }
+    val eta: Double get() = speed.let { if (it > 0) (total - files.sumOf { f -> f.got }) / it else -1.0 }
     val decision = CompletableDeferred<Boolean>()
 }
-class TextMsg(val fromName: String, val text: String, val at: Long = System.currentTimeMillis())
+class TextMsg(val fromName: String, val text: String, val at: Long = System.currentTimeMillis(), val trusted: Boolean = false)
 class SharedItem(val uri: Uri, val name: String, val size: Long, val mime: String)
 class Share(val token: String, val items: List<SharedItem>, val text: String?, val expires: Long)
 
@@ -214,7 +226,7 @@ object Node {
         if (r.method == "POST" && p == "/api/text") {
             val o = r.json(); val fid = o.optJSONObject("from")?.optString("id"); val tp = trustedFrom(r, fid)
             val t = o.optString("text"); if (t.isEmpty()) return w.json(JSONObject().put("ok", false), 400)
-            val m = TextMsg(tp?.name ?: o.optJSONObject("from")?.optString("name")?.ifEmpty { null } ?: r.remote, t)
+            val m = TextMsg(tp?.name ?: o.optJSONObject("from")?.optString("name")?.ifEmpty { null } ?: r.remote, t, trusted = tp != null)
             withContext(Dispatchers.Main) { texts.add(0, m); onText?.invoke(m, o.optBoolean("clip") && tp != null) }
             return w.json(JSONObject().put("ok", true))
         }
@@ -239,14 +251,16 @@ object Node {
         if (arr == null || arr.length() == 0 || arr.length() > 5000) return w.json(JSONObject().put("ok", false).put("error", "파일이 없습니다"), 400)
         val from = o.optJSONObject("from"); val fid = from?.optString("id"); val tp = trustedFrom(r, fid)
         val inc = Incoming(Store.rndUrl(12), fid, tp?.name ?: from?.optString("name")?.ifEmpty { null } ?: r.remote, tp != null,
-            (0 until arr.length()).map { arr.getJSONObject(it).let { f -> InFile(safeName(f.optString("name")), maxOf(0L, f.optLong("size"))) } })
+            (0 until arr.length()).map { arr.getJSONObject(it).let { f -> InFile(safeName(f.optString("name")), maxOf(0L, f.optLong("size")), safeRelDir(f.optString("name"))) } })
+        // 실험실 '보낸 기기별 폴더': 다운로드/ShareNow/기기 이름
+        inc.baseDir = if (Store.lab("lab.senderFolders")) "/" + safeName(inc.fromName) else ""
         withContext(Dispatchers.Main) { incoming.add(0, inc) }
         val ok = if (tp != null || Store.autoAccept) true else {
             withContext(Dispatchers.Main) { onAsk?.invoke(inc) }
             withTimeoutOrNull(90_000) { inc.decision.await() } ?: false
         }
         if (!ok) { inc.state.value = XState.Rejected; return w.json(JSONObject().put("ok", false).put("error", "받는 쪽에서 거절했습니다"), 403) }
-        inc.state.value = XState.Receiving; byToken[inc.token] = inc
+        inc.state.value = XState.Receiving; inc.recvStarted = System.currentTimeMillis(); byToken[inc.token] = inc
         w.json(JSONObject().put("ok", true).put("token", inc.token))
     }
 
@@ -257,7 +271,7 @@ object Node {
         if (r.length > f.size + 1) return w.json(JSONObject().put("ok", false).put("error", "크기가 다릅니다"), 400)
         val cr = ctx.contentResolver
         val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, f.name); put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ShareNow"); put(MediaStore.Downloads.IS_PENDING, 1)
+            put(MediaStore.Downloads.DISPLAY_NAME, f.name); put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ShareNow" + inc.baseDir + (if (f.dir.isNotEmpty()) "/" + f.dir else "")); put(MediaStore.Downloads.IS_PENDING, 1)
         }) ?: return w.json(JSONObject().put("ok", false).put("error", "저장할 수 없습니다"), 500)
         try {
             cr.openOutputStream(uri)!!.use { out ->
@@ -322,6 +336,10 @@ object Node {
 
 /** 다른 ShareNow 로 보내기 (PC core/Client.cs 와 같은 순서: ask → upload × n) */
 object Client {
+    /** 보내기 취소: 지금 걸린 요청을 끊고, 파일 읽기를 멈춤 */
+    @Volatile private var cancelled = false; @Volatile private var call: okhttp3.Call? = null
+    fun cancel() { cancelled = true; try { call?.cancel() } catch (_: Exception) {} }
+    private fun exec(c: OkHttpClient, r: Request): okhttp3.Response { if (cancelled) throw IOException(L("취소했습니다", "Cancelled")); return c.newCall(r).also { call = it }.execute() }
     val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).writeTimeout(120, TimeUnit.SECONDS).build()
     private val JSON = "application/json; charset=utf-8".toMediaType()
     fun info(base: String, timeoutMs: Long = 4000): JSONObject {
@@ -332,7 +350,7 @@ object Client {
     private fun from() = JSONObject().put("id", Store.id).put("name", Store.name).put("os", "android")
     private fun post(base: String, path: String, o: JSONObject, peerId: String?, timeoutS: Long = 120): JSONObject {
         val rb = Request.Builder().url(base + path).post(o.toString().toRequestBody(JSON)); keyFor(peerId)?.let { rb.header("X-ShareNow-Key", it) }
-        http.newBuilder().readTimeout(timeoutS, TimeUnit.SECONDS).build().newCall(rb.build()).execute().use { val t = it.body!!.string(); val r = try { JSONObject(t) } catch (e: Exception) { JSONObject().put("ok", false).put("error", "HTTP ${it.code}") }
+        exec(http.newBuilder().readTimeout(timeoutS, TimeUnit.SECONDS).build(), rb.build()).use { val t = it.body!!.string(); val r = try { JSONObject(t) } catch (e: Exception) { JSONObject().put("ok", false).put("error", "HTTP ${it.code}") }
             if (!it.isSuccessful || !r.optBoolean("ok", true)) throw IOException(r.optString("error").ifEmpty { "HTTP ${it.code}" }); return r }
     }
     fun sendText(base: String, peerId: String?, text: String, clip: Boolean = false) { post(base, "/api/text", JSONObject().put("from", from()).put("text", text).put("clip", clip), peerId, 15) }
@@ -340,8 +358,10 @@ object Client {
         val r = post(base, "/api/pair", JSONObject().put("from", from()).put("pin", pin.trim()), null, 15)
         return Trusted(r.getString("id"), r.optString("name"), r.getString("key"), URI(base).host).also { Store.trust(it) }
     }
+    /** items 의 name 에 "폴더/하위/파일" 이 있으면 받는 쪽이 같은 구조로 저장. cancel() 로 멈춤. 실험실 '속도 제한'이면 초당 5 MB */
     fun sendFiles(c: Context, base: String, peerId: String?, items: List<SharedItem>, progress: (Long, Long) -> Unit) {
-        val total = items.sumOf { it.size }
+        cancelled = false
+        val total = items.sumOf { it.size }; val limit = if (Store.lab("lab.speedLimit")) 5L shl 20 else 0L; var t0 = 0L
         val r = post(base, "/api/ask", JSONObject().put("from", from()).put("files", JSONArray(items.map { JSONObject().put("name", it.name).put("size", it.size) })), peerId, 100)
         val token = r.getString("token"); var done = 0L
         items.forEachIndexed { i, it ->
@@ -350,11 +370,14 @@ object Client {
                 override fun contentLength() = it.size
                 override fun writeTo(sink: BufferedSink) {
                     c.contentResolver.openInputStream(it.uri)!!.use { ins -> val buf = ByteArray(128 * 1024); var last = 0L
-                        while (true) { val n = ins.read(buf); if (n < 0) break; sink.write(buf, 0, n); done += n; if (System.currentTimeMillis() - last > 200) { last = System.currentTimeMillis(); progress(done, total) } } }
+                        if (t0 == 0L) t0 = System.currentTimeMillis()
+                        while (true) { if (cancelled) throw IOException(L("취소했습니다", "Cancelled")); val n = ins.read(buf); if (n < 0) break; sink.write(buf, 0, n); done += n
+                            if (limit > 0) { val ahead = done * 1000 / limit - (System.currentTimeMillis() - t0); if (ahead > 5) Thread.sleep(minOf(ahead, 2000)) }
+                            if (System.currentTimeMillis() - last > 200) { last = System.currentTimeMillis(); progress(done, total) } } }
                 }
             }
             val rb = Request.Builder().url("$base/api/upload?t=$token&i=$i").put(body); keyFor(peerId)?.let { k -> rb.header("X-ShareNow-Key", k) }
-            http.newCall(rb.build()).execute().use { res -> if (!res.isSuccessful) throw IOException(try { JSONObject(res.body!!.string()).optString("error") } catch (e: Exception) { "HTTP ${res.code}" }) }
+            exec(http, rb.build()).use { res -> if (!res.isSuccessful) throw IOException(try { JSONObject(res.body!!.string()).optString("error") } catch (e: Exception) { "HTTP ${res.code}" }) }
         }
         progress(total, total)
     }
@@ -367,6 +390,27 @@ fun describe(c: Context, uri: Uri): SharedItem? = try {
     if (size < 0) size = c.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1
     if (size < 0) null else SharedItem(uri, safeName(name), size, c.contentResolver.getType(uri) ?: "application/octet-stream")
 } catch (e: Exception) { null }
+
+/** 폴더 고르기(OpenDocumentTree) → 안의 파일 전부, 이름은 "폴더/하위/파일" (받는 쪽이 같은 구조로 저장) */
+fun describeTree(c: Context, tree: Uri, max: Int = 5000): List<SharedItem> {
+    val out = ArrayList<SharedItem>(); val cr = c.contentResolver
+    val rootId = android.provider.DocumentsContract.getTreeDocumentId(tree)
+    fun walk(docId: String, path: String) {
+        val kids = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
+        cr.query(kids, arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID, android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME, android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE, android.provider.DocumentsContract.Document.COLUMN_SIZE), null, null, null)?.use { cur ->
+            while (cur.moveToNext() && out.size < max) {
+                val id = cur.getString(0); val name = safeName(cur.getString(1)); val mime = cur.getString(2) ?: "application/octet-stream"
+                if (mime == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) walk(id, "$path/$name")
+                else out += SharedItem(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id), "$path/$name", if (cur.isNull(3)) 0L else cur.getLong(3), mime)
+            }
+        }
+    }
+    try {
+        val top = cr.query(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, rootId), arrayOf(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "folder"
+        walk(rootId, safeName(top))
+    } catch (_: Exception) {}
+    return out
+}
 
 /** 글을 파일로 (공유 메뉴의 긴 글 · 링크 공유용) */
 fun textItem(c: Context, text: String): SharedItem {

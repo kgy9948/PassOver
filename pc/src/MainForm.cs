@@ -45,6 +45,7 @@ public sealed partial class MainForm : Form
         AddPage("web", Ui.GGlobe, L("인터넷 · 다른 기기", "Web & devices"), BuildWeb);
         _nav.Controls.Add(new Panel { Height = 1, Width = 178, BackColor = P.Border, Margin = new Padding(6, 6, 6, 10) });
         AddPage("theme", Ui.GTheme, L("테마", "Theme"), BuildTheme);
+        AddPage("labs", Ui.GLab, L("실험실", "Labs"), BuildLabs);
         AddPage("about", Ui.GInfo, L("정보", "About"), BuildAbout);
         ShowPage("home");
 
@@ -82,6 +83,7 @@ public sealed partial class MainForm : Form
         "memo" => L("내 GitHub 의 비밀 Gist 에 메모를 보관하고 어디서나 열기", "Keep memos in a private Gist on your GitHub and open them anywhere"),
         "web" => L("인터넷 너머 · 폰 · Linux · 명령줄", "Across the internet · phones · Linux · command line"),
         "theme" => L("심플 라이트 · 심플 다크 · Windows 따라가기", "Simple light · simple dark · follow Windows"),
+        "labs" => L("시험 중인 기능 · 모두 기본은 꺼져 있습니다", "Features being tried out · all off by default"),
         "about" => L("버전 · 업데이트 · 문의", "Version · updates · contact"),
         _ => "",
     };
@@ -128,7 +130,7 @@ public sealed partial class MainForm : Form
     }
 
     // ───────────── 보내기 ─────────────
-    DropZone _drop; Label _staged; Row _targets; FlowLayoutPanel _history; FlatButton _clear;
+    DropZone _drop; Label _staged; Row _targets; FlowLayoutPanel _history; FlatButton _clear; TextBox _sendText;
 
     void BuildHome(FlowLayoutPanel page)
     {
@@ -137,8 +139,10 @@ public sealed partial class MainForm : Form
         _drop.Click += (_, _) => PickFiles();
         _drop.Dropped += f => _app.Stage(f);
         _staged = c.Add(Ui.Sub(""));
-        _clear = Btn(L("비우기", "Clear"), (_, _) => { _app.Staged.Clear(); MarkDirty(); }, glyph: Ui.GDelete);
+        _clear = Btn(L("비우기", "Clear"), (_, _) => { _app.ClearStaged(); MarkDirty(); }, glyph: Ui.GDelete);
         c.Add(new Row(Btn(L("파일 고르기", "Choose files"), (_, _) => PickFiles(), glyph: Ui.GAdd), Btn(L("폴더 고르기", "Choose a folder"), (_, _) => PickFolder(), glyph: Ui.GFolder), _clear));
+        c.Add(Ui.Sub(L("보낼 글 · 링크 (선택) — 기기를 누르면 파일과 함께 보냅니다", "Text or link to send (optional) — sent along when you click a device"), new Padding(0, 8, 0, 0)));
+        _sendText = c.Add(Ui.Input(new TextBox { Multiline = true, Height = 54, BorderStyle = BorderStyle.FixedSingle, Tag = "fill", ScrollBars = ScrollBars.Vertical, Margin = new Padding(0, 2, 0, 2) }));
 
         var t = Card(page, L("보낼 곳", "Send to"), L("누르면 올려 둔 파일을 보냅니다 (없으면 고르기). 타일에 파일을 바로 끌어다 놓아도 됩니다.", "Click to send the staged files (or choose some first). You can also drop files right onto a tile."));
         _targets = t.Add(FillRow());
@@ -160,7 +164,7 @@ public sealed partial class MainForm : Form
     }
     List<string> TakeOrPick()
     {
-        if (_app.Staged.Count == 0) PickFiles();
+        if (_app.Staged.Count == 0 && _sendText.Text.Trim().Length == 0) PickFiles();
         return _app.Staged.ToList();
     }
 
@@ -186,7 +190,7 @@ public sealed partial class MainForm : Form
             _targets.Controls.Add(tile);
         }
         var qr = new TargetTile(Ui.GQr, L("QR · 링크", "QR · Link"), L("앱 없이 브라우저로", "In a browser, no app"));
-        qr.Click += (_, _) => { var f = TakeOrPick(); if (f.Count > 0) MakeShare(f, null); };
+        qr.Click += (_, _) => { var f = TakeOrPick(); if (f.Count > 0) MakeShare(f, null); else if (_sendText.Text.Trim().Length > 0) { MakeShare(null, _sendText.Text.Trim()); _sendText.Text = ""; } };
         qr.Dropped += f => { _app.Stage(f); MakeShare(_app.Staged.ToList(), null); };
         var web = new TargetTile(Ui.GGlobe, L("인터넷 (웹)", "Internet (web)"), L("다른 망 · 어디서나", "Other networks · anywhere"));
         web.Click += (_, _) => App.OpenUrl(WebUrl);
@@ -201,27 +205,44 @@ public sealed partial class MainForm : Form
 
         _history.SuspendLayout();
         Clear(_history);
-        var rows = new List<(DateTime t, string text, Color c)>();
+        var rows = new List<(DateTime t, string text, Color c, OutXfer cancel)>();
         foreach (var o in _app.Outgoing.Take(10))
-            rows.Add((o.Time, $"↑ {o.Title} → {o.To} · {(o.Done || o.Failed ? o.State : $"{o.State} {Pct(o.Sent, o.Total)}")}", o.Failed ? P.Danger : o.Done ? P.Text : P.Accent));
+            rows.Add((o.Time, $"↑ {o.Title} → {o.To} · {(o.Active ? $"{o.State} {Pct(o.Sent, o.Total)}{Rate(o.Speed, o.EtaSec)}" : o.State)}", o.Failed ? P.Danger : o.Done ? P.Text : P.Accent, o.Active ? o : null));
         foreach (var i in _app.Node.Transfers.Take(10))
             rows.Add((i.Started, $"↓ {i.Title} ← {i.FromName} · " + i.State switch
             {
-                XferState.Asking => L("묻는 중", "Asking"), XferState.Receiving => L("받는 중 ", "Receiving ") + Pct(i.Received, i.Total), XferState.Done => L("받음 · ", "Received · ") + Net.NiceSize(i.Total),
+                XferState.Asking => L("묻는 중", "Asking"), XferState.Receiving => L("받는 중 ", "Receiving ") + Pct(i.Received, i.Total) + Rate(i.Speed, i.EtaSec), XferState.Done => L("받음 · ", "Received · ") + Net.NiceSize(i.Total),
                 XferState.Rejected => L("거절함", "Declined"), _ => L("실패 ", "Failed ") + i.Error
-            }, i.State == XferState.Failed ? P.Danger : i.State == XferState.Receiving ? P.Accent : P.Text));
+            }, i.State == XferState.Failed ? P.Danger : i.State == XferState.Receiving ? P.Accent : P.Text, null));
         foreach (var r in rows.OrderByDescending(r => r.t).Take(12))
-            _history.Controls.Add(new Label { AutoSize = true, Text = $"{r.t:HH:mm}  {r.text}", ForeColor = r.c, Margin = new Padding(0, 3, 0, 3) });
+        {
+            var lbl = new Label { AutoSize = true, Text = $"{r.t:HH:mm}  {r.text}", ForeColor = r.c, Margin = new Padding(0, 3, 0, 3) };
+            if (r.cancel == null) { _history.Controls.Add(lbl); continue; }
+            var x = r.cancel; lbl.Margin = new Padding(0, 10, 8, 3);
+            _history.Controls.Add(new Row(lbl, Btn(L("취소", "Cancel"), (_, _) => { x.Cts.Cancel(); x.State = L("취소하는 중", "Cancelling"); MarkDirty(); }, FlatButton.Kind.Danger, Ui.GCancel)));
+        }
         if (rows.Count == 0) _history.Controls.Add(Ui.Sub(L("아직 주고받은 것이 없습니다", "Nothing sent or received yet")));
         _history.ResumeLayout();
     }
     static string Pct(long a, long b) => b <= 0 ? "" : $"{a * 100 / b}%";
+    /// <summary>" · 12.3 MB/s · 남은 시간 40초"</summary>
+    static string Rate(double speed, double eta) => speed <= 0 ? "" : $" · {Net.NiceSize((long)speed)}/s" + (eta >= 0 ? L(" · 남은 시간 ", " · ") + Net.NiceEta(eta, I18n.En) + L("", " left") : "");
 
     async void Send(Peer p, List<string> files)
     {
-        if (files.Count == 0) return;
-        _app.Staged.Clear(); MarkDirty();
-        await _app.SendTo(p.BaseUrl, p.Id, p.Name, files);
+        string text = _sendText.Text.Trim();
+        if (files.Count == 0 && text.Length == 0) return;
+        var names = files.Select(f => _app.StagedName.TryGetValue(f, out var n) ? n : null).ToList();
+        _app.ClearStaged(); _sendText.Text = ""; MarkDirty();
+        if (text.Length > 0)
+        {
+            var x = new OutXfer { To = p.Name, Title = "✉ " + (text.Length > 40 ? text[..40] + "…" : text).Replace("\r", "").Replace('\n', ' '), State = L("보내는 중", "Sending") };
+            _app.Outgoing.Insert(0, x); MarkDirty();
+            try { await Client.SendText(S, p.BaseUrl, p.Id, text); x.Done = true; x.State = L("보냄", "Sent"); }
+            catch (Exception ex) { x.Failed = true; x.State = L("실패: ", "Failed: ") + ex.Message; }
+            MarkDirty();
+        }
+        if (files.Count > 0) await _app.SendTo(p.BaseUrl, p.Id, p.Name, files, names);
     }
 
     static void Bluetooth()
@@ -332,7 +353,7 @@ public sealed partial class MainForm : Form
     void MakeShare(List<string> files, string text)
     {
         _app.Node.CreateShare(files, text, Life);
-        if (files != null) _app.Staged.Clear();
+        if (files != null) _app.ClearStaged();
         ShowPage("links"); MarkDirty();
     }
 

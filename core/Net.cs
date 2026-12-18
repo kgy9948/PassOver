@@ -64,6 +64,25 @@ public static class Net
         return name;
     }
 
+    /// <summary>보내는 쪽이 준 상대 경로("사진/2024/a.jpg")의 폴더 부분: 칸마다 SafeName, '..' · 빈 칸 버림, 16단계까지. 없으면 ""</summary>
+    public static string SafeRelDir(string name)
+    {
+        var parts = (name ?? "").Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var dirs = parts.Take(Math.Max(0, parts.Length - 1)).Select(x => x.Trim()).Where(x => x is not ("" or "." or "..")).Select(SafeName).Take(16);
+        return string.Join(Path.DirectorySeparatorChar, dirs);
+    }
+
+    /// <summary>같은 이름의 폴더가 이미 있으면 "이름 (2)" …</summary>
+    public static string UniqueDir(string parent, string name)
+    {
+        string p = Path.Combine(parent, name);
+        for (int i = 2; Directory.Exists(p) || File.Exists(p); i++) p = Path.Combine(parent, $"{name} ({i})");
+        return Path.GetFileName(p);
+    }
+
+    /// <summary>남은 시간 "12초" · "3분 5초"</summary>
+    public static string NiceEta(double sec, bool en) => sec < 0 || double.IsNaN(sec) || double.IsInfinity(sec) ? "" : sec < 60 ? (en ? $"{sec:0}s" : $"{sec:0}초") : sec < 3600 ? (en ? $"{(int)sec / 60}m {(int)sec % 60}s" : $"{(int)sec / 60}분 {(int)sec % 60}초") : (en ? $"{(int)sec / 3600}h {(int)sec % 3600 / 60}m" : $"{(int)sec / 3600}시간 {(int)sec % 3600 / 60}분");
+
     public static string UniquePath(string dir, string name)
     {
         string p = Path.Combine(dir, name);

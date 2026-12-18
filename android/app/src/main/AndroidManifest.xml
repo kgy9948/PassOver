@@ -44,6 +44,12 @@
                 android:value="Keeps a local-network file receiver open so the user's other devices can send files to this phone." />
         </service>
         <receiver android:name=".AskReceiver" android:exported="false" />
+        <!-- 빠른 설정 타일: 알림창에서 받기 켜기 · 끄기 -->
+        <service android:name=".ReceiveTile" android:exported="true" android:label="ShareNow"
+            android:icon="@drawable/ic_stat" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
 
         <provider android:name="androidx.core.content.FileProvider" android:authorities="com.namulabs.sharenow.files"
             android:exported="false" android:grantUriPermissions="true">

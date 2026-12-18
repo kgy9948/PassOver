@@ -293,7 +293,7 @@ public sealed class NavItem : Control
         if (_sel && p.Dark) using (var b = new SolidBrush(p.Accent)) g.FillRectangle(b, 0, 10, 3, Height - 20);
         var fg = _sel ? p.SidebarSelText : p.SidebarText;
         TextRenderer.DrawText(g, Glyph, Pal.Icon, new Rectangle(12, 0, 22, Height), _sel ? (p.Dark ? p.Accent : p.SidebarSelText) : fg, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
-        TextRenderer.DrawText(g, Text, _sel ? Pal.Bold : Pal.Body, new Rectangle(42, 0, Width - 46, Height), fg, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(g, Text, _sel ? Pal.Bold : Pal.Body, new Rectangle(42, 0, Width - 46, Height), fg, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }
 }
 
@@ -313,5 +313,5 @@ public static class Ui
         GSend = "", GSync = "", GCopy = "", GKey = "", GLink = "", GDelete = "", GFolder = "",
         GSwap = "", GDownload = "", GGlobe = "", GCheck = "";
     public const string GShare = "\ue72d", GPaste = "\ue77f", GNote = "\ue70b", GBluetooth = "\ue702", GQr = "\ued14",
-        GDevices = "\ue772", GPc = "\ue7f8", GAdd = "\ue710", GOpen = "\ue8a7", GCloud = "\ue753", GLock = "\ue72e", GCancel = "\ue711";
+        GDevices = "\ue772", GPc = "\ue7f8", GAdd = "\ue710", GOpen = "\ue8a7", GCloud = "\ue753", GLock = "\ue72e", GCancel = "\ue711", GLab = "\ue82f";
 }
