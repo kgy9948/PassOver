@@ -45,6 +45,10 @@
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
+        <!-- 인터넷 너머로 (P2P): 사이트의 웹 앱을 앱 안에서 -->
+        <activity android:name=".P2PActivity" android:exported="false" android:label="ShareNow P2P"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize" />
+
         <!-- 보내기: 보내는 동안만 켜짐 -->
         <service android:name=".SendService" android:exported="false" android:foregroundServiceType="dataSync" />
 

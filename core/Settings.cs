@@ -5,7 +5,7 @@ namespace ShareNow;
 /// <summary>설정 (Windows: %APPDATA%\ShareNow, Linux · macOS: ~/.config/sharenow)</summary>
 public sealed class Settings
 {
-    public const string Version = "1.3.0";
+    public const string Version = "1.4.0";
     public const int DefaultPort = 47290;
     public string Id = Guid.NewGuid().ToString("N")[..12];
     public string Name = Environment.MachineName;
@@ -18,6 +18,10 @@ public sealed class Settings
     /// <summary>직접 넣은 주소 (Tailscale IP · MagicDNS 이름 · 다른 망)</summary>
     public List<string> ManualPeers = new();
     public bool ClipSync;
+    /// <summary>기기마다 알려 준 주소들 (같은 Wi-Fi · Tailscale · VPN · UPnP 바깥 주소). 같은 Wi-Fi 가 아니어도 이 주소로 찾음</summary>
+    public Dictionary<string, List<string>> PeerAddrs = new();
+    /// <summary>UPnP: 공유기에 받기 포트를 자동으로 열기 (기본 꺼짐). UpnpPort = 지금 열어 둔 바깥 포트 (제거할 때 닫기용)</summary>
+    public bool Upnp; public int UpnpPort;
     public string GistToken = "";
     public string Theme = "auto";
     public string Lang = "auto";
@@ -69,6 +73,8 @@ public sealed class Settings
                     .Where(x => x.Id != null && x.Key != null).ToList() ?? new();
                 s.ManualPeers = (o["manualPeers"] as JsonArray)?.Select(x => (string)x).Where(x => x != null).ToList() ?? new();
                 s.ClipSync = (bool?)o["clipSync"] ?? false;
+                if (o["peerAddrs"] is JsonObject pa) foreach (var kv in pa) if (kv.Value is JsonArray a) s.PeerAddrs[kv.Key] = a.Select(x => (string)x).Where(x => !string.IsNullOrEmpty(x)).ToList();
+                s.Upnp = (bool?)o["upnp"] ?? false; s.UpnpPort = (int?)o["upnpPort"] ?? 0;
                 s.GistToken = Secret.Unprotect((string)o["gistToken"] ?? "");
                 s.Theme = (string)o["theme"] ?? "auto";
                 s.Lang = (string)o["lang"] ?? "auto";
@@ -91,7 +97,8 @@ public sealed class Settings
                 ["id"] = Id, ["name"] = Name, ["port"] = Port, ["saveDir"] = SaveDir, ["autoAccept"] = AutoAccept,
                 ["trusted"] = new JsonArray(Trusted.Select(x => (JsonNode)new JsonObject { ["id"] = x.Id, ["name"] = x.Name, ["key"] = x.Key, ["addr"] = x.Addr }).ToArray()),
                 ["manualPeers"] = new JsonArray(ManualPeers.Select(x => (JsonNode)x).ToArray()),
-                ["clipSync"] = ClipSync, ["gistToken"] = Secret.Protect(GistToken), ["theme"] = Theme, ["lang"] = Lang,
+                ["clipSync"] = ClipSync, ["upnp"] = Upnp, ["upnpPort"] = UpnpPort,
+                ["peerAddrs"] = new JsonObject(PeerAddrs.Select(x => KeyValuePair.Create(x.Key, (JsonNode)new JsonArray(x.Value.Select(v => (JsonNode)v).ToArray())))), ["gistToken"] = Secret.Protect(GistToken), ["theme"] = Theme, ["lang"] = Lang,
                 ["labs"] = new JsonObject(Labs.Where(x => x.Value).Select(x => KeyValuePair.Create(x.Key, (JsonNode)true)))
             };
             string tmp = FilePath + ".tmp";

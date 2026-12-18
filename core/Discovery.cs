@@ -12,6 +12,7 @@ public sealed class Peer
     public string Addr;      // host 또는 IP
     public int Port;
     public bool Manual;      // 직접 넣은 주소 (Tailscale 등)
+    public string Via = "";  // 같은 Wi-Fi 가 아니면 어떤 길로 닿았는지: Tailscale · VPN · 인터넷
     public DateTime Seen;
     public string BaseUrl => Net.ToBaseUrl(Addr.Contains(':') && !Addr.StartsWith('[') ? $"[{Addr}]:{Port}" : $"{Addr}:{Port}");
     public override string ToString() => $"{Name} ({Addr})";
@@ -73,7 +74,21 @@ public sealed class Discovery : IDisposable
     /// <summary>지금 다시 찾기</summary>
     public void Refresh() { Announce("hi"); _ = ProbeManual(); }
 
-    byte[] Packet(string t) => Encoding.UTF8.GetBytes(new JsonObject { ["app"] = "ShareNow", ["t"] = t, ["id"] = _s.Id, ["name"] = _s.Name, ["os"] = Net.OsName, ["ver"] = Settings.Version, ["port"] = _port }.ToJsonString());
+    byte[] Packet(string t) => Encoding.UTF8.GetBytes(new JsonObject { ["app"] = "ShareNow", ["t"] = t, ["id"] = _s.Id, ["name"] = _s.Name, ["os"] = Net.OsName, ["ver"] = Settings.Version, ["port"] = _port, ["addrs"] = Net.MyAddrs(_port) }.ToJsonString());
+
+    /// <summary>기기가 알려 준 주소들을 저장 (짝지은 기기만 · 기기마다 8개까지). 같은 Wi-Fi 를 떠나도 이 주소들로 찾음</summary>
+    void Remember(string id, JsonNode addrs)
+    {
+        if (addrs is not JsonArray a || !_s.Trusted.Any(t => t.Id == id)) return;
+        var list = a.Select(x => (string)x).Where(x => !string.IsNullOrEmpty(x)).Take(8).ToList();
+        if (list.Count == 0) return;
+        lock (_s.PeerAddrs)
+        {
+            if (_s.PeerAddrs.TryGetValue(id, out var old) && old.SequenceEqual(list)) return;
+            _s.PeerAddrs[id] = list;
+        }
+        _s.Save();
+    }
 
     void Announce(string t)
     {
@@ -122,6 +137,7 @@ public sealed class Discovery : IDisposable
                 string id = (string)o["id"];
                 if (string.IsNullOrEmpty(id) || id == _s.Id) continue;
                 Upsert(id, (string)o["name"], (string)o["os"], (string)o["ver"], r.RemoteEndPoint.Address.ToString(), (int?)o["port"] ?? Settings.DefaultPort, false);
+                Remember(id, o["addrs"]);
                 if ((string)o["t"] == "hi")
                 {
                     var data = Packet("here");
@@ -133,17 +149,20 @@ public sealed class Discovery : IDisposable
         }
     }
 
-    void Upsert(string id, string name, string os, string ver, string addr, int port, bool manual)
+    void Upsert(string id, string name, string os, string ver, string addr, int port, bool manual, string via = "")
     {
         bool changed;
         lock (_peers)
         {
             _peers.TryGetValue(id, out var p);
-            changed = p == null || p.Name != name || p.Addr != addr;
+            // 같은 Wi-Fi 로 막 보인 기기는 다른 길(Tailscale · VPN · 인터넷)로 덮어쓰지 않음
+            bool lanFresh = p != null && p.Via == "" && !p.Manual && p.Addr != null && (DateTime.Now - p.Seen).TotalSeconds < 60;
+            bool take = p == null || ((!p.Manual || manual) && !(via != "" && lanFresh));
+            changed = p == null || p.Name != name || (take && (p.Addr != addr || p.Via != via));
             p ??= new Peer { Id = id };
-            if (p.Manual && !manual && changed == false) { }
-            p.Name = name ?? addr; p.Os = os; p.Ver = ver; p.Port = port; p.Seen = DateTime.Now;
-            if (!p.Manual || manual) { p.Addr = addr; p.Manual = manual; }
+            p.Name = name ?? addr; p.Os = os; p.Ver = ver;
+            if (take) { p.Addr = addr; p.Port = port; p.Manual = manual; p.Via = via; }
+            if (take || via == "") p.Seen = DateTime.Now;
             _peers[id] = p;
         }
         if (changed) Changed?.Invoke();
@@ -161,11 +180,35 @@ public sealed class Discovery : IDisposable
                 string id = (string)info["id"];
                 if (id == null || id == _s.Id) return;
                 var u = new Uri(Net.ToBaseUrl(a));
-                Upsert(id, (string)info["name"], (string)info["os"], (string)info["ver"], u.Host, u.Port, true);
+                Upsert(id, (string)info["name"], (string)info["os"], (string)info["ver"], u.Host, u.Port, true, Net.Via(u.Host));
+                Remember(id, info["addrs"]);
             }
             catch { }
         }));
+        // 짝지은 기기가 같은 Wi-Fi 에 안 보이면: 그 기기가 알려 준 다른 주소(Tailscale · VPN · UPnP 바깥 주소)를 차례로 확인
+        List<(string id, List<string> addrs)> saved;
+        lock (_s.PeerAddrs) saved = _s.PeerAddrs.Where(kv => _s.Trusted.Any(t => t.Id == kv.Key)).Select(kv => (kv.Key, kv.Value.ToList())).ToList();
+        await Task.WhenAll(saved.Select(async x =>
+        {
+            Peer cur; lock (_peers) _peers.TryGetValue(x.id, out cur);
+            if (cur != null && cur.Via == "" && (DateTime.Now - cur.Seen).TotalSeconds < 60) return;
+            foreach (var a in x.addrs.OrderBy(a => Rank(a)))
+            {
+                try
+                {
+                    var info = await Client.Info(Net.ToBaseUrl(a), TimeSpan.FromSeconds(Rank(a) == 0 ? 1.5 : 3));
+                    if ((string)info["id"] != x.id) continue;
+                    var u = new Uri(Net.ToBaseUrl(a));
+                    Upsert(x.id, (string)info["name"], (string)info["os"], (string)info["ver"], u.Host, u.Port, false, Net.Via(u.Host) is { Length: > 0 } v ? v : "VPN");
+                    Remember(x.id, info["addrs"]);
+                    return;
+                }
+                catch { }
+            }
+        }));
     }
+    /// <summary>먼저 시도할 길: 같은 망 → Tailscale → VPN → 인터넷 (UPnP)</summary>
+    static int Rank(string a) { var h = new Uri(Net.ToBaseUrl(a)).Host; return Net.Via(h) switch { "" => 0, "Tailscale" => 1, "VPN" => 2, _ => 3 }; }
 
     public void Dispose() { _cts.Cancel(); try { _u?.Dispose(); } catch { } }
 }

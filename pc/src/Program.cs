@@ -19,10 +19,12 @@ static class Program
     {
         if (args.Length >= 2 && args[0] == "shot") return Shot(args);
         // 제거할 때 (setup.ini cleanup.exec): 실험실이 바꾼 시스템 값을 원래대로. 창 없이 끝남
+        if (args.Length >= 2 && args[0] == "--hotspot-check") { File.WriteAllText(args[1], Hotspot.WhyNot() ?? "ok"); return 0; }   // 켤 수 있는지 읽기만 (진단)
         if (args.Length >= 1 && args[0] == "--labs-restore")
         {
             // 제거할 때 (설치 프로그램 cleanup.exec): 실험실 되돌리기 + 탐색기 '보내기' 메뉴의 ShareNow 항목 지우기
             try { foreach (var f in Directory.EnumerateFiles(Environment.GetFolderPath(Environment.SpecialFolder.SendTo), "ShareNow*.lnk")) File.Delete(f); } catch { }
+            try { var us = Settings.Load(); if (us.UpnpPort > 0) Upnp.RemoveAsync(us, CancellationToken.None).Wait(TimeSpan.FromSeconds(10)); } catch { }   // 공유기에 열어 둔 포트 닫기
             return SysLabs.RestoreAll().Count == 0 ? 0 : 1;
         }
 #if DEBUG

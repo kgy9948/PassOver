@@ -49,6 +49,8 @@ public sealed class Node : IDisposable
 {
     public readonly Settings S;
     public readonly Discovery Disc;
+    /// <summary>UPnP: 공유기에 받기 포트 열기 (Settings.Upnp 일 때)</summary>
+    public readonly Upnp Upnp;
     MiniHttp _http;
     public int Port => _http?.Port ?? S.Port;
     readonly Dictionary<string, Incoming> _in = new();
@@ -63,7 +65,9 @@ public sealed class Node : IDisposable
     public event Action<TrustedPeer> Paired;
     public event Action<string> Log;
 
-    public Node(Settings s) { S = s; Disc = new Discovery(s); }
+    public Node(Settings s) { S = s; Disc = new Discovery(s); Upnp = new Upnp(s); }
+    /// <summary>UPnP 켜기 · 끄기 (설정 저장)</summary>
+    public void SetUpnp(bool on) { S.Upnp = on; S.Save(); if (on) Upnp.Start(Port); else Upnp.Stop(); }
 
     public void Start()
     {
@@ -71,10 +75,11 @@ public sealed class Node : IDisposable
         _http.Log += m => Log?.Invoke(m);
         int p = _http.Start(S.Port);
         Disc.Start(p);
+        if (S.Upnp) Upnp.Start(p);
         Log?.Invoke($"ShareNow {Settings.Version} · {S.Name} · 포트 {p}");
     }
 
-    public void Dispose() { _http?.Dispose(); Disc.Dispose(); }
+    public void Dispose() { if (S.Upnp) Upnp.Stop(); _http?.Dispose(); Disc.Dispose(); }
 
     public static string NewToken(int bytes) => Convert.ToBase64String(RandomNumberGenerator.GetBytes(bytes)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
@@ -128,7 +133,7 @@ public sealed class Node : IDisposable
         if (r.Method == "GET" && (p == "/" || p == "/index.html"))
         { await w.Html((_nodeHtml ??= Web("node.html")).Replace("{{NAME}}", WebUtility.HtmlEncode(S.Name))); return; }
         if (r.Method == "GET" && p == "/api/info")
-        { await w.Json(new JsonObject { ["app"] = "ShareNow", ["id"] = S.Id, ["name"] = S.Name, ["os"] = Net.OsName, ["ver"] = Settings.Version, ["port"] = Port }); return; }
+        { await w.Json(new JsonObject { ["app"] = "ShareNow", ["id"] = S.Id, ["name"] = S.Name, ["os"] = Net.OsName, ["ver"] = Settings.Version, ["port"] = Port, ["addrs"] = Net.MyAddrs(Port) }); return; }
 
         if (p.StartsWith("/s/"))
         {

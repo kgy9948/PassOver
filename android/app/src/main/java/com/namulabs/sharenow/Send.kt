@@ -64,22 +64,28 @@ object History {
 
 // ───────────── 아는 기기 (공유 메뉴에 바로 뜨는 기기 · 화면이 꺼져도 보낼 주소) ─────────────
 object Known {
-    class Dev(val id: String, val name: String, val os: String, val base: String, var used: Long)
+    class Dev(val id: String, val name: String, val os: String, val base: String, var used: Long, var addrs: List<String> = emptyList())
     private val devs = LinkedHashMap<String, Dev>()
     private var loaded = false; private var published = ""
     private fun prefs(c: Context) = c.getSharedPreferences("sharenow", 0)
     private fun load(c: Context) {
         if (loaded) return; loaded = true
-        try { JSONArray(prefs(c).getString("known", "[]")).let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { devs[it.getString("id")] = Dev(it.getString("id"), it.optString("name"), it.optString("os"), it.optString("base"), it.optLong("used")) } } } catch (_: Exception) {}
+        try { JSONArray(prefs(c).getString("known", "[]")).let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { devs[it.getString("id")] = Dev(it.getString("id"), it.optString("name"), it.optString("os"), it.optString("base"), it.optLong("used"),
+            it.optJSONArray("addrs")?.let { x -> (0 until x.length()).map { k -> x.getString(k) } } ?: emptyList()) } } } catch (_: Exception) {}
     }
-    private fun save(c: Context) = prefs(c).edit().putString("known", JSONArray(devs.values.map { JSONObject().put("id", it.id).put("name", it.name).put("os", it.os).put("base", it.base).put("used", it.used) }).toString()).apply()
+    private fun save(c: Context) = prefs(c).edit().putString("known", JSONArray(devs.values.map { JSONObject().put("id", it.id).put("name", it.name).put("os", it.os).put("base", it.base).put("used", it.used).put("addrs", JSONArray(it.addrs)) }).toString()).apply()
     fun get(c: Context, id: String): Dev? = synchronized(this) { load(c); devs[id] }
     /** 같은 Wi-Fi 에서 찾음: 주소 · 이름을 새로 */
     fun see(c: Context, id: String, name: String, os: String, base: String) { synchronized(this) {
         load(c); val old = devs[id]
         if (old != null && old.name == name && old.base == base) return
-        devs[id] = Dev(id, name, os, base, old?.used ?: 0L); save(c); publish(c)
+        devs[id] = Dev(id, name, os, base, old?.used ?: 0L, old?.addrs ?: emptyList()); save(c); publish(c)
     } }
+    /** 짝지은 기기가 알려 준 주소들 (같은 Wi-Fi 가 아니어도 이 주소로 찾음) */
+    fun addrs(c: Context, id: String, a: JSONArray?) { if (a == null || Store.trusted.none { it.id == id }) return
+        val list = (0 until a.length()).map { a.getString(it) }.filter { it.isNotBlank() }.take(8); if (list.isEmpty()) return
+        synchronized(this) { load(c); val d = devs[id] ?: return; if (d.addrs == list) return; d.addrs = list; save(c) } }
+    fun addrsOf(c: Context, id: String): List<String> = synchronized(this) { load(c); devs[id]?.addrs ?: emptyList() }
     /** 보낸 적 있음: 공유 메뉴 앞쪽으로 */
     fun used(c: Context, id: String) { synchronized(this) { load(c); devs[id]?.let { it.used = System.currentTimeMillis(); save(c); publish(c) } } }
 

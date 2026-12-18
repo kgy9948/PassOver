@@ -54,7 +54,7 @@ void Help()
                                                   QR · 링크로 공유 (받는 쪽은 브라우저만)
     받기
       sharenow recv [--dir 폴더] [--yes]          켜 둔 동안 받기 (--yes: 묻지 않고)
-      sharenow daemon [--yes]                     계속 받기 (Taildrop 처럼, 믿는 기기는 바로)
+      sharenow daemon [--yes] [--upnp]            계속 받기 (Taildrop 처럼, 믿는 기기는 바로 · --upnp: 공유기에 포트 열어 인터넷에서도)
       sharenow service install|uninstall          (Linux) 로그인하면 데몬 자동 실행 (systemd)
     기기
       sharenow list                               주변 기기
@@ -77,7 +77,7 @@ void Help()
                                                   share by QR / link (receiver only needs a browser)
     Receive
       sharenow recv [--dir folder] [--yes]        receive while running (--yes: don't ask)
-      sharenow daemon [--yes]                     keep receiving (like Taildrop; paired devices go straight in)
+      sharenow daemon [--yes] [--upnp]            keep receiving (like Taildrop; paired devices go straight in; --upnp: open the port on the router)
       sharenow service install|uninstall          (Linux) run the daemon at login (systemd)
     Devices
       sharenow list                               nearby devices
@@ -195,7 +195,9 @@ async Task<int> Recv(bool daemon)
     string dir = Opt("--dir"); if (dir != null) S.SaveDir = Path.GetFullPath(dir);
     bool yes = Flag("--yes", "-y");
     if (yes) S.AutoAccept = true;
+    if (Flag("--upnp")) { S.Upnp = true; S.Save(); }   // 공유기에 포트 열기 (끄기: sharenow config upnp off)
     using var node = new Node(S);
+    node.Upnp.Changed += () => { if (node.Upnp.Status.Length > 0) Console.WriteLine("  UPnP · " + node.Upnp.Status); };
     var gate = new SemaphoreSlim(1, 1);
     node.Ask = daemon || Console.IsInputRedirected ? null : async inc =>
     {
@@ -374,6 +376,7 @@ int Config()
         case "name": S.Name = v; break;
         case "dir": S.SaveDir = Path.GetFullPath(v); break;
         case "port": S.Port = int.Parse(v); break;
+        case "upnp": S.Upnp = v is "true" or "on" or "1" or "yes"; if (!S.Upnp) Upnp.RemoveAsync(S, CancellationToken.None).Wait(TimeSpan.FromSeconds(10)); break;
         case "auto-accept": S.AutoAccept = v is "true" or "on" or "1" or "yes"; break;
         case "clip-sync": S.ClipSync = v is "true" or "on" or "1" or "yes"; break;
         case "lang": S.Lang = v; break;

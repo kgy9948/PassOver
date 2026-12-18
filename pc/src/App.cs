@@ -45,6 +45,7 @@ public sealed class App : ApplicationContext
         Node.TextReceived += m => Post(() => OnText(m));
         Node.Paired += t => Post(() => { SyncSendToDevices(); Notify(L("짝지었습니다", "Paired"), t.Name + L(" 와 이제 묻지 않고 주고받습니다", " will now send and receive without asking")); Changed?.Invoke(); });
         Node.Disc.Changed += () => Post(() => Changed?.Invoke());
+        Node.Upnp.Changed += () => Post(() => Changed?.Invoke());
         if (!_shot)
         {
             try { Node.Start(); } catch (Exception ex) { MessageBox.Show(L("받기 서버를 열지 못했습니다: ", "Could not open the receiver: ") + ex.Message, "ShareNow"); }
@@ -396,6 +397,7 @@ public sealed class App : ApplicationContext
     public void Shutdown()
     {
         _labTimer?.Dispose();
+        try { Hotspot.Stop().Wait(3000); } catch { }
         SysLabs.RestoreAll();
         SystemEvents.UserPreferenceChanged -= OnSystemTheme;
         _tray.Visible = false; _tray.Dispose();

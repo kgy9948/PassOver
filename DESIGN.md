@@ -21,6 +21,9 @@
 - `POST /api/text` `{from,text}` (메시지 · 클립보드)
 - `GET /s/{token}` 공유 링크 페이지, `GET /s/{token}/{i}` 파일
 - 보내기 (1.3.0~): 기기마다 따로 동시에 (`/api/ask` · `/api/upload` 를 기기마다). Android 는 `SendService`(dataSync 포그라운드 서비스, 공유받은 URI 읽기 권한을 ClipData 로 넘김)가 앱 밖에서도 붙잡고, 다른 앱 공유 메뉴에는 `Known` 이 짝지은 · 최근 기기를 동적 공유 바로가기(`dev:<id>`, shortcuts.xml share-target)로 올림. PC 는 탐색기 '보내기' 에 짝지은 기기마다 `ShareNow · 이름.lnk` (`--send-to <id>`)
+- 주소 알리기 (1.4.0~): `/api/info` 와 UDP 알림에 `addrs` ("IP:포트" 목록: 같은 망 · Tailscale · UPnP 바깥 주소). 짝지은 기기의 주소는 저장(PC `peerAddrs`, Android `Known.addrs`)해 같은 Wi-Fi 에 안 보이면 같은 망 → Tailscale → VPN → 인터넷 순으로 `/api/info` 를 찔러 닿는 길을 씀 (`Peer.Via`)
+- UPnP (PC · CLI, `upnp` 설정): SSDP 로 IGD 를 찾아 WANIPConnection/WANPPPConnection `AddPortMapping` (1시간, 30분마다 갱신), `upnpPort` 에 열어 둔 포트 저장 → 끄기 · 끝내기 · 제거(`--labs-restore`) 때 `DeletePortMapping`
+- Wi-Fi 없이: Android `LocalOnlyHotspot`, Windows `NetworkOperatorTetheringManager`(모바일 핫스팟, 192.168.137.1). 인터넷 P2P 는 Android `P2PActivity` 가 웹 앱을 WebView 로 열고 blob 저장을 JS 다리로 받음
 - 주고받은 기록: PC `%APPDATA%\ShareNow\history.json`, Android `files/history.json` (최근 200개)
 - 실험실(Labs) 설정: PC · CLI 는 settings.json 의 `"labs": {"lab.이름": true}`, Android 는 SharedPreferences `lab.이름`. 모두 기본 꺼짐
 - Tailscale 등 다른 망: 주소(IP · MagicDNS 이름)를 직접 넣으면 같은 프로토콜로 동작

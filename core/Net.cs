@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -33,6 +34,27 @@ public static class Net
         }
         catch { }
         return list.OrderBy(x => x.rank).Select(x => x.ip).Distinct().ToList();
+    }
+
+    /// <summary>UPnP 로 연 바깥 주소 "IP:포트" (없으면 null)</summary>
+    public static string External;
+    /// <summary>다른 기기에 알려 줄 이 기기의 주소들: 같은 망 · Tailscale · (UPnP) 바깥 주소. "IP:포트"</summary>
+    public static JsonArray MyAddrs(int port)
+    {
+        var a = new JsonArray();
+        foreach (var ip in LocalAddresses().Take(6)) a.Add((JsonNode)HostPort(ip, port));
+        if (External != null) a.Add((JsonNode)External);
+        return a;
+    }
+    /// <summary>주소가 어떤 길인지: "" 같은 망 · "Tailscale" · "VPN" · "인터넷"</summary>
+    public static string Via(string host)
+    {
+        if (!IPAddress.TryParse(host.Trim('[', ']'), out var ip)) return host.EndsWith(".ts.net") ? "Tailscale" : "VPN";
+        if (IsTailscale(ip)) return "Tailscale";
+        var b = ip.GetAddressBytes();
+        if (b.Length != 4) return "";
+        bool priv = b[0] == 10 || b[0] == 192 && b[1] == 168 || b[0] == 172 && b[1] >= 16 && b[1] < 32;
+        return priv ? "" : "인터넷";
     }
 
     public static bool IsTailscale(IPAddress ip) { var b = ip.GetAddressBytes(); return b.Length == 4 && b[0] == 100 && b[1] >= 64 && b[1] < 128; }

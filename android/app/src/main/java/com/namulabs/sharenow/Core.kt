@@ -80,6 +80,16 @@ fun localIps(): List<String> = try {
     }.sortedBy { (n, a) -> when { n.startsWith("wlan") && !a.startsWith("100.") -> 0; n.startsWith("ap") || n.startsWith("swlan") -> 1; a.startsWith("100.") -> 3; else -> 2 } }.map { it.second }
 } catch (e: Exception) { emptyList() }
 
+/** 다른 기기에 알려 줄 이 기기의 주소들 "IP:포트" (같은 망 · Tailscale) */
+fun myAddrs(port: Int) = JSONArray(localIps().take(6).map { "$it:$port" })
+/** 주소가 어떤 길인지: "" 같은 망 · "Tailscale" · "VPN" · "인터넷" (PC Net.Via 와 같음) */
+fun viaOf(host: String): String {
+    val h = host.trim('[', ']'); val p = h.split('.').mapNotNull { it.toIntOrNull() }
+    if (p.size != 4) return if (h.endsWith(".ts.net")) "Tailscale" else "VPN"
+    if (p[0] == 100 && p[1] in 64..127) return "Tailscale"
+    return if (p[0] == 10 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && p[1] in 16..31)) "" else L("인터넷", "Internet")
+}
+
 // ───────────── 작은 HTTP/1.1 서버 (PC MiniHttp 와 같은 동작: Connection: close · CORS) ─────────────
 class Req(val method: String, val path: String, val q: Map<String, String>, val h: Map<String, String>, val body: InputStream, val length: Long, val remote: String) {
     fun text(max: Int = 1 shl 20): String { if (length > max) throw IOException("too big"); return String(body.readNBytesCompat(length.toInt()), Charsets.UTF_8) }
@@ -161,7 +171,7 @@ class TextMsg(val fromName: String, val text: String, val at: Long = System.curr
 class SharedItem(val uri: Uri, val name: String, val size: Long, val mime: String)
 class Share(val token: String, val items: List<SharedItem>, val text: String?, val expires: Long)
 
-data class Peer(val id: String, val name: String, val os: String, val addr: String, val port: Int, val manual: Boolean = false, val seen: Long = System.currentTimeMillis()) {
+data class Peer(val id: String, val name: String, val os: String, val addr: String, val port: Int, val manual: Boolean = false, val seen: Long = System.currentTimeMillis(), val via: String = "") {
     val base get() = "http://" + (if (addr.contains(':')) "[$addr]" else addr) + ":" + port
 }
 
@@ -211,7 +221,7 @@ object Node {
     private suspend fun handle(r: Req, w: Res) {
         val p = r.path
         if (r.method == "GET" && (p == "/" || p == "/index.html")) return w.html(asset("node.html").replace("{{NAME}}", Store.name.replace("<", "&lt;")))
-        if (r.method == "GET" && p == "/api/info") return w.json(JSONObject().put("app", "ShareNow").put("id", Store.id).put("name", Store.name).put("os", "android").put("ver", VERSION).put("port", port))
+        if (r.method == "GET" && p == "/api/info") return w.json(JSONObject().put("app", "ShareNow").put("id", Store.id).put("name", Store.name).put("os", "android").put("ver", VERSION).put("port", port).put("addrs", myAddrs(port)))
         if (r.method == "GET" && p.startsWith("/s/")) {
             val seg = p.removePrefix("/s/").split('/'); val sh = shares[seg[0]]
             if (sh == null || System.currentTimeMillis() > sh.expires) return w.json(JSONObject().put("ok", false).put("error", "링크가 끝났습니다"), 404)
@@ -300,7 +310,7 @@ object Node {
     }
 
     // ───── 주변 찾기: UDP 47291 멀티캐스트 + 브로드캐스트 (PC Discovery.cs 와 같은 패킷) ─────
-    private fun packet(t: String) = JSONObject().put("app", "ShareNow").put("t", t).put("id", Store.id).put("name", Store.name).put("os", "android").put("ver", VERSION).put("port", port).toString().toByteArray()
+    private fun packet(t: String) = JSONObject().put("app", "ShareNow").put("t", t).put("id", Store.id).put("name", Store.name).put("os", "android").put("ver", VERSION).put("port", port).put("addrs", myAddrs(port)).toString().toByteArray()
     private fun announce(t: String = "hi") = scope.launch {
         val d = packet(t); val s = udp ?: return@launch
         for (a in listOf(MCAST, "255.255.255.255") + localIps().filter { !it.startsWith("100.") }.map { it.substringBeforeLast('.') + ".255" })
@@ -309,7 +319,10 @@ object Node {
     fun refresh() { announce(); scope.launch { probeManual() } }
     private fun upsert(pe: Peer) = scope.launch(Dispatchers.Main) {
         if (pe.id == Store.id) return@launch
-        val i = peers.indexOfFirst { it.id == pe.id }; if (i >= 0) peers[i] = pe else peers += pe
+        val i = peers.indexOfFirst { it.id == pe.id }
+        // 같은 Wi-Fi 로 막 보인 기기는 다른 길(Tailscale · 인터넷)로 덮어쓰지 않음
+        if (i >= 0 && pe.via != "" && peers[i].via == "" && !peers[i].manual && System.currentTimeMillis() - peers[i].seen < 60_000) return@launch
+        if (i >= 0) peers[i] = pe else peers += pe
         Known.see(ctx, pe.id, pe.name, pe.os, pe.base)
     }
     private fun startDiscovery() {
@@ -328,6 +341,7 @@ object Node {
                     val o = JSONObject(String(pk.data, 0, pk.length)); if (o.optString("app") != "ShareNow" || o.optString("id") == Store.id) continue
                     val addr = pk.address.hostAddress ?: continue
                     upsert(Peer(o.getString("id"), o.optString("name"), o.optString("os"), addr, o.optInt("port", DEFAULT_PORT)))
+                    Known.addrs(ctx, o.getString("id"), o.optJSONArray("addrs"))
                     if (o.optString("t") == "hi") { val d = packet("here"); s.send(DatagramPacket(d, d.size, pk.address, UDP_PORT)) }
                 } catch (_: Exception) {}
             }
@@ -338,7 +352,23 @@ object Node {
         val addrs = Store.manual.toList() + Store.trusted.mapNotNull { it.addr }.map { "$it:$DEFAULT_PORT" }
         for (a in addrs.distinct()) {
             val base = if (a.startsWith("http")) a.trimEnd('/') else "http://$a"
-            try { val o = Client.info(base, 2500); upsert(Peer(o.getString("id"), o.optString("name"), o.optString("os"), URI(base).host.trim('[', ']'), URI(base).port.takeIf { it > 0 } ?: DEFAULT_PORT, manual = a in Store.manual)) } catch (_: Exception) {}
+            try { val o = Client.info(base, 2500); upsert(Peer(o.getString("id"), o.optString("name"), o.optString("os"), URI(base).host.trim('[', ']'), URI(base).port.takeIf { it > 0 } ?: DEFAULT_PORT, manual = a in Store.manual, via = viaOf(URI(base).host)))
+                Known.addrs(ctx, o.getString("id"), o.optJSONArray("addrs")) } catch (_: Exception) {}
+        }
+        // 짝지은 기기가 같은 Wi-Fi 에 안 보이면: 그 기기가 알려 준 다른 주소(Tailscale · VPN · UPnP 바깥 주소)를 같은 망 → Tailscale → VPN → 인터넷 순으로
+        for (t in Store.trusted.toList()) {
+            val cur = peers.firstOrNull { it.id == t.id }
+            if (cur != null && cur.via == "" && System.currentTimeMillis() - cur.seen < 60_000) continue
+            val list = Known.addrsOf(ctx, t.id).sortedBy { a -> when (viaOf(a.substringBeforeLast(':'))) { "" -> 0; "Tailscale" -> 1; "VPN" -> 2; else -> 3 } }
+            for (a in list) {
+                val base = "http://$a"
+                try {
+                    val o = Client.info(base, if (viaOf(URI(base).host) == "") 1500 else 3000)
+                    if (o.optString("id") != t.id) continue
+                    upsert(Peer(t.id, o.optString("name"), o.optString("os"), URI(base).host.trim('[', ']'), URI(base).port.takeIf { it > 0 } ?: DEFAULT_PORT, via = viaOf(URI(base).host).ifEmpty { "VPN" }))
+                    Known.addrs(ctx, t.id, o.optJSONArray("addrs")); break
+                } catch (_: Exception) {}
+            }
         }
     }
 }

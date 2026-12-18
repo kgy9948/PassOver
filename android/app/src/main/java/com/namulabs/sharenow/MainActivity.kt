@@ -184,6 +184,7 @@ private fun SendPage() {
     var status by remember { mutableStateOf("") }
     val sel = remember { mutableStateListOf<String>() }
     var linkUrl by remember { mutableStateOf<String?>(null) }; var hotspot by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var hotPath by remember { mutableStateOf("/") }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { l ->
         // 기록의 '다시 보내기' 를 위해 읽기 권한을 남겨 둠 (안 되는 곳은 그냥 넘어감)
         l.forEach { runCatching { ctx.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
@@ -203,6 +204,7 @@ private fun SendPage() {
     fun scan() = GmsBarcodeScanning.getClient(ctx, GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()).startScan()
         .addOnSuccessListener { bc -> val v = bc.rawValue ?: return@addOnSuccessListener
             when {
+                v.startsWith(WEB_URL) -> ctx.startActivity(Intent(ctx, P2PActivity::class.java).setData(Uri.parse(v)))   // 인터넷 P2P 링크: 앱 안에서 받기
                 v.startsWith("https://kgy9948.github.io/ShareNow") -> ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(v)))
                 v.startsWith("http://") && !v.contains("/s/") -> scope.launch {
                     val base = Uri.parse(v).let { "http://${it.host}:${if (it.port > 0) it.port else DEFAULT_PORT}" }
@@ -238,7 +240,7 @@ private fun SendPage() {
         Node.peers.forEach { pe -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { sendTo(pe.base, pe.id, pe.name) }.background(p.surface2).padding(start = 2.dp, top = 6.dp, end = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Checkbox(pe.id in sel, { on -> if (on) sel += pe.id else sel -= pe.id })
             Icon(when (pe.os) { "android", "ios" -> Icons.Outlined.PhoneAndroid; "linux", "macos" -> Icons.Outlined.Terminal; else -> Icons.Outlined.Computer }, null, tint = p.accent)
-            Spacer(Modifier.width(10.dp)); Column(Modifier.weight(1f)) { Text(pe.name, color = p.text, fontWeight = FontWeight.SemiBold); Sub(pe.os + " · " + pe.addr + if (Store.trusted.any { it.id == pe.id }) L(" · 짝지음", " · paired") else "") }
+            Spacer(Modifier.width(10.dp)); Column(Modifier.weight(1f)) { Text(pe.name, color = p.text, fontWeight = FontWeight.SemiBold); Sub(pe.os + " · " + pe.addr + (if (pe.via.isNotEmpty()) " · " + pe.via else "") + if (Store.trusted.any { it.id == pe.id }) L(" · 짝지음", " · paired") else "") }
             Icon(Icons.Outlined.Send, null, tint = p.sub) } }
         val chosen = Node.peers.filter { it.id in sel }
         if (chosen.isNotEmpty()) Btn(L("고른 ${chosen.size}대에 한 번에 보내기", "Send to ${chosen.size} at once"), Icons.Outlined.Send, primary = true) { sendTo(chosen.map { Target(it.id, it.name, it.base) }) }
@@ -250,8 +252,13 @@ private fun SendPage() {
     NowCard(L("앱이 없는 기기로", "To devices without the app")) {
         Grid2(
             Triple(L("QR · 링크", "QR & link"), Icons.Outlined.QrCode2) { val its = items(); if (its.isEmpty() && MainActivity.stagedText.value.isBlank()) pick.launch(arrayOf("*/*")) else { val s = Node.createShare(its, MainActivity.stagedText.value.ifBlank { null }); linkUrl = (Node.mainUrl() ?: "http://?/").removeSuffix("/") + "/s/" + s.token } },
-            Triple(L("인터넷 (웹)", "Internet (web)"), Icons.Outlined.Public) { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(WEB_URL))) },
-            Triple(L("Wi-Fi 다이렉트", "Wi-Fi Direct"), Icons.Outlined.WifiTethering) { startHotspot(ctx as MainActivity) { hotspot = it; if (it == null) status = L("핫스팟을 켜지 못했습니다. 권한 · 위치 · 모바일 핫스팟 상태를 확인하세요.", "Could not start the hotspot. Check permissions, location and mobile hotspot.") } },
+            Triple(L("인터넷 너머로 (P2P)", "Over the internet (P2P)"), Icons.Outlined.Public) {
+                P2PActivity.staged = items(); ctx.startActivity(Intent(ctx, P2PActivity::class.java)); if (P2PActivity.staged.isNotEmpty()) MainActivity.staged.clear() },
+            Triple(L("Wi-Fi 없이 (핫스팟)", "No Wi-Fi (hotspot)"), Icons.Outlined.WifiTethering) { startHotspot(ctx as MainActivity) { h -> hotspot = h
+                if (h == null) status = L("핫스팟을 켜지 못했습니다. 권한 · 위치 · 모바일 핫스팟 상태를 확인하세요.", "Could not start the hotspot. Check permissions, location and mobile hotspot.")
+                else { val its = items(); val txt = MainActivity.stagedText.value.ifBlank { null }
+                    // 골라 둔 것이 있으면 그 파일 받기 링크, 없으면 이 폰으로 보내기 · 받기 페이지
+                    hotPath = if (its.isNotEmpty() || txt != null) "/s/" + Node.createShare(its, txt, 1).token.also { MainActivity.staged.clear(); MainActivity.stagedText.value = "" } else "/" } } },
             Triple(L("블루투스 · 다른 앱", "Bluetooth & other apps"), Icons.Outlined.Bluetooth) {
                 val its = items(); val all = if (its.isEmpty() && MainActivity.stagedText.value.isNotBlank()) null else its
                 val i = if (all == null) Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, MainActivity.stagedText.value)
@@ -260,9 +267,13 @@ private fun SendPage() {
                 if (all != null && all.isEmpty()) pick.launch(arrayOf("*/*")) else ctx.startActivity(Intent.createChooser(i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
             })
         hotspot?.let { (ssid, pass) ->
-            Text(L("1. 상대 기기로 이 Wi-Fi QR 을 찍어 연결", "1. Scan this Wi-Fi QR on the other device to join"), fontWeight = FontWeight.SemiBold, color = p.text)
+            Sub(L("받는 기기에 Wi-Fi 가 없거나 다른 망이어도 됩니다. 이 폰이 인터넷 없는 Wi-Fi 를 열고, 그 Wi-Fi 로 바로 주고받습니다 (모바일 데이터를 쓰지 않음).", "The other device can have no Wi-Fi or be on another network. This phone opens an offline Wi-Fi and files go straight over it (no mobile data used)."))
+            Text(L("1. 상대 기기 카메라로 이 Wi-Fi QR 을 찍어 연결", "1. Scan this Wi-Fi QR with the other device's camera to join"), fontWeight = FontWeight.SemiBold, color = p.text)
             QrImage("WIFI:T:WPA;S:${ssid.replace(";", "\\;")};P:${pass.replace(";", "\\;")};;", 200); Sub("$ssid · $pass")
-            val ip = hotspotIp(); if (ip != null) { Text(L("2. 연결되면 이 QR 로 열어 보내기 · 받기", "2. Then open this QR to send or receive"), fontWeight = FontWeight.SemiBold, color = p.text); QrImage("http://$ip:${Node.port}/", 200); Sub("http://$ip:${Node.port}/") }
+            val ip = hotspotIp(); if (ip != null) { val u = "http://$ip:${Node.port}$hotPath"
+                Text(if (hotPath == "/") L("2. 연결되면 이 QR 로 열어 보내기 · 받기 (앱 없어도 됨)", "2. Then open this QR to send or receive (no app needed)") else L("2. 연결되면 이 QR 로 열어 받기 (1시간)", "2. Then open this QR to download (1 hour)"), fontWeight = FontWeight.SemiBold, color = p.text)
+                QrImage(u, 200); Sub(u) }
+            Btn(L("핫스팟 끄기", "Turn hotspot off"), Icons.Outlined.Close) { try { hotspotRes?.close() } catch (_: Exception) {}; hotspotRes = null; hotspot = null }
         }
         linkUrl?.let { u ->
             Text(L("같은 Wi-Fi 에서 이 QR 을 찍거나 링크를 열면 받습니다 (24시간 · 이 폰의 받기가 켜져 있는 동안)", "On the same Wi-Fi, scan or open to download (24 h, while receiving is on)"), color = p.text)

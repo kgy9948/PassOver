@@ -1,5 +1,26 @@
 # 변경 기록 · Changelog
 
+## 1.4.0 — 2026-12-18
+- 받는 쪽에 Wi-Fi 가 없어도 보내기:
+  - **폰 · Wi-Fi 없이 (핫스팟)**: 버튼 하나로 폰이 인터넷 없는 Wi-Fi 를 열고, 상대는 카메라로 Wi-Fi QR → 주소 QR. 골라 둔 파일이 있으면 바로 그 파일 받기 링크(1시간), 없으면 보내기 · 받기 페이지. 모바일 데이터를 쓰지 않음. '핫스팟 끄기' 버튼
+  - **PC · Wi-Fi 없이 (핫스팟)**: Windows 모바일 핫스팟을 켜고 같은 두 QR (192.168.137.1). ShareNow 가 켠 핫스팟만 창을 닫을 때 끔. Wi-Fi 어댑터가 없는 PC 는 이유를 알려 줌
+  - **인터넷 너머로 (P2P)**: 폰 앱 안에서 웹 앱(WebRTC P2P, 신호는 종단 암호화)을 열어, 골라 둔 파일이 '파일 고르기'에 바로 들어가고 받은 파일은 다운로드/ShareNow 에 저장. P2P 링크 QR 을 찍으면 앱 안에서 받음
+- **길을 알아서 찾기**: 기기마다 자기 주소들(같은 망 · Tailscale · VPN · UPnP 바깥 주소)을 알려 주고, 짝지은 기기는 같은 Wi-Fi 에 안 보이면 같은 망 → Tailscale → VPN → 인터넷 순으로 알아서 닿습니다. 주변 기기에 어떤 길인지 표시
+- **UPnP 로 포트 자동 열기 (PC · 명령줄, 기본 꺼짐)**: 받기 · 기기 › '인터넷에서도 받기 (UPnP)' 를 켜면 공유기에 받기 포트를 열고 바깥 주소를 보여 줌 (1시간 임대, 30분마다 갱신). 켤 때 경고 (인터넷 구간 암호화 안 됨 · 모르는 기기는 여전히 묻고 받음 · CGNAT 이면 안 닿음). 끄기 · 끝내기 · 제거할 때 닫음. 명령줄 `sharenow daemon --upnp` · `sharenow config upnp off`
+- 블루투스는 작은 파일용으로 그대로 ('블루투스 · 다른 앱')
+
+---
+
+## 1.4.0 — 2026-12-18
+- Send even when the other side has no Wi-Fi:
+  - **Phone · No Wi-Fi (hotspot)**: one tap opens an offline Wi-Fi on the phone; the other device scans the Wi-Fi QR with its camera, then the address QR. Picked files become a download link (1 hour), otherwise it's the send/receive page. No mobile data used. 'Turn hotspot off' button
+  - **PC · No Wi-Fi (hotspot)**: turns on Windows Mobile Hotspot and shows the same two QR codes (192.168.137.1). Only a hotspot ShareNow started is turned off when you close the window. PCs without Wi-Fi say why
+  - **Over the internet (P2P)**: the web app (WebRTC P2P, end-to-end encrypted signaling) opens inside the phone app; picked files go straight into 'Choose files' and received files are saved to Download/ShareNow. Scanning a P2P link QR receives in the app
+- **Finds the way itself**: each device shares its addresses (same network, Tailscale, VPN, UPnP outside address); a paired device that isn't on the same Wi-Fi is reached same network → Tailscale → VPN → internet. Nearby devices show which way
+- **Open the port with UPnP (PC and CLI, off by default)**: Receive · Devices › 'Receive from the internet (UPnP)' opens the receive port on the router and shows the outside address (1-hour lease, renewed every 30 min). Warns when turned on (internet leg unencrypted, unknown devices still asked, unreachable behind CGNAT). Closed when turned off, on quit and on uninstall. CLI `sharenow daemon --upnp` · `sharenow config upnp off`
+- Bluetooth stays for small files ('Bluetooth & other apps')
+
+
 ## 1.3.0 — 2026-12-18
 - 폰도 PC 처럼 보내기 (Android · Windows 모두):
   - **뒤에서 끝까지 보내기**: 앱을 나가거나 화면을 꺼도 계속 보냅니다. 폰은 알림에 진행률 · 속도 · '모두 취소', 끝나면 결과 알림. PC 는 창을 닫아도 트레이에서 보내고 끝나면 알림
