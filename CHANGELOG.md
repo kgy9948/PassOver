@@ -1,5 +1,14 @@
 # 변경 기록 · Changelog
 
+## 1.5.1 — 2026-12-18
+- 인터넷 너머로 (웹 P2P): 연결 신호를 ntfy.sh 대신 공개 MQTT 중계(EMQX, 안 되면 HiveMQ)로 보냅니다. ntfy.sh 가 브라우저에서 오는 신호 보내기를 막아 연결이 안 되던 문제를 고쳤습니다. 신호는 여전히 링크 안의 열쇠로 암호화되고, 끊기면 다시 붙습니다
+
+---
+
+## 1.5.1 — 2026-12-18
+- Over the internet (web P2P): the connection signal now goes through a public MQTT relay (EMQX, falling back to HiveMQ) instead of ntfy.sh, which started blocking signals sent from browsers. Signals are still encrypted with the key inside the link, and it reconnects if dropped
+
+
 ## 1.5.0 — 2026-12-18
 - **처음 실행 설정** (PC · 폰): 처음 열 때 4단계로 정합니다. 언제든 건너뛸 수 있고, PC 는 정보 › '처음 설정 다시 하기', 폰은 설정 › '처음 설정 다시 하기' 로 다시 엶. 이미 쓰던 사람도 업데이트 후 한 번 보여 줌
   - PC: 이 PC 이름 · 테마 · 언어 → 저장 폴더 · 받는 방식(짝지은 기기만 바로 / 모두) · Windows 시작할 때 켜기 · 탐색기 보내기 메뉴(기기별 항목 포함) → 클립보드 함께 쓰기 · UPnP(경고 후) · 새 보내기 기능과 핫스팟 사용 가능 여부 안내 → 끝

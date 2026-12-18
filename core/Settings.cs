@@ -5,7 +5,7 @@ namespace ShareNow;
 /// <summary>설정 (Windows: %APPDATA%\ShareNow, Linux · macOS: ~/.config/sharenow)</summary>
 public sealed class Settings
 {
-    public const string Version = "1.5.0";
+    public const string Version = "1.5.1";
     public const int DefaultPort = 47290;
     public string Id = Guid.NewGuid().ToString("N")[..12];
     public string Name = Environment.MachineName;
