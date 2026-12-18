@@ -14,7 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import java.io.OutputStream
 
 /**
- * 인터넷 너머로 (P2P): 받는 쪽이 같은 Wi-Fi 가 아니어도 됨. 사이트의 웹 앱(WebRTC P2P, 신호는 ntfy.sh 로 종단 암호화)을 앱 안에서 엶.
+ * 인터넷 너머로 (P2P): 받는 쪽이 같은 Wi-Fi 가 아니어도 됨. 사이트의 웹 앱(WebRTC P2P, 신호는 공개 MQTT 중계로 종단 암호화)을 앱 안에서 엶.
  *  · 보낼 것: 앱에서 골라 둔 파일을 웹 앱의 '파일 고르기'에 바로 넣음 (없으면 파일 고르기 창)
  *  · 받은 것: 웹 앱이 만든 파일(blob)을 1 MB 씩 받아 다운로드/ShareNow 에 저장
  */

@@ -110,7 +110,7 @@ footer{color:var(--tx2);font-size:12.5px;text-align:center;margin-top:26px}foote
  <button class="ghost" onclick="gistDel()"><span lang-ko>지우기</span><span lang-en>Delete</span></button><button onclick="gistSave()"><span lang-ko>저장</span><span lang-en>Save</span></button></div>
  <div class="msg" id="gMsg"></div></div></section>
 
-<footer><a href="../">ShareNow</a> · <span lang-ko>파일은 서버를 거치지 않습니다 (WebRTC). 연결 신호만 ntfy.sh 를 거치며 링크 안의 열쇠로 암호화됩니다.</span><span lang-en>Files never touch a server (WebRTC). Only the connection signal passes through ntfy.sh, encrypted with the key inside the link.</span></footer>
+<footer><a href="../">ShareNow</a> · <span lang-ko>파일은 서버를 거치지 않습니다 (WebRTC). 연결 신호만 공개 MQTT 중계(EMQX · HiveMQ)를 거치며, 링크 안의 열쇠로 암호화돼 중계는 내용을 볼 수 없습니다.</span><span lang-en>Files never touch a server (WebRTC). Only the connection signal passes through a public MQTT relay (EMQX · HiveMQ), encrypted with the key inside the link so the relay cannot read it.</span></footer>
 </main>
 <script>
 "use strict";
@@ -135,17 +135,43 @@ function show(id){for(const s of ['home','room','memoNew','memoView','gist'])$(s
 function goHome(){if(room&&!confirm(L('연결을 끝낼까요?','End this session?')))return;location.hash='';location.reload()}
 const devName=(()=>{const u=navigator.userAgent;return /iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?'Android':/Mac/.test(u)?'Mac':/Windows/.test(u)?'Windows':/Linux/.test(u)?'Linux':'Browser'})();
 
-// ── 방: WebRTC + ntfy.sh 신호 (AES-GCM, 열쇠는 링크 # 뒤에만) ──
-const NTFY='https://ntfy.sh/',ICE=[{urls:['stun:stun.l.google.com:19302','stun:stun.cloudflare.com:3478']}],CH=64*1024;
-let room=null;const me=b64u(crypto.getRandomValues(new Uint8Array(6)));const peers=new Map();let staged=[],es=null,helloTimer=null;
+// ── 방: WebRTC + 공개 MQTT(WSS) 신호 (AES-GCM, 열쇠는 링크 # 뒤에만 · 중계는 암호문만 봄) ──
+const MQTT_BROKERS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'],ICE=[{urls:['stun:stun.l.google.com:19302','stun:stun.cloudflare.com:3478']}],CH=64*1024;
+let room=null;const me=b64u(crypto.getRandomValues(new Uint8Array(6)));const peers=new Map();let staged=[],mq=null,helloTimer=null;
 const roomLink=()=>location.origin+location.pathname+'#r='+room.rid+'.'+room.k;
 async function seal(o){const iv=crypto.getRandomValues(new Uint8Array(12));const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},room.key,await deflate(new TextEncoder().encode(JSON.stringify(o))));
  const out=new Uint8Array(12+ct.byteLength);out.set(iv);out.set(new Uint8Array(ct),12);return b64u(out)}
 async function unseal(s){const u=unb64u(s);const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:u.slice(0,12)},room.key,u.slice(12));return JSON.parse(new TextDecoder().decode(await inflate(new Uint8Array(pt))))}
-async function pub(o){o.from=me;try{await fetch(NTFY+'sharenow-'+room.rid,{method:'POST',body:await seal(o)})}catch(e){setState(L('신호 서버에 닿지 못함','Cannot reach the signal server'),false)}}
-function sub(){es=new EventSource(NTFY+'sharenow-'+room.rid+'/sse');
- es.onmessage=async ev=>{try{const d=JSON.parse(ev.data);if(d.event!='message')return;const m=await unseal(d.message);if(m.from==me||(m.to&&m.to!=me))return;onSignal(m)}catch(e){}};
- es.onerror=()=>{};return new Promise(r=>{es.onopen=r;setTimeout(r,4000)})}
+/** 아주 작은 MQTT 3.1.1 (WebSocket, QoS 0): 연결 · 구독 · 보내기 · 25초마다 ping. 끊기면 다시 붙고 다시 구독 */
+async function mqttOpen(){const enc=new TextEncoder(),dec=new TextDecoder();
+ const str=s=>{const b=enc.encode(s);return[b.length>>8,b.length&255,...b]};
+ const pkt=(h,body)=>{const len=[];let n=body.length;do{let d=n%128;n=Math.floor(n/128);if(n>0)d|=128;len.push(d)}while(n>0);return new Uint8Array([h,...len,...body])};
+ let last;
+ for(const url of MQTT_BROKERS){try{
+  const ws=new WebSocket(url,'mqtt');ws.binaryType='arraybuffer';
+  await new Promise((res,rej)=>{ws.onopen=res;ws.onerror=()=>rej(new Error('mqtt '+url));setTimeout(()=>rej(new Error('mqtt timeout')),8000)});
+  const m={onmsg:null,onclose:null,pid:1,ws};let buf=new Uint8Array(0),connack;const acked=new Promise(r=>connack=r);
+  ws.onmessage=e=>{const add=new Uint8Array(e.data);const nb=new Uint8Array(buf.length+add.length);nb.set(buf);nb.set(add,buf.length);buf=nb;
+   while(buf.length>=2){let mul=1,len=0,i=1,d;do{if(i>=buf.length)return;d=buf[i++];len+=(d&127)*mul;mul*=128}while(d&128);
+    if(buf.length<i+len)return;const type=buf[0]&0xF0,body=buf.slice(i,i+len);buf=buf.slice(i+len);
+    if(type===0x20)connack(body[1]===0);
+    if(type===0x30&&m.onmsg){const tl=(body[0]<<8)|body[1];m.onmsg(dec.decode(body.slice(2,2+tl)),dec.decode(body.slice(2+tl)))}}};
+  ws.send(pkt(0x10,[0,4,77,81,84,84,4,2,0,60,...str('snw-'+b64u(crypto.getRandomValues(new Uint8Array(9))))]));
+  if(!await Promise.race([acked,new Promise(r=>setTimeout(()=>r(false),8000))])){ws.close();throw new Error('mqtt connack')}
+  const ping=setInterval(()=>{try{ws.send(new Uint8Array([0xC0,0]))}catch(e){}},25000);
+  ws.onclose=()=>{clearInterval(ping);m.onclose&&m.onclose()};
+  m.sub=topic=>ws.send(pkt(0x82,[m.pid>>8,m.pid++&255,...str(topic),0]));
+  m.pub=(topic,payload)=>ws.send(pkt(0x30,[...str(topic),...enc.encode(payload)]));
+  m.close=()=>{m.onclose=null;clearInterval(ping);try{ws.send(new Uint8Array([0xE0,0]));ws.close()}catch(e){}};
+  return m}catch(e){last=e}}
+ throw last||new Error('mqtt')}
+const topic=()=>'sharenow/room/'+room.rid;
+async function pub(o){o.from=me;try{if(!mq||mq.ws.readyState!==1)await sub();mq.pub(topic(),await seal(o))}catch(e){setState(L('신호 중계에 닿지 못함','Cannot reach the signal relay'),false)}}
+async function sub(){if(mq&&mq.ws.readyState===1)return;
+ try{mq=await mqttOpen()}catch(e){setState(L('신호 중계에 닿지 못함 · 잠시 뒤 다시','Cannot reach the signal relay · retrying'),false);setTimeout(()=>room&&sub(),5000);return}
+ mq.onmsg=async(tp,payload)=>{try{const m=await unseal(payload);if(m.from==me||(m.to&&m.to!=me))return;onSignal(m)}catch(e){}};
+ mq.onclose=()=>{mq=null;if(room)setTimeout(()=>room&&sub(),2000)};   // 끊기면 다시 붙음
+ mq.sub(topic())}
 async function startRoom(rid,k,creator){
  room={rid,k,creator,key:await crypto.subtle.importKey('raw',unb64u(k),'AES-GCM',false,['encrypt','decrypt'])};
  show('room');$('inviteCard').classList.remove('hide');$('invite').classList.toggle('hide',!creator);

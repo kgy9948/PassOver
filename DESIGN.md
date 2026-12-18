@@ -9,7 +9,7 @@
 | `cli/` | .NET 10 콘솔 → `sharenow` | Windows · Linux(x64/arm64) · macOS. `send` `recv`/`daemon`(Taildrop 처럼 상시 받기) `link` `list` `clip` `memo` |
 | `pc/` | .NET 10 WinForms | Windows 앱: 드래그로 보내기, 주변 기기, QR · 링크, 클립보드 동기화, 메모, 블루투스(fsquirt) |
 | `android/` | Kotlin | 같은 노드, 공유 시트, QR 스캔, Wi-Fi Direct 그룹(+ WIFI QR) |
-| `docs/app/` | 정적 웹 (GitHub Pages) | 설치 없이 인터넷 너머로: WebRTC P2P, 신호는 ntfy.sh 로 종단 암호화(키는 링크 # 뒤에만) · 웹 메모 링크 · Gist 메모 |
+| `docs/app/` | 정적 웹 (GitHub Pages) | 설치 없이 인터넷 너머로: WebRTC P2P, 신호는 공개 MQTT 중계(wss://broker.emqx.io:8084 → broker.hivemq.com:8884, 토픽 sharenow/room/<방>)로 종단 암호화(키는 링크 # 뒤에만, ntfy.sh 는 2026-12 브라우저 POST 를 막아 바꿈) · 웹 메모 링크 · Gist 메모 |
 
 ## LAN 프로토콜 (포트 TCP 47290, UDP 47291 · 멀티캐스트 239.255.72.91)
 - UDP `{"t":"hi"|"here","id","name","os","port","ver"}` — 켜질 때 · 30초마다 알리고, `hi` 에는 `here` 로 답
