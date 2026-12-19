@@ -280,37 +280,45 @@ object Node {
         }
         if (!ok) { inc.state.value = XState.Rejected; return w.json(JSONObject().put("ok", false).put("error", "받는 쪽에서 거절했습니다"), 403) }
         inc.state.value = XState.Receiving; inc.recvStarted = System.currentTimeMillis(); byToken[inc.token] = inc
-        w.json(JSONObject().put("ok", true).put("token", inc.token))
+        w.json(JSONObject().put("ok", true).put("token", inc.token).put("stream", true))   // stream: 여러 파일을 요청 하나에 이어 받을 수 있음
     }
 
+    /** 파일 받기. i = 첫 파일, n = 이어 붙인 파일 수 (1.7.0~ 작은 파일 여러 개를 요청 하나에 차례로 → 훨씬 빠름) */
     private suspend fun upload(r: Req, w: Res) {
-        val inc = byToken[r.q["t"] ?: ""]; val i = r.q["i"]?.toIntOrNull()
-        if (inc == null || inc.state.value != XState.Receiving || i == null || i !in inc.files.indices || inc.files[i].done) return w.json(JSONObject().put("ok", false).put("error", "잘못된 요청"), 400)
-        val f = inc.files[i]
-        if (r.length > f.size + 1) return w.json(JSONObject().put("ok", false).put("error", "크기가 다릅니다"), 400)
+        val inc = byToken[r.q["t"] ?: ""]; val i = r.q["i"]?.toIntOrNull(); val n = r.q["n"]?.toIntOrNull() ?: 1
+        if (inc == null || inc.state.value != XState.Receiving || i == null || n < 1 || i < 0 || i + n > inc.files.size || (i until i + n).any { inc.files[it].done })
+            return w.json(JSONObject().put("ok", false).put("error", "잘못된 요청"), 400)
+        val want = (i until i + n).sumOf { inc.files[it].size }
+        if (r.length > want + 1 || (n > 1 && r.length != want)) return w.json(JSONObject().put("ok", false).put("error", "크기가 다릅니다"), 400)
         SysLabs.begin(ctx)
-        try { uploadFile(r, w, inc, f) } finally { SysLabs.end() }
+        try {
+            for (k in i until i + n) {
+                val err = saveOne(r.body, inc, inc.files[k])
+                if (err != null) { if (!w.sent) w.json(JSONObject().put("ok", false).put("error", err).put("done", k - i), 500); return }
+            }
+            w.json(JSONObject().put("ok", true).put("done", n))
+        } finally { SysLabs.end() }
     }
 
-    private suspend fun uploadFile(r: Req, w: Res, inc: Incoming, f: InFile) {
+    /** 파일 하나를 크기만큼만 읽어 저장 (이어 붙인 본문이면 뒤는 다음 파일). 실패하면 오류 글 */
+    private suspend fun saveOne(body: java.io.InputStream, inc: Incoming, f: InFile): String? {
         // 저장 위치: 고른 폴더(SD · USB 포함) 또는 다운로드/ShareNow. 고른 폴더를 못 쓰면 기본 위치로 받고 SaveTo.lost
-        val o = SaveTo.create(ctx, inc.baseDir.trim('/') + (if (f.dir.isNotEmpty()) "/" + f.dir else ""), f.name, null)
-            ?: return w.json(JSONObject().put("ok", false).put("error", "저장할 수 없습니다"), 500)
+        val o = SaveTo.create(ctx, inc.baseDir.trim('/') + (if (f.dir.isNotEmpty()) "/" + f.dir else ""), f.name, null, f.size) ?: return "저장할 수 없습니다"
         try {
             val out = o.out
-            val buf = ByteArray(128 * 1024); var last = 0L
-            while (true) { val n = r.body.read(buf); if (n < 0) break; out.write(buf, 0, n); f.got += n
+            val buf = ByteArray(128 * 1024); var last = 0L; var left = f.size
+            while (left > 0) { val c = body.read(buf, 0, minOf(buf.size.toLong(), left).toInt()); if (c < 0) break; out.write(buf, 0, c); f.got += c; left -= c
                 if (System.currentTimeMillis() - last > 250) { last = System.currentTimeMillis(); inc.progress.value = inc.files.sumOf { it.got }.toFloat() / maxOf(1L, inc.total) } }
             if (f.got != f.size) throw IOException("끊겼습니다")
             o.done(ctx)
             f.uri = o.uri; f.done = true
             if (inc.files.all { it.done }) { inc.state.value = XState.Done; inc.progress.value = 1f; byToken.remove(inc.token); withContext(Dispatchers.Main) { onReceived?.invoke(inc) }
                 History.add(ctx, Hist(out = false, peer = inc.fromName, peerId = inc.fromId, title = if (inc.files.size == 1) inc.files[0].name else L("${inc.files.size}개 파일", "${inc.files.size} files"), ok = true, state = L("받음", "Received"), bytes = inc.total, uris = inc.files.mapNotNull { it.uri?.toString() })) }
-            w.json(JSONObject().put("ok", true))
+            return null
         } catch (e: Exception) {
             o.fail(ctx)
             inc.state.value = XState.Failed; inc.error = e.message; byToken.remove(inc.token)
-            if (!w.sent) w.json(JSONObject().put("ok", false).put("error", e.message ?: "error"), 500)
+            return e.message ?: "error"
         }
     }
 
@@ -433,21 +441,29 @@ object Client {
         if (resume) ask.put("resume", true)   // 끊긴 뒤 이어 보내기: 받는 쪽(짝지은 PC)이 같은 폴더에 이어 담음
         val r = post(base, "/api/ask", ask, peerId, 100, s)
         val token = r.getString("token"); var done = 0L
-        items.forEachIndexed { i, it ->
+        val stream = r.optBoolean("stream")   // 받는 쪽이 1.7.0 이상: 작은 파일을 요청 하나에 이어 붙여 보냄
+        var i = 0
+        while (i < items.size) {
+            // 이어 붙일 묶음: 8 MB 보다 작은 파일을 1000개 · 64 MB 까지
+            var n = 1; var bytes = items[i].size
+            if (stream && items[i].size < (8 shl 20)) while (i + n < items.size && n < 1000 && items[i + n].size < (8 shl 20) && bytes + items[i + n].size <= (64L shl 20)) bytes += items[i + n++].size
+            val part = items.subList(i, i + n); val len = bytes
             val body = object : RequestBody() {
                 override fun contentType() = "application/octet-stream".toMediaType()
-                override fun contentLength() = it.size
+                override fun contentLength() = len
                 override fun writeTo(sink: BufferedSink) {
-                    c.contentResolver.openInputStream(it.uri)!!.use { ins -> val buf = ByteArray(128 * 1024); var last = 0L
-                        if (t0 == 0L) t0 = System.currentTimeMillis()
-                        while (true) { if (s.cancelled) throw IOException(L("취소했습니다", "Cancelled")); val n = ins.read(buf); if (n < 0) break; sink.write(buf, 0, n); done += n
+                    val buf = ByteArray(128 * 1024); var last = 0L
+                    if (t0 == 0L) t0 = System.currentTimeMillis()
+                    for (it in part) c.contentResolver.openInputStream(it.uri)!!.use { ins ->
+                        while (true) { if (s.cancelled) throw IOException(L("취소했습니다", "Cancelled")); val k = ins.read(buf); if (k < 0) break; sink.write(buf, 0, k); done += k
                             if (limit > 0) { val ahead = done * 1000 / limit - (System.currentTimeMillis() - t0); if (ahead > 5) Thread.sleep(minOf(ahead, 2000)) }
                             if (System.currentTimeMillis() - last > 200) { last = System.currentTimeMillis(); progress(done, total) } } }
                 }
             }
-            val rb = Request.Builder().url("$base/api/upload?t=$token&i=$i").put(body); keyFor(peerId)?.let { k -> rb.header("X-ShareNow-Key", k) }
+            val rb = Request.Builder().url("$base/api/upload?t=$token&i=$i" + (if (n > 1) "&n=$n" else "")).put(body); keyFor(peerId)?.let { k -> rb.header("X-ShareNow-Key", k) }
             exec(s, http, rb.build()).use { res -> if (!res.isSuccessful) throw PeerError(try { JSONObject(res.body!!.string()).optString("error") } catch (e: Exception) { "HTTP ${res.code}" }) }
-            onFileDone(i)
+            for (k in 0 until n) onFileDone(i + k)
+            i += n
         }
         progress(total, total)
     }

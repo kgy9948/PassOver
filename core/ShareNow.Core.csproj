@@ -6,7 +6,7 @@
     <Nullable>disable</Nullable>
     <RootNamespace>ShareNow</RootNamespace>
     <IsTrimmable>true</IsTrimmable>
-    <Version>1.6.0</Version>
+    <Version>1.7.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="web/*.html" LogicalName="web/%(Filename)%(Extension)" />

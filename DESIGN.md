@@ -17,7 +17,7 @@
 - `GET /api/info`
 - `POST /api/ask` `{from:{id,name},files:[{name,size}],text?}` → 받는 쪽이 수락(최대 60초 대기) → `{ok,token}`
   - `files[].name` 에 `폴더/하위/파일` 처럼 상대 경로를 넣으면(1.1.0~) 받는 쪽이 같은 폴더 구조로 저장 (칸마다 이름 정리, `..` 버림, 16단계까지, 맨 위 폴더가 이미 있으면 `이름 (2)`). 옛 버전은 파일 이름만 씀
-- `PUT /api/upload?t=token&i=n` 본문 = 파일
+- `PUT /api/upload?t=token&i=n` 본문 = 파일. 1.7.0~: `/api/ask` 응답에 `stream:true` 가 있으면 `&n=개수` 로 files[i..i+n-1] 의 바이트를 순서대로 이어 붙여 한 요청에 보냄 (8 MB 미만 파일을 1000개 · 64 MB 까지, 응답 `done`)
 - `POST /api/text` `{from,text}` (메시지 · 클립보드)
 - `GET /s/{token}` 공유 링크 페이지, `GET /s/{token}/{i}` 파일
 - 보내기 (1.3.0~): 기기마다 따로 동시에 (`/api/ask` · `/api/upload` 를 기기마다). Android 는 `SendService`(dataSync 포그라운드 서비스, 공유받은 URI 읽기 권한을 ClipData 로 넘김)가 앱 밖에서도 붙잡고, 다른 앱 공유 메뉴에는 `Known` 이 짝지은 · 최근 기기를 동적 공유 바로가기(`dev:<id>`, shortcuts.xml share-target)로 올림. PC 는 탐색기 '보내기' 에 짝지은 기기마다 `ShareNow · 이름.lnk` (`--send-to <id>`)

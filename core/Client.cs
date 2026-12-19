@@ -51,16 +51,21 @@ public static class Client
         progress?.Invoke(0, total, "받는 쪽의 수락을 기다리는 중…");
         var o = await Call(Req(s, HttpMethod.Post, baseUrl + "/api/ask", peerId, new StringContent(ask.ToJsonString(), Encoding.UTF8, "application/json")), ct);
         string token = (string)o["token"];
-        for (int i = 0; i < infos.Count; i++)
+        bool stream = (bool?)o["stream"] == true;   // 받는 쪽이 1.7.0 이상: 작은 파일을 요청 하나에 이어 붙여 보냄
+        for (int i = 0; i < infos.Count;)
         {
-            var f = infos[i];
-            long before = done;
-            await using var fs = new FileStream(f.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 16, true);
-            var content = new ProgressContent(fs, f.Length, n => progress?.Invoke(before + n, total, f.Name), limit, ct);
+            // 이어 붙일 묶음: 8 MB 보다 작은 파일을 1000개 · 64 MB 까지 (끊기면 묶음째 다시 보내므로 너무 크게는 안 함)
+            int n = 1; long bytes = infos[i].Length;
+            if (stream && infos[i].Length < (8 << 20))
+                while (i + n < infos.Count && n < 1000 && infos[i + n].Length < (8 << 20) && bytes + infos[i + n].Length <= (64 << 20)) bytes += infos[i + n++].Length;
+            long before = done; int first = i, count = n;
+            await using var ms = new MultiFileStream(infos.Skip(i).Take(n).Select(f => f.FullName).ToList());
+            var content = new ProgressContent(ms, bytes, x => progress?.Invoke(before + x, total, infos[Math.Min(first + ms.Index, infos.Count - 1)].Name), limit, ct);
             content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-            await Call(Req(s, HttpMethod.Put, $"{baseUrl}/api/upload?t={Uri.EscapeDataString(token)}&i={i}", peerId, content), ct);
-            done += f.Length;
-            fileDone?.Invoke(i);
+            await Call(Req(s, HttpMethod.Put, $"{baseUrl}/api/upload?t={Uri.EscapeDataString(token)}&i={i}" + (n > 1 ? $"&n={n}" : ""), peerId, content), ct);
+            done += bytes;
+            for (int k = 0; k < count; k++) fileDone?.Invoke(first + k);
+            i += n;
         }
         progress?.Invoke(total, total, "완료");
     }
@@ -75,6 +80,31 @@ public static class Client
         var tp = new TrustedPeer((string)o["id"], (string)o["name"], (string)o["key"], new Uri(baseUrl).Authority);
         s.Trusted.RemoveAll(x => x.Id == tp.Id); s.Trusted.Add(tp); s.Save();
         return tp;
+    }
+
+    /// <summary>여러 파일을 차례로 읽는 스트림 (이어 보내기). Index = 지금 읽는 파일</summary>
+    sealed class MultiFileStream : Stream
+    {
+        readonly List<string> _files; FileStream _cur; public int Index { get; private set; }
+        public MultiFileStream(List<string> files) { _files = files; }
+        public override async ValueTask<int> ReadAsync(Memory<byte> b, CancellationToken ct = default)
+        {
+            while (Index < _files.Count)
+            {
+                _cur ??= new FileStream(_files[Index], FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 16, true);
+                int n = await _cur.ReadAsync(b, ct);
+                if (n > 0) return n;
+                await _cur.DisposeAsync(); _cur = null; Index++;
+            }
+            return 0;
+        }
+        public override int Read(byte[] b, int o, int c) => ReadAsync(b.AsMemory(o, c)).AsTask().GetAwaiter().GetResult();
+        public override bool CanRead => true; public override bool CanSeek => false; public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException(); public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { } public override long Seek(long o, SeekOrigin so) => throw new NotSupportedException();
+        public override void SetLength(long v) => throw new NotSupportedException(); public override void Write(byte[] b, int o, int c) => throw new NotSupportedException();
+        protected override void Dispose(bool d) { _cur?.Dispose(); base.Dispose(d); }
+        public override async ValueTask DisposeAsync() { if (_cur != null) await _cur.DisposeAsync(); await base.DisposeAsync(); }
     }
 
     sealed class ProgressContent : HttpContent

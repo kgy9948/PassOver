@@ -246,47 +246,60 @@ public sealed class Node : IDisposable
         }
         catch { }
         inc.State = XferState.Receiving; inc.RecvStarted = DateTime.Now; InChanged?.Invoke(inc);
-        await w.Json(new JsonObject { ["ok"] = true, ["token"] = inc.Token });
+        await w.Json(new JsonObject { ["ok"] = true, ["token"] = inc.Token, ["stream"] = true });   // stream: 여러 파일을 요청 하나에 이어 받을 수 있음
     }
 
+    /// <summary>
+    /// 파일 받기. i = 첫 파일, n = 이어 붙인 파일 수 (1.7.0~ '이어 보내기': 작은 파일 여러 개를 요청 하나에 차례로 붙여 보냄 → 파일마다 연결을 새로 열지 않아 훨씬 빠름).
+    /// 본문 = files[i..i+n-1] 의 바이트를 순서대로. 다 받은 파일은 하나씩 Done 이 됨
+    /// </summary>
     async Task HandleUpload(Req r, Res w)
     {
         Incoming inc; lock (_lock) _in.TryGetValue(r.Q("t") ?? "", out inc);
-        if (inc == null || inc.State != XferState.Receiving || !int.TryParse(r.Q("i"), out int i) || i < 0 || i >= inc.Files.Count || inc.Files[i].Done)
+        int n = int.TryParse(r.Q("n"), out var nn) ? nn : 1;
+        if (inc == null || inc.State != XferState.Receiving || !int.TryParse(r.Q("i"), out int i) || i < 0 || n < 1 || i + n > inc.Files.Count || inc.Files.Skip(i).Take(n).Any(f => f.Done))
         { await w.Json(new JsonObject { ["ok"] = false, ["error"] = "잘못된 요청" }, 400); return; }
-        var f = inc.Files[i];
-        if (r.Length > f.Size + 1) { await w.Json(new JsonObject { ["ok"] = false, ["error"] = "크기가 다릅니다" }, 400); return; }
-        string dir = Path.Combine(inc.BaseDir ?? S.SaveDir, f.Dir);
-        Directory.CreateDirectory(dir);
-        string path; lock (_lock) { path = Net.UniquePath(dir, f.Name); File.WriteAllBytes(path + ".part", Array.Empty<byte>()); }
-        string part = path + ".part";
-        try
+        long want = inc.Files.Skip(i).Take(n).Sum(f => f.Size);
+        if (r.Length > want + 1 || (n > 1 && r.Length != want)) { await w.Json(new JsonObject { ["ok"] = false, ["error"] = "크기가 다릅니다" }, 400); return; }
+        var buf = new byte[1 << 16]; var sw = System.Diagnostics.Stopwatch.StartNew(); long last = 0;
+        for (int k = i; k < i + n; k++)
         {
-            await using (var fs = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, true))
+            var f = inc.Files[k];
+            string dir = Path.Combine(inc.BaseDir ?? S.SaveDir, f.Dir);
+            string path, part;
+            try { Directory.CreateDirectory(dir); lock (_lock) { path = Net.UniquePath(dir, f.Name); File.WriteAllBytes(path + ".part", Array.Empty<byte>()); } part = path + ".part"; }
+            catch (Exception ex) { inc.Error = ex.Message; inc.State = XferState.Failed; InChanged?.Invoke(inc); if (!w.Sent) await w.Json(new JsonObject { ["ok"] = false, ["error"] = ex.Message }, 500); return; }
+            try
             {
-                var buf = new byte[1 << 16]; int n; long last = 0; var sw = System.Diagnostics.Stopwatch.StartNew();
-                while ((n = await r.Body.ReadAsync(buf)) > 0)
+                await using (var fs = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, true))
                 {
-                    await fs.WriteAsync(buf.AsMemory(0, n));
-                    f.Got += n;
-                    if (f.Got > f.Size) throw new InvalidDataException("크기 초과");
-                    if (sw.ElapsedMilliseconds - last > 250) { last = sw.ElapsedMilliseconds; InChanged?.Invoke(inc); }
+                    // 이 파일 크기만큼만 읽음 (뒤는 다음 파일)
+                    long left = f.Size;
+                    while (left > 0)
+                    {
+                        int c = await r.Body.ReadAsync(buf.AsMemory(0, (int)Math.Min(buf.Length, left)));
+                        if (c <= 0) break;
+                        await fs.WriteAsync(buf.AsMemory(0, c)); f.Got += c; left -= c;
+                        if (sw.ElapsedMilliseconds - last > 250) { last = sw.ElapsedMilliseconds; InChanged?.Invoke(inc); }
+                    }
+                    if (n == 1 && left == 0 && await r.Body.ReadAsync(buf.AsMemory(0, 1)) > 0) throw new InvalidDataException("크기 초과");
                 }
+                if (f.Got != f.Size) throw new IOException("전송이 끊겼습니다");
+                File.Move(part, path);
+                f.SavedPath = path; f.Done = true;
+                if (inc.Files.All(x => x.Done)) inc.State = XferState.Done;
+                if (n == 1 || k == i + n - 1 || sw.ElapsedMilliseconds - last > 250) { last = sw.ElapsedMilliseconds; InChanged?.Invoke(inc); }
             }
-            if (f.Got != f.Size) throw new IOException("전송이 끊겼습니다");
-            File.Move(part, path);
-            f.SavedPath = path; f.Done = true;
-            if (inc.Files.All(x => x.Done)) inc.State = XferState.Done;
-            InChanged?.Invoke(inc);
-            await w.Json(new JsonObject { ["ok"] = true });
+            catch (Exception ex)
+            {
+                try { File.Delete(part); } catch { }
+                f.Got = 0; inc.Error = ex.Message; inc.State = XferState.Failed;
+                InChanged?.Invoke(inc);
+                if (!w.Sent) await w.Json(new JsonObject { ["ok"] = false, ["error"] = ex.Message, ["done"] = k - i }, 500);
+                return;
+            }
         }
-        catch (Exception ex)
-        {
-            try { File.Delete(part); } catch { }
-            f.Got = 0; inc.Error = ex.Message; inc.State = XferState.Failed;
-            InChanged?.Invoke(inc);
-            if (!w.Sent) await w.Json(new JsonObject { ["ok"] = false, ["error"] = ex.Message }, 500);
-        }
+        await w.Json(new JsonObject { ["ok"] = true, ["done"] = n });
     }
 
     public void Forget(Incoming inc) { lock (_lock) _in.Remove(inc.Token); }

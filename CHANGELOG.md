@@ -1,5 +1,20 @@
 # 변경 기록 · Changelog
 
+## 1.7.0 — 2026-12-19
+- **작은 파일이 많을 때 훨씬 빠르게**: 작은 파일(8 MB 미만)을 파일마다 따로 보내지 않고, 최대 1000개 · 64 MB 씩 요청 하나에 이어 붙여 보냅니다. 같은 PC 안에서 4 KB 파일 2000개가 13.9초 → 2.2초, PC → 폰(에뮬레이터)은 52초 → 22초
+  - 폰은 1 MB 미만 파일을 저장할 때 '받는 중' 표시 단계를 건너뛰어 파일마다 저장소 왕복을 하나 줄임
+  - 받는 쪽이 1.7.0 이상일 때만 이어 보내고, 옛 버전에는 예전처럼 파일마다 보냄 (서로 섞여도 됨)
+- 큰 파일은 지금처럼 하나씩 (속도는 Wi-Fi 에 달림)
+
+---
+
+## 1.7.0 — 2026-12-19
+- **Much faster with many small files**: small files (under 8 MB) are no longer sent one request each; up to 1000 files / 64 MB go back to back in a single request. 2000 files of 4 KB on one PC: 13.9 s → 2.2 s; PC → phone (emulator): 52 s → 22 s
+  - The phone skips the 'still receiving' step when saving files under 1 MB, saving one storage round trip per file
+  - Only used when the receiver is 1.7.0 or newer; older versions still get one file per request (mixing versions works)
+- Big files go one at a time as before (speed depends on the Wi-Fi)
+
+
 ## 1.6.0 — 2026-12-19
 - **받은 파일 저장 위치 고르기**
   - 폰: 받기 › '받은 파일 저장 위치' 에서 폴더 고르기 (SD 카드 · USB 저장소의 폴더도 됨, 권한을 계속 유지). 폴더째 보낸 것은 그 안에 같은 구조로. 고른 폴더를 못 쓰게 되면(지워짐 · USB/SD 뺌 · 권한 풀림) 다운로드/ShareNow 에 받고 화면 · 알림에 알려 줌. '기본으로' 버튼. 인터넷 P2P 로 받은 파일도 같은 곳에

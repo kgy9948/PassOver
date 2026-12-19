@@ -48,14 +48,14 @@ object SaveTo {
         Store.saveTree = null; Store.save(); lost = false
     }
 
-    class Out(val uri: Uri, val out: OutputStream, private val saf: Boolean) {
+    class Out(val uri: Uri, val out: OutputStream, private val saf: Boolean, private val pending: Boolean = true) {
         /** 다 받음: MediaStore 는 IS_PENDING 풀기 */
-        fun done(c: Context) { runCatching { out.close() }; if (!saf) c.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null) }
+        fun done(c: Context) { runCatching { out.close() }; if (!saf && pending) c.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null) }
         fun fail(c: Context) { runCatching { out.close() }; runCatching { if (saf) DocumentsContract.deleteDocument(c.contentResolver, uri) else c.contentResolver.delete(uri, null, null) } }
     }
 
     /** relDir: "기기/폴더/하위" (비어 있으면 바로 아래), name: 파일 이름 */
-    fun create(c: Context, relDir: String, name: String, mime: String?): Out? {
+    fun create(c: Context, relDir: String, name: String, mime: String?, size: Long = -1): Out? {
         val cr = c.contentResolver
         val dirs = relDir.split('/').filter { it.isNotBlank() }
         if (tree(c) != null) {
@@ -68,11 +68,13 @@ object SaveTo {
             } catch (_: Exception) { }
             lost = true   // 고른 폴더를 쓸 수 없음 → 기본 위치로
         }
+        // 작은 파일(1 MB 미만)은 '받는 중' 표시(IS_PENDING) 없이 바로 써서 파일마다 저장소 왕복을 하나 줄임 (작은 파일이 많을 때 빨라짐)
+        val pending = size < 0 || size >= (1 shl 20)
         val u = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name); if (!mime.isNullOrEmpty()) put(MediaStore.Downloads.MIME_TYPE, mime)
-            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ShareNow" + dirs.joinToString("") { "/$it" }); put(MediaStore.Downloads.IS_PENDING, 1)
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ShareNow" + dirs.joinToString("") { "/$it" }); if (pending) put(MediaStore.Downloads.IS_PENDING, 1)
         }) ?: return null
-        return Out(u, cr.openOutputStream(u) ?: return null, false)
+        return Out(u, cr.openOutputStream(u) ?: return null, false, pending)
     }
 
     private fun child(c: Context, t: Uri, parent: String, name: String): String? =
