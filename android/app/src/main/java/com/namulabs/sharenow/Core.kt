@@ -44,6 +44,8 @@ object Store {
     lateinit var id: String; var name = ""; var autoAccept = false; var theme = "auto"; var gistToken = ""
     /** 처음 설정을 마쳤거나 건너뜀 */
     var setupDone by androidx.compose.runtime.mutableStateOf(true)
+    /** 받은 파일을 저장할 폴더 (SAF 트리 Uri, null = 다운로드/ShareNow) */
+    var saveTree by androidx.compose.runtime.mutableStateOf<String?>(null)
     val trusted = mutableStateListOf<Trusted>()
     val manual = mutableStateListOf<String>()
     fun init(c: Context) {
@@ -52,12 +54,12 @@ object Store {
         id = p.getString("id", null) ?: rnd(8).also { p.edit().putString("id", it).apply() }
         name = p.getString("name", null) ?: (Build.MODEL ?: "Android")
         autoAccept = p.getBoolean("autoAccept", false); theme = p.getString("theme", "auto")!!; gistToken = p.getString("gist", "")!!
-        setupDone = p.getBoolean("setupDone", false)
+        setupDone = p.getBoolean("setupDone", false); saveTree = p.getString("saveTree", null)
         JSONArray(p.getString("trusted", "[]")).let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { trusted += Trusted(it.getString("id"), it.getString("name"), it.getString("key"), it.optString("addr").ifEmpty { null }) } }
         JSONArray(p.getString("manual", "[]")).let { a -> for (i in 0 until a.length()) manual += a.getString(i) }
     }
     fun save() {
-        p.edit().putString("name", name).putBoolean("autoAccept", autoAccept).putString("theme", theme).putString("gist", gistToken).putBoolean("setupDone", setupDone)
+        p.edit().putString("name", name).putBoolean("autoAccept", autoAccept).putString("theme", theme).putString("gist", gistToken).putBoolean("setupDone", setupDone).putString("saveTree", saveTree)
             .putString("trusted", JSONArray(trusted.map { JSONObject().put("id", it.id).put("name", it.name).put("key", it.key).put("addr", it.addr ?: "") }).toString())
             .putString("manual", JSONArray(manual.toList()).toString()).apply()
     }
@@ -291,24 +293,22 @@ object Node {
     }
 
     private suspend fun uploadFile(r: Req, w: Res, inc: Incoming, f: InFile) {
-        val cr = ctx.contentResolver
-        val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, f.name); put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ShareNow" + inc.baseDir + (if (f.dir.isNotEmpty()) "/" + f.dir else "")); put(MediaStore.Downloads.IS_PENDING, 1)
-        }) ?: return w.json(JSONObject().put("ok", false).put("error", "저장할 수 없습니다"), 500)
+        // 저장 위치: 고른 폴더(SD · USB 포함) 또는 다운로드/ShareNow. 고른 폴더를 못 쓰면 기본 위치로 받고 SaveTo.lost
+        val o = SaveTo.create(ctx, inc.baseDir.trim('/') + (if (f.dir.isNotEmpty()) "/" + f.dir else ""), f.name, null)
+            ?: return w.json(JSONObject().put("ok", false).put("error", "저장할 수 없습니다"), 500)
         try {
-            cr.openOutputStream(uri)!!.use { out ->
-                val buf = ByteArray(128 * 1024); var last = 0L
-                while (true) { val n = r.body.read(buf); if (n < 0) break; out.write(buf, 0, n); f.got += n
-                    if (System.currentTimeMillis() - last > 250) { last = System.currentTimeMillis(); inc.progress.value = inc.files.sumOf { it.got }.toFloat() / maxOf(1L, inc.total) } }
-            }
+            val out = o.out
+            val buf = ByteArray(128 * 1024); var last = 0L
+            while (true) { val n = r.body.read(buf); if (n < 0) break; out.write(buf, 0, n); f.got += n
+                if (System.currentTimeMillis() - last > 250) { last = System.currentTimeMillis(); inc.progress.value = inc.files.sumOf { it.got }.toFloat() / maxOf(1L, inc.total) } }
             if (f.got != f.size) throw IOException("끊겼습니다")
-            cr.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
-            f.uri = uri; f.done = true
+            o.done(ctx)
+            f.uri = o.uri; f.done = true
             if (inc.files.all { it.done }) { inc.state.value = XState.Done; inc.progress.value = 1f; byToken.remove(inc.token); withContext(Dispatchers.Main) { onReceived?.invoke(inc) }
                 History.add(ctx, Hist(out = false, peer = inc.fromName, peerId = inc.fromId, title = if (inc.files.size == 1) inc.files[0].name else L("${inc.files.size}개 파일", "${inc.files.size} files"), ok = true, state = L("받음", "Received"), bytes = inc.total, uris = inc.files.mapNotNull { it.uri?.toString() })) }
             w.json(JSONObject().put("ok", true))
         } catch (e: Exception) {
-            try { cr.delete(uri, null, null) } catch (_: Exception) {}
+            o.fail(ctx)
             inc.state.value = XState.Failed; inc.error = e.message; byToken.remove(inc.token)
             if (!w.sent) w.json(JSONObject().put("ok", false).put("error", e.message ?: "error"), 500)
         }

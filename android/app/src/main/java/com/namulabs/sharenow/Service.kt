@@ -59,7 +59,7 @@ class NodeService : Service() {
             Node.onReceived = { inc ->
                 if (!MainActivity.visible) nm.notify(inc.token.hashCode() + 7, Notification.Builder(ac, "got").setSmallIcon(R.drawable.ic_stat)
                     .setContentTitle(L("${inc.fromName} 에게서 받았습니다", "Received from ${inc.fromName}"))
-                    .setContentText(L("${inc.files.size}개 · 다운로드/ShareNow", "${inc.files.size} files · Download/ShareNow")).setAutoCancel(true)
+                    .setContentText(L("${inc.files.size}개 · ", "${inc.files.size} files · ") + (if (SaveTo.lost) L("⚠ 고른 폴더를 못 써서 다운로드/ShareNow", "⚠ chosen folder unavailable, saved to Download/ShareNow") else SaveTo.label(ac))).setAutoCancel(true)
                     .setContentIntent(PendingIntent.getActivity(ac, 3, Intent(DownloadManager.ACTION_VIEW_DOWNLOADS), PendingIntent.FLAG_IMMUTABLE)).build())
             }
             Node.onText = { m, clip ->

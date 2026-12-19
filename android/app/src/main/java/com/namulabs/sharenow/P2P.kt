@@ -23,7 +23,7 @@ class P2PActivity : ComponentActivity() {
     private lateinit var web: WebView
     private var chooser: ValueCallback<Array<Uri>>? = null
     private val pick = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { l -> chooser?.onReceiveValue(l.toTypedArray()); chooser = null }
-    private val outs = HashMap<Int, Pair<Uri, OutputStream>>(); private var nextId = 1
+    private val outs = HashMap<Int, SaveTo.Out>(); private var nextId = 1
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     override fun onCreate(b: Bundle?) {
@@ -59,25 +59,20 @@ class P2PActivity : ComponentActivity() {
         if (staged.isNotEmpty()) Toast.makeText(this, L("웹 화면의 '파일 고르기'를 누르면 골라 둔 ${staged.size}개가 바로 들어갑니다", "Tap 'Choose files' on the page and your ${staged.size} picked file(s) go straight in"), Toast.LENGTH_LONG).show()
     }
     override fun onSaveInstanceState(o: Bundle) { super.onSaveInstanceState(o); web.saveState(o) }
-    override fun onDestroy() { outs.values.forEach { runCatching { it.second.close() } }; web.destroy(); super.onDestroy() }
+    override fun onDestroy() { outs.values.forEach { it.fail(this) }; web.destroy(); super.onDestroy() }
 
     /** 웹 앱이 받은 파일을 다운로드/ShareNow 에 쓰는 다리 (begin → chunk × n → end) */
     inner class Bridge {
         @JavascriptInterface fun begin(name: String, mime: String): Int {
-            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, safeName(name)); put(MediaStore.Downloads.MIME_TYPE, mime.ifEmpty { "application/octet-stream" })
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ShareNow"); put(MediaStore.Downloads.IS_PENDING, 1)
-            }) ?: return 0
-            val o = contentResolver.openOutputStream(uri) ?: return 0
-            val id = nextId++; outs[id] = uri to o; return id
+            val o = SaveTo.create(this@P2PActivity, "", safeName(name), mime) ?: return 0
+            val id = nextId++; outs[id] = o; return id
         }
-        @JavascriptInterface fun chunk(id: Int, b64: String) { outs[id]?.second?.write(android.util.Base64.decode(b64, android.util.Base64.DEFAULT)) }
+        @JavascriptInterface fun chunk(id: Int, b64: String) { outs[id]?.out?.write(android.util.Base64.decode(b64, android.util.Base64.DEFAULT)) }
         @JavascriptInterface fun end(id: Int, name: String, size: Long) {
-            val (uri, o) = outs.remove(id) ?: return
-            runCatching { o.close() }
-            contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+            val o = outs.remove(id) ?: return; val uri = o.uri
+            o.done(this@P2PActivity)
             History.add(this@P2PActivity, Hist(out = false, peer = L("인터넷 (P2P)", "Internet (P2P)"), title = name, ok = true, state = L("받음", "Received"), bytes = size, uris = listOf(uri.toString())))
-            runOnUiThread { Toast.makeText(this@P2PActivity, L("저장했습니다: 다운로드/ShareNow/$name", "Saved: Download/ShareNow/$name"), Toast.LENGTH_SHORT).show() }
+            runOnUiThread { Toast.makeText(this@P2PActivity, L("저장했습니다: ", "Saved: ") + SaveTo.label(this@P2PActivity) + "/" + name, Toast.LENGTH_SHORT).show() }
         }
     }
 }

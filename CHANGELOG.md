@@ -1,5 +1,24 @@
 # 변경 기록 · Changelog
 
+## 1.6.0 — 2026-12-19
+- **받은 파일 저장 위치 고르기**
+  - 폰: 받기 › '받은 파일 저장 위치' 에서 폴더 고르기 (SD 카드 · USB 저장소의 폴더도 됨, 권한을 계속 유지). 폴더째 보낸 것은 그 안에 같은 구조로. 고른 폴더를 못 쓰게 되면(지워짐 · USB/SD 뺌 · 권한 풀림) 다운로드/ShareNow 에 받고 화면 · 알림에 알려 줌. '기본으로' 버튼. 인터넷 P2P 로 받은 파일도 같은 곳에
+  - PC: 받기 · 기기에 '받을 때마다 저장 위치 묻기' (짝지은 기기에서 와도 받기 창에서 이번 폴더를 고름), 받기 창에 '저장 위치 바꾸기…'
+  - '보낸 기기별 폴더에 나눠 받기' 가 실험실에서 정식 설정으로 (PC · 폰, 켜 두었던 값은 그대로)
+  - 처음 실행 설정에도 저장 위치 · 기기별 폴더 · 매번 묻기를 넣음
+- 명령줄은 지금처럼 `--dir 폴더` 로 정함
+
+---
+
+## 1.6.0 — 2026-12-19
+- **Choose where received files go**
+  - Phone: Receive › 'Where received files go' lets you pick a folder (SD card and USB drive folders work too; access is kept). Whole folders arrive with the same structure inside it. If the folder can't be used anymore (deleted, USB/SD removed, access revoked), files go to Download/ShareNow and the screen and notification say so. 'Default' button. Files received over internet P2P go there too
+  - PC: Receive · Devices › 'Ask where to save every time' (even paired devices show the incoming window so you can pick the folder for that transfer), plus 'Change folder…' in the incoming window
+  - 'A folder per sending device' moves from Labs to a regular setting (PC and phone; your previous choice is kept)
+  - First-run setup now covers the save location, per-device folders and asking every time
+- The CLI keeps using `--dir folder`
+
+
 ## 1.5.2 — 2026-12-18
 - 고침 (Android): 3버튼 내비게이션을 쓰는 폰에서 처음 설정의 '건너뛰기 · 다음' 버튼이 내비게이션 바 밑에 깔려 눌리지 않던 문제. 처음 설정 화면이 이제 바 위에서 끝납니다
 

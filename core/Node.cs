@@ -67,6 +67,8 @@ public sealed class Node : IDisposable
 
     public Node(Settings s) { S = s; Disc = new Discovery(s); Upnp = new Upnp(s); }
     /// <summary>UPnP 켜기 · 끄기 (설정 저장)</summary>
+    /// <summary>받을 폴더: 저장 폴더 (보낸 기기별 폴더면 그 아래 기기 이름)</summary>
+    public string SaveDirFor(string root, string from) => S.SenderFolders ? Path.Combine(root, Net.SafeName(from ?? "device")) : root;
     public void SetUpnp(bool on) { S.Upnp = on; S.Save(); if (on) Upnp.Start(Port); else Upnp.Stop(); }
 
     public void Start()
@@ -215,10 +217,10 @@ public sealed class Node : IDisposable
             Files = files.Select(f => new InFile { Name = Net.SafeName((string)f["name"]), Dir = Net.SafeRelDir((string)f["name"]), Size = Math.Max(0, (long?)f["size"] ?? 0) }).ToList()
         };
         // 저장 위치: 실험실 '보낸 기기별 폴더'면 저장 폴더\기기 이름
-        inc.BaseDir = S.Lab("lab.senderFolders") ? Path.Combine(S.SaveDir, Net.SafeName(inc.FromName ?? "device")) : S.SaveDir;
+        inc.BaseDir = SaveDirFor(S.SaveDir, inc.FromName);
         lock (_lock) _in[inc.Token] = inc;
         InChanged?.Invoke(inc);
-        bool ok = inc.Trusted || S.AutoAccept;
+        bool ok = (inc.Trusted || S.AutoAccept) && !(S.AskSaveDir && Ask != null);   // '매번 저장 위치 묻기' 면 묻는 창에서 고름
         if (!ok && Ask != null)
         {
             var t = Ask(inc);
@@ -227,7 +229,7 @@ public sealed class Node : IDisposable
         if (!ok) { inc.State = XferState.Rejected; InChanged?.Invoke(inc); await w.Json(new JsonObject { ["ok"] = false, ["error"] = "받는 쪽에서 거절했습니다" }, 403); return; }
         try
         {
-            var dir = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(S.SaveDir)));
+            var dir = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(inc.BaseDir ?? S.SaveDir)));
             if (dir.AvailableFreeSpace < inc.Total + (64 << 20)) { inc.State = XferState.Failed; inc.Error = "받는 쪽 저장 공간이 부족합니다"; InChanged?.Invoke(inc); await w.Json(new JsonObject { ["ok"] = false, ["error"] = inc.Error }, 413); return; }
         }
         catch { }

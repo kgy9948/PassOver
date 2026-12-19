@@ -1,0 +1,81 @@
+package com.namulabs.sharenow
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
+import android.provider.MediaStore
+import java.io.OutputStream
+
+/**
+ * 받은 파일 저장 위치: 기본은 다운로드/ShareNow (MediaStore), 사용자가 고른 폴더가 있으면 그 폴더 (SAF 트리 · SD 카드 · USB 도 됨).
+ * 고른 폴더의 권한이 없어졌으면(폴더를 지움 · USB 뺌 · 권한 해제) 다운로드/ShareNow 로 받고 lost 로 알림.
+ */
+object SaveTo {
+    /** 고른 폴더를 쓸 수 없어 기본 위치로 받았음 (화면 · 알림에 한 번 알림) */
+    @Volatile var lost = false
+
+    fun tree(c: Context): Uri? = Store.saveTree?.let { Uri.parse(it) }
+    fun usable(c: Context): Boolean {
+        val t = tree(c) ?: return false
+        return c.contentResolver.persistedUriPermissions.any { it.uri == t && it.isWritePermission } && runCatching { docId(c, t) != null }.getOrDefault(false)
+    }
+    private fun docId(c: Context, t: Uri): String? = DocumentsContract.getTreeDocumentId(t).takeIf {
+        c.contentResolver.query(DocumentsContract.buildDocumentUriUsingTree(t, it), arrayOf(Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { q -> q.moveToFirst() } == true }
+
+    /** 화면에 보일 이름 */
+    fun label(c: Context): String {
+        val t = tree(c) ?: return L("다운로드/ShareNow (기본)", "Download/ShareNow (default)")
+        val id = runCatching { DocumentsContract.getTreeDocumentId(t) }.getOrNull() ?: return t.toString()
+        // "primary:Movies/Share" → 내장 저장소/Movies/Share, "1234-ABCD:Pics" → SD · USB (1234-ABCD)/Pics
+        val vol = id.substringBefore(':'); val path = id.substringAfter(':', "")
+        val v = if (vol == "primary") L("내장 저장소", "Internal storage") else L("SD · USB ($vol)", "SD · USB ($vol)")
+        return if (path.isEmpty()) v else "$v/$path"
+    }
+
+    /** 폴더 고르기 결과를 저장 (읽기 · 쓰기 권한을 계속 유지) */
+    fun choose(c: Context, t: Uri) {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { c.contentResolver.takePersistableUriPermission(t, flags) }
+        Store.saveTree?.let { old -> if (old != t.toString()) runCatching { c.contentResolver.releasePersistableUriPermission(Uri.parse(old), flags) } }
+        Store.saveTree = t.toString(); Store.save(); lost = false
+    }
+    fun reset(c: Context) {
+        Store.saveTree?.let { runCatching { c.contentResolver.releasePersistableUriPermission(Uri.parse(it), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } }
+        Store.saveTree = null; Store.save(); lost = false
+    }
+
+    class Out(val uri: Uri, val out: OutputStream, private val saf: Boolean) {
+        /** 다 받음: MediaStore 는 IS_PENDING 풀기 */
+        fun done(c: Context) { runCatching { out.close() }; if (!saf) c.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null) }
+        fun fail(c: Context) { runCatching { out.close() }; runCatching { if (saf) DocumentsContract.deleteDocument(c.contentResolver, uri) else c.contentResolver.delete(uri, null, null) } }
+    }
+
+    /** relDir: "기기/폴더/하위" (비어 있으면 바로 아래), name: 파일 이름 */
+    fun create(c: Context, relDir: String, name: String, mime: String?): Out? {
+        val cr = c.contentResolver
+        val dirs = relDir.split('/').filter { it.isNotBlank() }
+        if (tree(c) != null) {
+            if (usable(c)) try {
+                val t = tree(c)!!
+                var parent = DocumentsContract.getTreeDocumentId(t)
+                for (seg in dirs) parent = child(c, t, parent, seg) ?: DocumentsContract.getDocumentId(DocumentsContract.createDocument(cr, DocumentsContract.buildDocumentUriUsingTree(t, parent), Document.MIME_TYPE_DIR, seg)!!)
+                val u = DocumentsContract.createDocument(cr, DocumentsContract.buildDocumentUriUsingTree(t, parent), mime?.ifEmpty { null } ?: "application/octet-stream", name)!!
+                return Out(u, cr.openOutputStream(u)!!, true)
+            } catch (_: Exception) { }
+            lost = true   // 고른 폴더를 쓸 수 없음 → 기본 위치로
+        }
+        val u = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name); if (!mime.isNullOrEmpty()) put(MediaStore.Downloads.MIME_TYPE, mime)
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ShareNow" + dirs.joinToString("") { "/$it" }); put(MediaStore.Downloads.IS_PENDING, 1)
+        }) ?: return null
+        return Out(u, cr.openOutputStream(u) ?: return null, false)
+    }
+
+    private fun child(c: Context, t: Uri, parent: String, name: String): String? =
+        c.contentResolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(t, parent), arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE), null, null, null)?.use { q ->
+            while (q.moveToNext()) if (q.getString(1) == name && q.getString(2) == Document.MIME_TYPE_DIR) return@use q.getString(0); null }
+}

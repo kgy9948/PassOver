@@ -201,6 +201,7 @@ private fun SetupDialog(setTheme: (String) -> Unit) {
                             Text(L("받기", "Receiving"), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.text)
                             Sub(L("앱을 열면 받기가 켜지고, 알림 한 줄로 계속 받을 수 있습니다 (알림의 '끄기' 나 빠른 설정 타일로 끔). 받은 파일은 다운로드/ShareNow 에 저장됩니다.", "Opening the app turns receiving on, and one notification keeps it going (turn it off from the notification or the Quick Settings tile). Files are saved to Download/ShareNow."))
                             Toggle(L("모든 기기에서 묻지 않고 받기", "Accept from everyone without asking"), L("끄면 짝지은 기기만 바로 받고 나머지는 묻습니다 (권장)", "Off: only paired devices skip the question (recommended)"), auto) { auto = it }
+                            SaveCard()
                             Sub(L("짝짓기: 받기 · 기기 › 짝짓기에서 상대 기기의 PIN 을 넣으면 서로 묻지 않고 주고받습니다.", "Pairing: enter the other device's PIN under Receive › Pairing and you send without asking."))
                         }
                         2 -> {
@@ -238,7 +239,7 @@ private fun AskDialog() {
     if (inc.state.value != XState.Asking) { MainActivity.asking.value = null; return }
     fun done(y: Boolean) { inc.decision.complete(y); MainActivity.asking.value = null }
     AlertDialog(onDismissRequest = {}, title = { Text(L("${inc.fromName} 이(가) 보내려고 합니다", "${inc.fromName} wants to send")) },
-        text = { Column { inc.files.take(6).forEach { Text("• ${it.name}  ${niceSize(it.size)}", maxLines = 1, overflow = TextOverflow.Ellipsis) }; if (inc.files.size > 6) Text("… +${inc.files.size - 6}"); Spacer(Modifier.height(6.dp)); Sub(L("모두 ${niceSize(inc.total)} · 다운로드/ShareNow 에 저장", "${niceSize(inc.total)} in all · saved to Download/ShareNow")) } },
+        text = { Column { inc.files.take(6).forEach { Text("• ${it.name}  ${niceSize(it.size)}", maxLines = 1, overflow = TextOverflow.Ellipsis) }; if (inc.files.size > 6) Text("… +${inc.files.size - 6}"); Spacer(Modifier.height(6.dp)); Sub(L("모두 ${niceSize(inc.total)} · 저장: ", "${niceSize(inc.total)} in all · saved to ") + SaveTo.label(LocalContext.current)) } },
         confirmButton = { Button({ done(true) }) { Text(L("받기", "Accept")) } }, dismissButton = { TextButton({ done(false) }) { Text(L("거절", "Decline")) } })
 }
 
@@ -366,6 +367,27 @@ private fun JobRow(j: SendJob) {
     }
 }
 
+/** 받은 파일 저장 위치: 폴더 고르기(SD · USB 도) · 기본으로 · 보낸 기기별 폴더 */
+@Composable
+private fun SaveCard() {
+    val ctx = LocalContext.current; val p = LP.current
+    var tick by remember { mutableIntStateOf(0) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> if (u != null) { SaveTo.choose(ctx, u); tick++ } }
+    NowCard(L("받은 파일 저장 위치", "Where received files go"), L("SD 카드 · USB 저장소의 폴더도 고를 수 있습니다", "Folders on an SD card or USB drive work too")) {
+        key(tick, Store.saveTree) {
+            Text(SaveTo.label(ctx), color = p.text, fontWeight = FontWeight.SemiBold)
+            if (Store.saveTree != null && (SaveTo.lost || !SaveTo.usable(ctx)))
+                Text(L("⚠ 고른 폴더를 쓸 수 없어 다운로드/ShareNow 에 받고 있습니다 (폴더가 지워졌거나 USB · SD 를 뺐거나 권한이 풀림). 다시 고르세요.", "⚠ The chosen folder can't be used, so files go to Download/ShareNow (folder deleted, USB/SD removed or permission lost). Choose it again."), color = p.danger, fontSize = 13.sp)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Btn(L("폴더 고르기", "Choose folder"), Icons.Outlined.Folder, primary = true) { try { pick.launch(Store.saveTree?.let { Uri.parse(it) }) } catch (_: Exception) {} }
+            if (Store.saveTree != null) Btn(L("기본으로", "Default"), Icons.Outlined.Close) { SaveTo.reset(ctx); tick++ }
+        }
+        var per by remember { mutableStateOf(Store.lab("lab.senderFolders")) }
+        Toggle(L("보낸 기기별 폴더에 나눠 받기", "A folder per sending device"), L("저장 위치 안에 '보낸 기기 이름' 폴더를 만들어 담습니다", "Files go into a folder named after the sending device"), per) { per = it; Store.setLab("lab.senderFolders", it) }
+    }
+}
+
 /** 주고받은 기록: 다시 보내기 · 열기 · 복사 */
 @Composable
 private fun HistoryCard() {
@@ -434,6 +456,7 @@ private fun ssidOf(r: WifiManager.LocalOnlyHotspotReservation): Pair<String, Str
 @Composable
 private fun ReceivePage() {
     val ctx = LocalContext.current; val p = LP.current; val scope = rememberCoroutineScope()
+    SaveCard()
     val on = Node.running.value
     var auto by remember { mutableStateOf(Store.autoAccept) }
     NowCard(L("이 폰으로 받기", "Receive on this phone"), L("같은 Wi-Fi 의 PC · 폰 · 브라우저가 이 QR 을 찍으면 앱 없이도 이 폰으로 보낼 수 있습니다.", "Devices and browsers on this Wi-Fi can scan this QR to send here, no app needed.")) {
@@ -542,7 +565,6 @@ private fun SettingsPage(setTheme: (String) -> Unit) {
             color = if (p.dark) Color(0xFFFFC14D) else Color(0xFFB06F00), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         key(MainActivity.labsVer.intValue) {
         LabToggle("lab.speedLimit", L("🧪 보내기 속도 제한 (초당 5 MB)", "🧪 Limit send speed (5 MB/s)"), L("큰 파일을 보내는 동안에도 같은 Wi-Fi 가 느려지지 않게", "Keeps the Wi-Fi usable while big files are sent"))
-        LabToggle("lab.senderFolders", L("🧪 보낸 기기별 폴더에 받기", "🧪 Receive into a folder per device"), L("다운로드/ShareNow/보낸 기기 이름 에 나눠 담기", "Saves to Download/ShareNow/<sending device>"))
         LabToggle("lab.autoOpenLinks", L("🧪 짝지은 기기가 보낸 링크 바로 열기", "🧪 Open links from paired devices right away"), L("링크(주소 하나)만 오면 브라우저로 엽니다. 앱이 뒤에 있으면 누르면 열리는 알림", "A link on its own opens in the browser; in the background you get a tap-to-open notification"),
             L("짝지은 기기가 보낸 링크를 묻지 않고 바로 엽니다. 그 기기를 다른 사람이 쓰면 원하지 않는 페이지가 열릴 수 있습니다. 켤까요?", "Links from paired devices will open without asking. If someone else uses that device, unwanted pages may open. Turn this on?"))
         LabToggle("lab.autoRetry", L("🧪 끊기면 다시 보내기 (3번까지)", "🧪 Retry when the connection drops (up to 3 times)"), L("Wi-Fi 가 끊기면 못 간 파일부터 다시 보냅니다. 짝짓지 않은 기기는 다시 수락해야 합니다", "Resends the files that didn't arrive when Wi-Fi drops. Unpaired devices must accept again"))

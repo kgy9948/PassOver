@@ -20,13 +20,13 @@ sealed class SetupForm : Form
     int _i;
     readonly List<Func<Control>> _pages;
     // 고르는 값 (끝에서 한 번에 적용)
-    string _name, _theme, _lang, _dir; bool _auto, _startup, _sendto, _clip, _upnp;
+    string _name, _theme, _lang, _dir; bool _auto, _startup, _sendto, _clip, _upnp, _per, _askDir;
 
     SetupForm(App app)
     {
         _app = app;
         _name = S.Name; _theme = S.Theme; _lang = S.Lang; _dir = S.SaveDir; _auto = S.AutoAccept;
-        _startup = App.StartWithWindows || !S.SetupDone; _sendto = App.InSendTo || !S.SetupDone; _clip = S.ClipSync; _upnp = S.Upnp;
+        _startup = App.StartWithWindows || !S.SetupDone; _sendto = App.InSendTo || !S.SetupDone; _clip = S.ClipSync; _upnp = S.Upnp; _per = S.SenderFolders; _askDir = S.AskSaveDir;
         var p = Pal.Cur;
         Text = L("ShareNow · 처음 설정", "ShareNow · Setup"); FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen; ClientSize = new Size(620, 520); BackColor = p.Surface; ForeColor = p.Text; Font = Pal.Body; ShowInTaskbar = true;
@@ -99,6 +99,10 @@ sealed class SetupForm : Form
         var pick = new FlatButton(L("바꾸기…", "Change…"), FlatButton.Kind.Normal, Ui.GFolder);
         pick.Click += (_, _) => { using var d = new FolderBrowserDialog { SelectedPath = _dir }; if (d.ShowDialog(this) == DialogResult.OK) { _dir = d.SelectedPath; dir.Text = _dir; } };
         c.Controls.Add(new Row(dir, pick));
+        var per = new Switch(L("보낸 기기별 폴더에 나눠 받기", "A folder per sending device"), L("저장 폴더 안에 '보낸 기기 이름' 폴더를 만들어 담습니다", "Files go into a folder named after the sender")) { Checked = _per };
+        per.CheckedChanged += (_, _) => _per = per.Checked; c.Controls.Add(per);
+        var ask = new Switch(L("받을 때마다 저장 위치 묻기", "Ask where to save every time"), L("받기 창에서 이번에 저장할 폴더를 고릅니다", "Pick the folder for each transfer in the incoming window")) { Checked = _askDir };
+        ask.CheckedChanged += (_, _) => _askDir = ask.Checked; c.Controls.Add(ask);
         c.Controls.Add(Field(L("받는 방식", "Who can send without asking")));
         var mode = Combo(_auto ? 1 : 0, L("짝지은 기기는 바로, 나머지는 묻기 (권장)", "Paired devices go straight in, others are asked (recommended)"), L("모든 기기에서 묻지 않고 받기 (주의)", "Accept from everyone without asking (careful)"));
         mode.SelectedIndexChanged += (_, _) => _auto = mode.SelectedIndex == 1; c.Controls.Add(mode);
@@ -149,7 +153,7 @@ sealed class SetupForm : Form
     void Apply()
     {
         if (_name.Length > 0) S.Name = _name;
-        S.SaveDir = _dir; S.AutoAccept = _auto; S.ClipSync = _clip;
+        S.SaveDir = _dir; S.AutoAccept = _auto; S.ClipSync = _clip; S.AskSaveDir = _askDir; S.SenderFolders = _per;
         bool themeChanged = S.Theme != _theme, langChanged = S.Lang != _lang;
         S.Theme = _theme; S.Lang = _lang; S.SetupDone = true; S.Save();
         try { App.StartWithWindows = _startup; } catch { }

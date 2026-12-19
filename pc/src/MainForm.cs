@@ -321,6 +321,10 @@ public sealed partial class MainForm : Form
         _dir = c.Add(Ui.Sub(S.SaveDir));
         c.Add(new Row(Btn(L("바꾸기…", "Change…"), (_, _) => { using var d = new FolderBrowserDialog { SelectedPath = S.SaveDir }; if (d.ShowDialog(this) == DialogResult.OK) { S.SaveDir = d.SelectedPath; S.Save(); _dir.Text = S.SaveDir; } }, glyph: Ui.GFolder),
             Btn(L("열기", "Open"), (_, _) => App.OpenFolder(S.SaveDir), glyph: Ui.GOpen)));
+        var per = c.Add(new Switch(L("보낸 기기별 폴더에 나눠 받기", "A folder per sending device"), L("저장 폴더 안에 '보낸 기기 이름' 폴더를 만들어 담습니다", "Files go into a folder named after the sending device, inside the save folder")));
+        per.Checked = S.SenderFolders; per.CheckedChanged += (_, _) => S.SenderFolders = per.Checked;
+        var ask = c.Add(new Switch(L("받을 때마다 저장 위치 묻기", "Ask where to save every time"), L("짝지은 기기에서 와도 받기 창을 띄워 이번에 저장할 폴더를 고릅니다", "Shows the incoming window even for paired devices, so you can pick the folder for this transfer")));
+        ask.Checked = S.AskSaveDir; ask.CheckedChanged += (_, _) => { S.AskSaveDir = ask.Checked; S.Save(); };
         var auto = c.Add(new Switch(L("모든 기기에서 묻지 않고 받기", "Accept from every device without asking"), L("끄면 짝지은 기기만 바로 받고, 나머지는 받을지 묻습니다 (권장)", "When off, paired devices are accepted right away and others are asked first (recommended)")));
         auto.Checked = S.AutoAccept;
         auto.CheckedChanged += (_, _) => { S.AutoAccept = auto.Checked; S.Save(); };
