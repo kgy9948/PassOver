@@ -10,6 +10,8 @@ public sealed class Settings
     public const int DefaultPort = 47290;
     public string Id = Guid.NewGuid().ToString("N")[..12];
     public string Name = Environment.MachineName;
+    /// <summary>앱을 켤 때 부팅 애니메이션을 보지 않음 (PC 창)</summary>
+    public bool NoBootAnim;
     public int Port = DefaultPort;
     public string SaveDir = DefaultSaveDir();
     /// <summary>모르는 기기 · 브라우저에서 오는 파일도 묻지 않고 받기</summary>
@@ -75,7 +77,7 @@ public sealed class Settings
                 s.Name = (string)o["name"] ?? s.Name;
                 s.Port = (int?)o["port"] ?? s.Port;
                 s.SaveDir = (string)o["saveDir"] ?? s.SaveDir;
-                s.AutoAccept = (bool?)o["autoAccept"] ?? false;
+                s.AutoAccept = (bool?)o["autoAccept"] ?? false; s.NoBootAnim = (bool?)o["noBootAnim"] ?? false;
                 s.Trusted = (o["trusted"] as JsonArray)?.OfType<JsonObject>().Select(x => new TrustedPeer((string)x["id"], (string)x["name"], (string)x["key"], (string)x["addr"]))
                     .Where(x => x.Id != null && x.Key != null).ToList() ?? new();
                 s.ManualPeers = (o["manualPeers"] as JsonArray)?.Select(x => (string)x).Where(x => x != null).ToList() ?? new();
@@ -101,7 +103,7 @@ public sealed class Settings
             Directory.CreateDirectory(Dir);
             var o = new JsonObject
             {
-                ["id"] = Id, ["name"] = Name, ["port"] = Port, ["saveDir"] = SaveDir, ["autoAccept"] = AutoAccept,
+                ["id"] = Id, ["name"] = Name, ["port"] = Port, ["saveDir"] = SaveDir, ["autoAccept"] = AutoAccept, ["noBootAnim"] = NoBootAnim,
                 ["trusted"] = new JsonArray(Trusted.Select(x => (JsonNode)new JsonObject { ["id"] = x.Id, ["name"] = x.Name, ["key"] = x.Key, ["addr"] = x.Addr }).ToArray()),
                 ["manualPeers"] = new JsonArray(ManualPeers.Select(x => (JsonNode)x).ToArray()),
                 ["clipSync"] = ClipSync, ["upnp"] = Upnp, ["upnpPort"] = UpnpPort, ["setupDone"] = SetupDone, ["askSaveDir"] = AskSaveDir,

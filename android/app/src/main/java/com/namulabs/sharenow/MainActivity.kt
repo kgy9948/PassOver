@@ -110,6 +110,7 @@ class MainActivity : ComponentActivity() {
                 else lightColorScheme(primary = p.accent, onPrimary = Color.White, background = p.window, surface = p.window, onSurface = p.text, onBackground = p.text, surfaceVariant = p.surface2, outline = p.border, secondaryContainer = p.selBg)
             CompositionLocalProvider(LP provides p) { MaterialTheme(scheme) { App { theme = it; Store.theme = it; Store.save() } } }
         }
+        NowBoot.play(this, b, when (Store.theme) { "dark" -> true; "light" -> false; else -> NowBoot.systemDark(this) })
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (directShare(i)) moveTaskToBack(true) else handleShare(i) }
 
@@ -558,6 +559,8 @@ private fun SettingsPage(setTheme: (String) -> Unit) {
     val ctx = LocalContext.current; val p = LP.current
     NowCard(L("테마", "Theme")) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("auto" to L("자동", "Auto"), "light" to L("심플 라이트", "Simple light"), "dark" to L("심플 다크", "Simple dark")).forEach { (k, n) -> FilterChip(Store.theme == k, { setTheme(k) }, { Text(n) }) } }
+        var boot by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(NowBoot.wanted(ctx)) }
+        Toggle(L("앱을 켤 때 부팅 애니메이션 보기", "Play the startup animation when the app opens"), null, boot) { boot = it; NowBoot.setWanted(ctx, it) }
         Btn(L("처음 설정 다시 하기", "Run setup again"), Icons.Outlined.Refresh) { Store.setupDone = false }
     }
     NowCard(L("실험실", "Labs"), L("시험 중인 기능 · 모두 기본은 꺼져 있습니다", "Features being tried out · all off by default")) {

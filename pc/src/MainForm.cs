@@ -48,6 +48,8 @@ public sealed partial class MainForm : Form
         AddPage("labs", Ui.GLab, L("실험실", "Labs"), BuildLabs);
         AddPage("about", Ui.GInfo, L("정보", "About"), BuildAbout);
         ShowPage("home");
+        NowBoot.Load = () => !S.NoBootAnim; NowBoot.Save = v => { S.NoBootAnim = !v; S.Save(); }; NowBoot.Quiet = () => !ShowInTaskbar;
+        Shown += (_, _) => NowBoot.Play(this);
 
         _app.Changed += MarkDirty;
         FormClosed += (_, _) => _app.Changed -= MarkDirty;

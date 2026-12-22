@@ -105,6 +105,11 @@ public sealed partial class MainForm
         light.Click += (_, _) => Set("light");
         dark.Click += (_, _) => Set("dark");
 
+        var bc = Card(page, L("시작 화면", "Startup"), null);
+        var boot = bc.Add(new Switch(L("부팅 애니메이션", "Startup animation"), L("앱을 켤 때 부팅 애니메이션 보기", "Plays when the app opens")));
+        boot.Checked = NowBoot.Wanted;
+        boot.CheckedChanged += (_, _) => NowBoot.Wanted = boot.Checked;
+
         var lc = Card(page, L("언어 · Language", "Language"), L("창 · 알림 영역 메뉴 · 알림의 언어", "Language of the window, tray menu and notifications"));
         var lang = Ui.Input(new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 });
         lang.Items.AddRange(new object[] { L("자동 (Windows 언어)", "Auto (Windows language)"), "한국어", "English" });
