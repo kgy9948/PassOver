@@ -12,7 +12,7 @@
     <RootNamespace>ShareNow.App</RootNamespace>
     <Product>ShareNow</Product>
     <AssemblyTitle>ShareNow</AssemblyTitle>
-    <Version>1.8.0</Version>
+    <Version>1.9.0</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
