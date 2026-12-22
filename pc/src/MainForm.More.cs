@@ -184,13 +184,12 @@ public sealed partial class MainForm
         };
     }
 
-    Label _upd;
     void BuildAbout(FlowLayoutPanel page)
     {
         var v = Card(page, L("업데이트", "Updates"));
         v.Add(Ui.Text(L("지금 버전 ", "Version ") + Program.Version, Pal.Bold));
-        _upd = v.Add(Ui.Sub(L("GitHub 의 최신 릴리스와 비교합니다.", "Compares with the latest release on GitHub.")));
-        v.Add(new Row(Btn(L("업데이트 확인", "Check for updates"), async (_, _) => await CheckUpdate(), glyph: Ui.GSync),
+        v.Add(Ui.Sub(L("새 버전을 ShareNow 안에서 바로 받아 설치합니다.", "Download and install new versions right inside ShareNow.")));
+        v.Add(new Row(Btn(L("업데이트 확인", "Check for updates"), (_, _) => CheckUpdate(), glyph: Ui.GSync),
             Btn(L("처음 설정 다시 하기", "Run setup again"), (_, _) => SetupForm.Run(_app, this), glyph: Ui.GSync)));
         var a = Card(page, "ShareNow", L("어디서나 · 어떤 기기에서나 보내고 받기. MIT 라이선스 · AI(Claude Code)로 만들었습니다.", "Send and receive anywhere, on any device. MIT license · made with AI (Claude Code)."));
         a.Add(new Row(Btn(L("웹사이트", "Website"), (_, _) => App.OpenUrl("https://kgy9948.github.io/ShareNow/"), glyph: Ui.GGlobe),
@@ -205,23 +204,12 @@ public sealed partial class MainForm
             Btn(L("이메일", "Email"), (_, _) => NamuLabs.SupportCore.OpenEmail()), Btn("X", (_, _) => NamuLabs.SupportCore.OpenX()), Btn(L("후원", "Donate"), (_, _) => NamuLabs.SupportCore.OpenDonate())));
     }
 
-    async Task CheckUpdate()
+    /// <summary>업데이트 창: 확인 → 달라진 점 → 받기 → 설치 → 다시 열기 (앱 안에서)</summary>
+    void CheckUpdate() => NamuLabs.UpdateCore.Show(this, new NamuLabs.UpdateInfo
     {
-        _upd.Text = L("확인하는 중…", "Checking…");
-        try
-        {
-            using var h = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-            h.DefaultRequestHeaders.UserAgent.ParseAdd("ShareNow/" + Program.Version);
-            var j = await SiteReleases.Latest(h, "ShareNow")   // 사이트 releases.json 먼저 (GitHub 한도에 덜 걸림)
-                    ?? System.Text.Json.Nodes.JsonNode.Parse(await h.GetStringAsync("https://api.github.com/repos/kgy9948/ShareNow/releases/latest"));
-            string tag = ((string)j["tag_name"] ?? "").TrimStart('v');
-            if (Version.TryParse(tag, out var nv) && nv > Version.Parse(Program.Version))
-            {
-                _upd.Text = L($"새 버전 {tag} 이 있습니다. 다운로드 페이지를 엽니다.", $"Version {tag} is out. Opening the download page.");
-                App.OpenUrl((string)j["html_url"]);
-            }
-            else _upd.Text = L("최신 버전입니다 ✓", "You're up to date ✓");
-        }
-        catch (Exception ex) { _upd.Text = L("확인하지 못했습니다: ", "Could not check: ") + ex.Message; }
-    }
+        App = "ShareNow", Version = Program.Version, Portable = File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.txt")), English = I18n.En, Dark = P.Dark, Accent = P.Accent, Font = Pal.Body,
+        Note = L("설치하는 동안 이 PC 는 파일을 받을 수 없고, 만들어 둔 QR · 링크는 끝납니다. 받은 파일과 기억한 기기는 그대로입니다.", "While it installs, this PC cannot receive files, and QR codes and links you made stop working. Received files and remembered devices are kept."),
+        Block = () => _app.Busy ? L("파일을 주고받는 중입니다. 전송이 끝난 뒤 업데이트하세요.", "A transfer is running. Update after it finishes.") : null,
+        Quit = _app.Shutdown
+    });
 }

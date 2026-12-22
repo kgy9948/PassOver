@@ -1,5 +1,15 @@
 # 변경 기록 · Changelog
 
+## 1.8.0 (2026-12-22) — 앱 안에서 업데이트 · 깜빡임 고침 · In-app updates, flicker fixes
+- **업데이트를 ShareNow 안에서 끝냅니다**: 새 업데이트 창에서 달라진 점을 보고 '지금 업데이트' 를 누르면 받기 · 설치 · 다시 열기까지 합니다. 브라우저를 열지 않습니다. 파일을 주고받는 중에는 업데이트를 시작하지 않습니다
+- **페이지를 바꿀 때 깜빡이던 것 고침**: 예전에는 덜 그려진 화면이 최대 0.1초 동안 조각조각 보였습니다. 이제 다 그린 뒤 한 번에 바뀝니다
+- **알림 영역 아이콘이 없어졌다 생기지 않음**: 탐색기가 다시 시작되거나 화면 배율이 바뀌어도 아이콘을 다시 넣고 (관리자 권한으로 켠 경우 포함), 끝낼 때 남는 유령 아이콘을 지웁니다
+
+---
+- **Updates finish inside ShareNow**: the new update window shows what changed, then downloads, installs and reopens the app. No browser; it will not start while a transfer is running
+- **No more flicker when switching pages**: half-drawn pages used to show for up to 0.1 s; the new page now appears all at once
+- **The notification area icon stays**: it is put back when Explorer restarts or the scale changes (also when running as administrator), and no ghost icon is left after exit
+
 ## 1.7.0 — 2026-12-19
 - **작은 파일이 많을 때 훨씬 빠르게**: 작은 파일(8 MB 미만)을 파일마다 따로 보내지 않고, 최대 1000개 · 64 MB 씩 요청 하나에 이어 붙여 보냅니다. 같은 PC 안에서 4 KB 파일 2000개가 13.9초 → 2.2초, PC → 폰(에뮬레이터)은 52초 → 22초
   - 폰은 1 MB 미만 파일을 저장할 때 '받는 중' 표시 단계를 건너뛰어 파일마다 저장소 왕복을 하나 줄임

@@ -51,8 +51,9 @@ public sealed class App : ApplicationContext
             try { Node.Start(); } catch (Exception ex) { MessageBox.Show(L("받기 서버를 열지 못했습니다: ", "Could not open the receiver: ") + ex.Message, "ShareNow"); }
         }
 
-        _tray = new NotifyIcon { Text = "ShareNow", Visible = !_shot };
+        _tray = new NotifyIcon { Text = "ShareNow", Visible = false }; NoFlicker.KeepTrayIcon(_tray);
         try { _tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { _tray.Icon = SystemIcons.Application; }
+        _tray.Visible = !_shot;   // 아이콘 그림을 정한 뒤에 띄움
         BuildTrayMenu();
         _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowMain(); };
         _tray.BalloonTipClicked += (_, _) => _balloonClick?.Invoke();
