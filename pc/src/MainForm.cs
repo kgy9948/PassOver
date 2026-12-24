@@ -17,13 +17,13 @@ public sealed partial class MainForm : Form
     readonly List<(string key, NavItem nav, FlowLayoutPanel page)> _pages = new();
     public string Current { get; private set; } = "home";
     bool _dirty = true;
-    const string WebUrl = "https://kgy9948.github.io/ShareNow/app/";
+    const string WebUrl = "https://kgy9948.github.io/PassOver/app/";
 
     public MainForm(App app)
     {
         _app = app;
         NoFlicker.CloakUntilPainted(this);
-        Text = "ShareNow"; Font = Pal.Body;
+        Text = "PassOver"; Font = Pal.Body;
         ClientSize = new Size(1020, 720); MinimumSize = new Size(880, 600);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = P.Window; ForeColor = P.Text;
@@ -68,7 +68,7 @@ public sealed partial class MainForm : Form
         nav.Click += (_, _) => ShowPage(key);
         _nav.Controls.Add(nav);
         var page = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(28, 22, 28, 12), BackColor = P.Window, Visible = false };
-        page.Controls.Add(Ui.Text(key == "home" ? "ShareNow" : title, Pal.Huge, P.Text, new Padding(0, 0, 0, 2)));
+        page.Controls.Add(Ui.Text(key == "home" ? "PassOver" : title, Pal.Huge, P.Text, new Padding(0, 0, 0, 2)));
         page.Controls.Add(Ui.Sub(PageSub(key), new Padding(2, 0, 0, 14)));
         build(page);
         page.Resize += (_, _) => FitPage(page);
@@ -214,7 +214,7 @@ public sealed partial class MainForm : Form
         hs.Dropped += f => { _app.Stage(f); HotspotSend(_app.Staged.ToList()); };
         _targets.Controls.AddRange(new Control[] { qr, hs, web, bt });
         if (peers.Count == 0)
-            _targets.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(600, 0), ForeColor = P.SubText, Margin = new Padding(0, 10, 0, 4), Text = L("주변에 ShareNow 기기가 아직 없습니다. 상대 기기에서 ShareNow 를 켜거나(폰 · PC · Linux), 앱이 없으면 'QR · 링크'를 쓰세요. 다른 망(Tailscale)이면 '받기 · 기기'에서 주소를 추가합니다.", "No ShareNow devices nearby yet. Open ShareNow on the other device (phone, PC or Linux), or use 'QR · Link' if it has no app. For other networks (Tailscale), add the address under 'Receive · Devices'.") });
+            _targets.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(600, 0), ForeColor = P.SubText, Margin = new Padding(0, 10, 0, 4), Text = L("주변에 PassOver 기기가 아직 없습니다. 상대 기기에서 PassOver 를 켜거나(폰 · PC · Linux), 앱이 없으면 'QR · 링크'를 쓰세요. 다른 망(Tailscale)이면 '받기 · 기기'에서 주소를 추가합니다.", "No PassOver devices nearby yet. Open PassOver on the other device (phone, PC or Linux), or use 'QR · Link' if it has no app. For other networks (Tailscale), add the address under 'Receive · Devices'.") });
         _targets.ResumeLayout();
 
         _history.SuspendLayout();
@@ -281,7 +281,7 @@ public sealed partial class MainForm : Form
     List<Peer> PickPeers(List<Peer> peers)
     {
         var p = Pal.Cur;
-        using var f = new Form { Text = L("ShareNow · 여러 기기로 보내기", "ShareNow · Send to several devices"), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent,
+        using var f = new Form { Text = L("PassOver · 여러 기기로 보내기", "PassOver · Send to several devices"), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent,
             BackColor = p.Surface, ForeColor = p.Text, Font = Pal.Body, Padding = new Padding(18), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ShowInTaskbar = false };
         f.HandleCreated += (_, _) => Pal.DarkTitle(f.Handle, p.Dark);
         var body = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, BackColor = p.Surface, Dock = DockStyle.Fill };
@@ -333,7 +333,7 @@ public sealed partial class MainForm : Form
         var startup = c.Add(new Switch(L("Windows 시작할 때 트레이로 켜기", "Start in the tray when Windows starts"), L("켜 두어야 다른 기기에서 언제든 보낼 수 있습니다", "Keep it running so other devices can send anytime")));
         startup.Checked = App.StartWithWindows;
         startup.CheckedChanged += (_, _) => App.StartWithWindows = startup.Checked;
-        var sendto = c.Add(new Switch(L("탐색기 오른쪽 클릭 › 보내기 › ShareNow", "Explorer right-click › Send to › ShareNow"), L("파일을 고르고 바로 ShareNow 로 넘깁니다", "Pick files and hand them straight to ShareNow")));
+        var sendto = c.Add(new Switch(L("탐색기 오른쪽 클릭 › 보내기 › PassOver", "Explorer right-click › Send to › PassOver"), L("파일을 고르고 바로 PassOver 로 넘깁니다", "Pick files and hand them straight to PassOver")));
         sendto.Checked = App.InSendTo;
         sendto.CheckedChanged += (_, _) => { App.InSendTo = sendto.Checked; _app.SyncSendToDevices(); };
 
@@ -353,15 +353,15 @@ public sealed partial class MainForm : Form
         _manual = m.Add(List());
 
         var u = Card(page, L("인터넷에서도 받기 (UPnP)", "Receive from the internet (UPnP)"), L("공유기에 받기 포트를 자동으로 열어, 짝지은 기기가 같은 Wi-Fi 가 아니어도 (LTE · 밖) 이 PC 로 보낼 수 있게 합니다. 짝지은 기기는 같은 Wi-Fi → Tailscale · VPN → 인터넷 순으로 알아서 길을 찾습니다. 공유기 설정에서 UPnP 가 켜져 있어야 합니다.", "Opens the receive port on your router automatically, so paired devices can send to this PC even when they're not on the same Wi-Fi (mobile data, away). Paired devices find the way themselves: same Wi-Fi → Tailscale · VPN → internet. UPnP has to be on in the router's settings."));
-        var up = u.Add(new Switch(L("UPnP 로 포트 자동 열기", "Open the port with UPnP"), L("기본 꺼짐 · 끄거나 ShareNow 를 끝내거나 제거하면 닫습니다", "Off by default · closed when turned off, when ShareNow quits and on uninstall")));
+        var up = u.Add(new Switch(L("UPnP 로 포트 자동 열기", "Open the port with UPnP"), L("기본 꺼짐 · 끄거나 PassOver 를 끝내거나 제거하면 닫습니다", "Off by default · closed when turned off, when PassOver quits and on uninstall")));
         up.Checked = S.Upnp;
         up.CheckedChanged += (_, _) =>
         {
             if (up.Checked == S.Upnp) return;
             if (up.Checked && !LabWarnForm.Ask(this, L("UPnP 로 포트 자동 열기", "Open the port with UPnP"),
-                L($"• 공유기에 'ShareNow' 포트 넘기기를 만듭니다: 바깥 TCP {S.Port} → 이 PC 의 {S.Port} (UPnP IGD · AddPortMapping, 1시간마다 갱신).\n• 이 PC 의 바깥 주소를 짝지은 기기에 알려 줍니다.", $"• Adds a 'ShareNow' port forward on the router: outside TCP {S.Port} → this PC's {S.Port} (UPnP IGD · AddPortMapping, renewed hourly).\n• Tells paired devices this PC's outside address."),
+                L($"• 공유기에 'PassOver' 포트 넘기기를 만듭니다: 바깥 TCP {S.Port} → 이 PC 의 {S.Port} (UPnP IGD · AddPortMapping, 1시간마다 갱신).\n• 이 PC 의 바깥 주소를 짝지은 기기에 알려 줍니다.", $"• Adds a 'PassOver' port forward on the router: outside TCP {S.Port} → this PC's {S.Port} (UPnP IGD · AddPortMapping, renewed hourly).\n• Tells paired devices this PC's outside address."),
                 L("• 인터넷의 누구나 이 PC 의 받기 창구에 닿을 수 있습니다. 모르는 기기 · 브라우저가 보내면 여전히 받을지 묻지만, '모든 기기에서 묻지 않고 받기' 를 켰다면 꼭 끄세요.\n• 인터넷 구간은 암호화되지 않습니다. 민감한 파일은 Tailscale 같은 VPN 을 쓰세요.\n• 통신사 공유 주소(CGNAT)인 집 · 회사 망에서는 열어도 닿지 않습니다.", "• Anyone on the internet can reach this PC's receiver. Unknown devices and browsers are still asked first, but turn off 'Accept from every device without asking' if it's on.\n• The internet leg is not encrypted. Use a VPN like Tailscale for sensitive files.\n• Behind a carrier-shared address (CGNAT) it won't be reachable even when open."),
-                L("이 스위치를 끄면 공유기에서 바로 닫습니다. ShareNow 를 끝내거나 제거할 때도 닫습니다. 남아 있으면 공유기 관리 화면의 UPnP 목록에서 'ShareNow' 를 지우세요.", "Turn this switch off and the router closes it right away; quitting or uninstalling ShareNow closes it too. If one remains, delete 'ShareNow' from the router's UPnP list.")))
+                L("이 스위치를 끄면 공유기에서 바로 닫습니다. PassOver 를 끝내거나 제거할 때도 닫습니다. 남아 있으면 공유기 관리 화면의 UPnP 목록에서 'PassOver' 를 지우세요.", "Turn this switch off and the router closes it right away; quitting or uninstalling PassOver closes it too. If one remains, delete 'PassOver' from the router's UPnP list.")))
             { up.Checked = false; return; }
             _app.Node.SetUpnp(up.Checked); MarkDirty();
         };
@@ -434,7 +434,7 @@ public sealed partial class MainForm : Form
         if (!Hotspot.Ours && !LabWarnForm.Ask(this, L("Wi-Fi 없이 보내기 (모바일 핫스팟)", "Send without Wi-Fi (Mobile Hotspot)"),
                 L("• Windows '모바일 핫스팟' 을 켭니다 (설정 › 네트워크 › 모바일 핫스팟 과 같음). 이름 · 암호는 Windows 설정에 있는 그대로 씁니다.\n• 받는 기기가 Wi-Fi QR 로 붙으면 이 PC 의 192.168.137.1 로 주고받습니다.", "• Turns on Windows 'Mobile hotspot' (same as Settings › Network › Mobile hotspot), with the name and password already set in Windows.\n• Once the other device joins by the Wi-Fi QR, files go over this PC's 192.168.137.1."),
                 L("• 이 PC 의 인터넷을 붙은 기기와 나눠 씁니다 (데이터 요금제 유선 · 테더링이면 요금이 들 수 있음).\n• 핫스팟을 켜는 동안 이 PC 의 Wi-Fi 가 잠깐 끊길 수 있습니다.", "• This PC's internet is shared with devices that join (watch out on metered connections).\n• This PC's Wi-Fi may drop for a moment while the hotspot starts."),
-                L("이 창을 닫으면 ShareNow 가 켠 핫스팟은 꺼집니다. 원래 켜져 있던 핫스팟은 그대로 둡니다.", "Closing the window turns off the hotspot ShareNow started; a hotspot that was already on stays on.")))
+                L("이 창을 닫으면 PassOver 가 켠 핫스팟은 꺼집니다. 원래 켜져 있던 핫스팟은 그대로 둡니다.", "Closing the window turns off the hotspot PassOver started; a hotspot that was already on stays on.")))
             return;
         (string ssid, string pass) ap;
         try { ap = await Hotspot.Start(); }
@@ -448,7 +448,7 @@ public sealed partial class MainForm : Form
         string url = $"http://{Hotspot.Ip}:{_app.Node.Port}{path}";
         static string Esc(string v) => (v ?? "").Replace("\\", "\\\\").Replace(";", "\\;").Replace(",", "\\,").Replace(":", "\\:").Replace("\"", "\\\"");
         var p = Pal.Cur;
-        using var f = new Form { Text = L("ShareNow · Wi-Fi 없이 보내기", "ShareNow · Send without Wi-Fi"), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent,
+        using var f = new Form { Text = L("PassOver · Wi-Fi 없이 보내기", "PassOver · Send without Wi-Fi"), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent,
             BackColor = p.Surface, ForeColor = p.Text, Font = Pal.Body, Padding = new Padding(18), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ShowInTaskbar = false };
         f.HandleCreated += (_, _) => Pal.DarkTitle(f.Handle, p.Dark);
         var body = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, BackColor = p.Surface, Dock = DockStyle.Fill };
@@ -527,7 +527,7 @@ public sealed partial class MainForm : Form
             _clipTargets.Controls.Add(Btn(p.Name, async (_, _) =>
             {
                 string t = ""; try { t = Clipboard.GetText(); } catch { }
-                if (t.Length == 0) { _app.Notify("ShareNow", L("클립보드에 글이 없습니다", "The clipboard has no text")); return; }
+                if (t.Length == 0) { _app.Notify("PassOver", L("클립보드에 글이 없습니다", "The clipboard has no text")); return; }
                 try { await Client.SendText(S, p.BaseUrl, p.Id, t, S.Trusted.Any(x => x.Id == p.Id)); _app.Notify(L("보냈습니다", "Sent"), p.Name); }
                 catch (Exception ex) { _app.Notify(L("보내지 못했습니다", "Could not send"), ex.Message); }
             }, glyph: Ui.GSend));
@@ -550,7 +550,7 @@ public sealed partial class MainForm : Form
     void RefreshAll()
     {
         int peers = _app.Node.Disc.Peers.Count;
-        _sideStatus.Text = $"● {S.Name}\n" + L($"받는 중 · 주변 기기 {peers}대", $"Receiving · {peers} nearby") + $"\n{_app.Node.MainUrl().Replace("http://", "")}";
+        _sideStatus.Text = $"● {S.Name}\n" + (_app.Node.Receiving ? L($"받는 중 · 주변 기기 {peers}대", $"Receiving · {peers} nearby") : L($"받기 꺼짐 · 주변 기기 {peers}대", $"Not receiving · {peers} nearby")) + $"\n{_app.Node.MainUrl().Replace("http://", "")}";
         switch (Current)
         {
             case "home": RefreshHome(); break;

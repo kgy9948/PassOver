@@ -34,6 +34,8 @@ public sealed class Settings
     public string GistToken = "";
     public string Theme = "auto";
     public string Lang = "auto";
+    /// <summary>업데이트한 뒤 다시 켜기 (PC 앱)</summary>
+    public bool Relaunch = true;
     /// <summary>실험실 (Labs): "lab.이름" → 켬. 모두 기본 꺼짐</summary>
     public Dictionary<string, bool> Labs = new();
     public bool Lab(string key) => Labs.TryGetValue(key, out var v) && v;
@@ -42,8 +44,15 @@ public sealed class Settings
     /// <summary>설정 폴더: SHARENOW_HOME › 포터블(exe 옆 portable.txt → exe 옆 data) › %APPDATA%\ShareNow · ~/.config/sharenow</summary>
     public static string Dir => Environment.GetEnvironmentVariable("SHARENOW_HOME") is { Length: > 0 } h ? h
         : File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.txt")) ? Path.Combine(AppContext.BaseDirectory, "data")
-        : OperatingSystem.IsWindows() ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ShareNow")
-        : Path.Combine(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } x ? x : Path.Combine(Home, ".config"), "sharenow");
+        : _dir ??= FindDir();
+    static string _dir;
+    /// <summary>이름이 바뀌기 전(ShareNow) 설정을 이어받음. Windows 는 새 폴더로 옮기고, Linux · macOS 는 쓰던 폴더가 있으면 그대로 씀</summary>
+    static string FindDir()
+    {
+        if (OperatingSystem.IsWindows()) { string a = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData); return NowKit.TakeOver.Folder(Path.Combine(a, "ShareNow"), Path.Combine(a, "PassOver")); }
+        string c = Path.Combine(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } x ? x : Path.Combine(Home, ".config"), "passover"), old = Path.Combine(Path.GetDirectoryName(c), "sharenow");
+        return !Directory.Exists(c) && Directory.Exists(old) ? old : c;
+    }
     static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     static string FilePath => Path.Combine(Dir, "settings.json");
 
@@ -63,7 +72,8 @@ public sealed class Settings
             }
             catch { }
         }
-        return Path.Combine(dl, "ShareNow");
+        string old = Path.Combine(dl, "ShareNow");
+        return Directory.Exists(old) && !Directory.Exists(Path.Combine(dl, "PassOver")) ? old : Path.Combine(dl, "PassOver");
     }
 
     public static Settings Load()
@@ -86,7 +96,7 @@ public sealed class Settings
                 s.Upnp = (bool?)o["upnp"] ?? false; s.UpnpPort = (int?)o["upnpPort"] ?? 0; s.SetupDone = (bool?)o["setupDone"] ?? false; s.AskSaveDir = (bool?)o["askSaveDir"] ?? false;
                 s.GistToken = Secret.Unprotect((string)o["gistToken"] ?? "");
                 s.Theme = (string)o["theme"] ?? "auto";
-                s.Lang = (string)o["lang"] ?? "auto";
+                s.Lang = (string)o["lang"] ?? "auto"; s.Relaunch = (bool?)o["update.relaunch"] ?? true;
                 if (o["labs"] is JsonObject lo) foreach (var kv in lo) if (kv.Key.StartsWith("lab.") && kv.Value is JsonValue jv && jv.TryGetValue<bool>(out var b) && b) s.Labs[kv.Key] = true;
                 return s;
             }
@@ -106,7 +116,7 @@ public sealed class Settings
                 ["id"] = Id, ["name"] = Name, ["port"] = Port, ["saveDir"] = SaveDir, ["autoAccept"] = AutoAccept, ["noBootAnim"] = NoBootAnim,
                 ["trusted"] = new JsonArray(Trusted.Select(x => (JsonNode)new JsonObject { ["id"] = x.Id, ["name"] = x.Name, ["key"] = x.Key, ["addr"] = x.Addr }).ToArray()),
                 ["manualPeers"] = new JsonArray(ManualPeers.Select(x => (JsonNode)x).ToArray()),
-                ["clipSync"] = ClipSync, ["upnp"] = Upnp, ["upnpPort"] = UpnpPort, ["setupDone"] = SetupDone, ["askSaveDir"] = AskSaveDir,
+                ["clipSync"] = ClipSync, ["update.relaunch"] = Relaunch, ["upnp"] = Upnp, ["upnpPort"] = UpnpPort, ["setupDone"] = SetupDone, ["askSaveDir"] = AskSaveDir,
                 ["peerAddrs"] = new JsonObject(PeerAddrs.Select(x => KeyValuePair.Create(x.Key, (JsonNode)new JsonArray(x.Value.Select(v => (JsonNode)v).ToArray())))), ["gistToken"] = Secret.Protect(GistToken), ["theme"] = Theme, ["lang"] = Lang,
                 ["labs"] = new JsonObject(Labs.Where(x => x.Value).Select(x => KeyValuePair.Create(x.Key, (JsonNode)true)))
             };
@@ -155,7 +165,7 @@ static class Dpapi
         try
         {
             var i = new Blob { Len = data.Length, Data = h.AddrOfPinnedObject() }; var o = new Blob();
-            bool ok = protect ? CryptProtectData(ref i, "ShareNow", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 1, ref o)
+            bool ok = protect ? CryptProtectData(ref i, "PassOver", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 1, ref o)
                               : CryptUnprotectData(ref i, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 1, ref o);
             if (!ok) throw new InvalidOperationException("DPAPI");
             var r = new byte[o.Len]; System.Runtime.InteropServices.Marshal.Copy(o.Data, r, 0, o.Len); LocalFree(o.Data); return r;

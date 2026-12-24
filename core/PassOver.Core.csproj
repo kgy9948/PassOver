@@ -1,12 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- ShareNow 공용 코어: LAN 노드(작은 HTTP 서버 + UDP 찾기) · 보내기 · 공유 링크 · 텍스트 · Gist 메모. Windows · Linux · macOS -->
+  <!-- PassOver 공용 코어: LAN 노드(작은 HTTP 서버 + UDP 찾기) · 보내기 · 공유 링크 · 텍스트 · Gist 메모. Windows · Linux · macOS -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>disable</Nullable>
-    <RootNamespace>ShareNow</RootNamespace>
+    <RootNamespace>PassOver</RootNamespace>
     <IsTrimmable>true</IsTrimmable>
-    <Version>1.9.0</Version>
+    <Version>1.10.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="web/*.html" LogicalName="web/%(Filename)%(Extension)" />

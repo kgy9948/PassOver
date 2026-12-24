@@ -44,9 +44,13 @@ public sealed class Discovery : IDisposable
         }
     }
 
+    /// <summary>받는 포트가 바뀜: 다음 알림부터 새 번호로</summary>
+    public void SetPort(int httpPort) => _port = httpPort;
+
     public void Start(int httpPort)
     {
         _port = httpPort;
+        if (MiniHttp.LocalOnly) return;
         try
         {
             _u = new UdpClient(AddressFamily.InterNetwork);
@@ -74,7 +78,7 @@ public sealed class Discovery : IDisposable
     /// <summary>지금 다시 찾기</summary>
     public void Refresh() { Announce("hi"); _ = ProbeManual(); }
 
-    byte[] Packet(string t) => Encoding.UTF8.GetBytes(new JsonObject { ["app"] = "ShareNow", ["t"] = t, ["id"] = _s.Id, ["name"] = _s.Name, ["os"] = Net.OsName, ["ver"] = Settings.Version, ["port"] = _port, ["addrs"] = Net.MyAddrs(_port) }.ToJsonString());
+    byte[] Packet(string t) => Encoding.UTF8.GetBytes(new JsonObject { ["app"] = "ShareNow" /* 옛 이름 그대로: 옛 버전을 쓰는 기기와 주고받는 이름표 */, ["t"] = t, ["id"] = _s.Id, ["name"] = _s.Name, ["os"] = Net.OsName, ["ver"] = Settings.Version, ["port"] = _port, ["addrs"] = Net.MyAddrs(_port) }.ToJsonString());
 
     /// <summary>기기가 알려 준 주소들을 저장 (짝지은 기기만 · 기기마다 8개까지). 같은 Wi-Fi 를 떠나도 이 주소들로 찾음</summary>
     void Remember(string id, JsonNode addrs)
@@ -133,7 +137,7 @@ public sealed class Discovery : IDisposable
             try { r = await _u.ReceiveAsync(_cts.Token); } catch { break; }
             try
             {
-                if (JsonNode.Parse(Encoding.UTF8.GetString(r.Buffer)) is not JsonObject o || (string)o["app"] != "ShareNow") continue;
+                if (JsonNode.Parse(Encoding.UTF8.GetString(r.Buffer)) is not JsonObject o || (string)o["app"] is not ("ShareNow" or "PassOver")) continue;
                 string id = (string)o["id"];
                 if (string.IsNullOrEmpty(id) || id == _s.Id) continue;
                 Upsert(id, (string)o["name"], (string)o["os"], (string)o["ver"], r.RemoteEndPoint.Address.ToString(), (int?)o["port"] ?? Settings.DefaultPort, false);

@@ -48,8 +48,8 @@ import kotlinx.coroutines.withContext
 /** Now 앱 공통 '심플 라이트 · 심플 다크' — 포인트 색만 ShareNow 파랑 */
 private class Pal(val dark: Boolean, val window: Color, val surface: Color, val surface2: Color, val border: Color, val text: Color, val sub: Color, val accent: Color, val selBg: Color, val danger: Color, val good: Color)
 private fun c(rgb: Long) = Color(0xFF000000 or rgb)
-private val Light = Pal(false, c(0xF5F6FA), c(0xFFFFFF), c(0xF0F1F6), c(0xE3E5EC), c(0x15171C), c(0x6A6F7E), c(0x2563EB), c(0xE6EEFD), c(0xDC3545), c(0x2EA043))
-private val Dark = Pal(true, c(0x111215), c(0x1B1C21), c(0x24262D), c(0x2E3038), c(0xECECF1), c(0x9A9CAA), c(0x3B82F6), c(0x1E2638), c(0xFF5D6C), c(0x46D17E))
+private val Light = Pal(false, c(0xF5F6FA), c(0xFFFFFF), c(0xF0F1F6), c(0xE3E5EC), c(0x15171C), c(0x6A6F7E), c(0x3647C9), c(0xEBEDFA), c(0xDC3545), c(0x2EA043))
+private val Dark = Pal(true, c(0x111215), c(0x1B1C21), c(0x24262D), c(0x2E3038), c(0xECECF1), c(0x9A9CAA), c(0x8691DF), c(0x232538), c(0xFF5D6C), c(0x46D17E))
 private val LP = staticCompositionLocalOf { Dark }
 
 @Composable
@@ -106,7 +106,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val sys = isSystemInDarkTheme(); var theme by remember { mutableStateOf(Store.theme) }
             val p = when (theme) { "dark" -> Dark; "light" -> Light; else -> if (sys) Dark else Light }
-            val scheme = if (p.dark) darkColorScheme(primary = p.accent, onPrimary = Color.White, background = p.window, surface = p.window, onSurface = p.text, onBackground = p.text, surfaceVariant = p.surface2, outline = p.border, secondaryContainer = p.selBg)
+            val scheme = if (p.dark) darkColorScheme(primary = p.accent, onPrimary = c(0x101114), background = p.window, surface = p.window, onSurface = p.text, onBackground = p.text, surfaceVariant = p.surface2, outline = p.border, secondaryContainer = p.selBg)
                 else lightColorScheme(primary = p.accent, onPrimary = Color.White, background = p.window, surface = p.window, onSurface = p.text, onBackground = p.text, surfaceVariant = p.surface2, outline = p.border, secondaryContainer = p.selBg)
             CompositionLocalProvider(LP provides p) { MaterialTheme(scheme) { App { theme = it; Store.theme = it; Store.save() } } }
         }
@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
         else -> emptyList()
     }
 
-    /** 공유 메뉴의 'ShareNow · 기기' 를 누름 → 그 기기로 바로 (알림에 진행률). 기기를 못 찾으면 평소처럼 보내기 화면 */
+    /** 공유 메뉴의 'PassOver · 기기' 를 누름 → 그 기기로 바로 (알림에 진행률). 기기를 못 찾으면 평소처럼 보내기 화면 */
     private fun directShare(i: Intent?): Boolean {
         i ?: return false
         if (i.action != Intent.ACTION_SEND && i.action != Intent.ACTION_SEND_MULTIPLE) return false
@@ -137,7 +137,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() { super.onResume(); visible = true; NodeService.hook(this) }
     override fun onPause() { visible = false; super.onPause() }
 
-    /** 다른 앱의 '공유 → ShareNow' */
+    /** 다른 앱의 '공유 → PassOver' */
     private fun handleShare(i: Intent?) {
         i ?: return
         if (i.action != Intent.ACTION_SEND && i.action != Intent.ACTION_SEND_MULTIPLE) return
@@ -189,7 +189,7 @@ private fun SetupDialog(setTheme: (String) -> Unit) {
                     Text("${step + 1} / 4", color = p.sub, fontSize = 13.sp)
                     when (step) {
                         0 -> {
-                            Text(L("ShareNow 에 오신 걸 환영합니다", "Welcome to ShareNow"), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.text)
+                            Text(L("PassOver 에 오신 걸 환영합니다", "Welcome to PassOver"), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.text)
                             Sub(L("어떤 기기로든 보내고 받습니다. 받는 쪽에 앱이 없어도, Wi-Fi 가 없어도 됩니다. 몇 가지만 정하면 바로 씁니다 (나중에 언제든 바꿈).", "Send to and receive from any device, even without the app or Wi-Fi on the other side. Pick a few things and you're ready (change them anytime)."))
                             OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(L("이 기기 이름 (다른 기기에 보이는 이름)", "This device's name (what others see)")) }, singleLine = true, shape = RoundedCornerShape(11.dp))
                             Text(L("테마", "Theme"), fontWeight = FontWeight.SemiBold, color = p.text)
@@ -200,7 +200,7 @@ private fun SetupDialog(setTheme: (String) -> Unit) {
                         }
                         1 -> {
                             Text(L("받기", "Receiving"), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.text)
-                            Sub(L("앱을 열면 받기가 켜지고, 알림 한 줄로 계속 받을 수 있습니다 (알림의 '끄기' 나 빠른 설정 타일로 끔). 받은 파일은 다운로드/ShareNow 에 저장됩니다.", "Opening the app turns receiving on, and one notification keeps it going (turn it off from the notification or the Quick Settings tile). Files are saved to Download/ShareNow."))
+                            Sub(L("앱을 열면 받기가 켜지고, 알림 한 줄로 계속 받을 수 있습니다 (알림의 '끄기' 나 빠른 설정 타일로 끔). 받은 파일은 다운로드/PassOver 에 저장됩니다.", "Opening the app turns receiving on, and one notification keeps it going (turn it off from the notification or the Quick Settings tile). Files are saved to Download/PassOver."))
                             Toggle(L("모든 기기에서 묻지 않고 받기", "Accept from everyone without asking"), L("끄면 짝지은 기기만 바로 받고 나머지는 묻습니다 (권장)", "Off: only paired devices skip the question (recommended)"), auto) { auto = it }
                             SaveCard()
                             Sub(L("짝짓기: 받기 · 기기 › 짝짓기에서 상대 기기의 PIN 을 넣으면 서로 묻지 않고 주고받습니다.", "Pairing: enter the other device's PIN under Receive › Pairing and you send without asking."))
@@ -210,7 +210,7 @@ private fun SetupDialog(setTheme: (String) -> Unit) {
                             listOf(
                                 L("📤 여러 기기에 한 번에: 주변 기기 왼쪽 칸을 여러 개 골라 보냅니다.", "📤 Several at once: tick several nearby devices and send."),
                                 L("🔔 뒤에서 끝까지: 앱을 나가거나 화면을 꺼도 계속 보내고, 알림에서 진행 · 취소.", "🔔 Keeps going: leave the app or turn the screen off; progress and cancel in the notification."),
-                                L("↗ 공유 메뉴에 기기가 바로: 갤러리 등의 '공유' 에 최근 · 짝지은 기기가 'ShareNow · 이름' 으로 뜹니다.", "↗ Devices in the Share menu: recent and paired devices appear as 'ShareNow · name' in any app's Share."),
+                                L("↗ 공유 메뉴에 기기가 바로: 갤러리 등의 '공유' 에 최근 · 짝지은 기기가 'PassOver · 이름' 으로 뜹니다.", "↗ Devices in the Share menu: recent and paired devices appear as 'PassOver · name' in any app's Share."),
                                 L("📡 Wi-Fi 없이 (핫스팟): 이 폰이 인터넷 없는 Wi-Fi 를 열고, 상대는 QR 두 개만 찍습니다.", "📡 No Wi-Fi (hotspot): this phone opens an offline Wi-Fi; the other side scans two QR codes."),
                                 L("🌐 인터넷 너머로 (P2P): 다른 망이어도 링크 하나로, 파일은 서버를 거치지 않습니다.", "🌐 Over the internet (P2P): one link, even on another network; files never touch a server."),
                                 L("🛰️ 짝지은 기기는 같은 Wi-Fi → Tailscale · VPN → 인터넷 순으로 알아서 길을 찾습니다.", "🛰️ Paired devices find the way: same Wi-Fi → Tailscale · VPN → internet.")
@@ -218,7 +218,7 @@ private fun SetupDialog(setTheme: (String) -> Unit) {
                         }
                         else -> {
                             Text(L("다 됐습니다", "All set"), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.text)
-                            Sub(L("PC 에도 ShareNow 를 깔면 같은 Wi-Fi 에서 바로 보입니다. 이 설정은 설정 › '처음 설정 다시 하기' 에서 다시 열 수 있습니다.", "Install ShareNow on your PC and it shows up right away on the same Wi-Fi. Reopen this anytime from Settings › 'Run setup again'."))
+                            Sub(L("PC 에도 PassOver 를 깔면 같은 Wi-Fi 에서 바로 보입니다. 이 설정은 설정 › '처음 설정 다시 하기' 에서 다시 열 수 있습니다.", "Install PassOver on your PC and it shows up right away on the same Wi-Fi. Reopen this anytime from Settings › 'Run setup again'."))
                             Sub(L("이름: ", "Name: ") + name)
                         }
                     }
@@ -272,8 +272,8 @@ private fun SendPage() {
     fun scan() = GmsBarcodeScanning.getClient(ctx, GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()).startScan()
         .addOnSuccessListener { bc -> val v = bc.rawValue ?: return@addOnSuccessListener
             when {
-                v.startsWith(WEB_URL) -> ctx.startActivity(Intent(ctx, P2PActivity::class.java).setData(Uri.parse(v)))   // 인터넷 P2P 링크: 앱 안에서 받기
-                v.startsWith("https://kgy9948.github.io/ShareNow") -> ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(v)))
+                v.startsWith(WEB_URL) || v.startsWith("https://kgy9948.github.io/ShareNow/app/") -> ctx.startActivity(Intent(ctx, P2PActivity::class.java).setData(Uri.parse(v)))   // 인터넷 P2P 링크: 앱 안에서 받기
+                v.startsWith("https://kgy9948.github.io/PassOver") || v.startsWith("https://kgy9948.github.io/ShareNow") -> ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(v)))
                 v.startsWith("http://") && !v.contains("/s/") -> scope.launch {
                     val base = Uri.parse(v).let { "http://${it.host}:${if (it.port > 0) it.port else DEFAULT_PORT}" }
                     try { val o = withContext(Dispatchers.IO) { Client.info(base) }; sendTo(base, o.getString("id"), o.optString("name")) } catch (e: Exception) { status = L("그 기기에 닿지 못했습니다: ", "Cannot reach it: ") + e.message }
@@ -283,7 +283,7 @@ private fun SendPage() {
         .addOnFailureListener { status = L("QR 스캐너를 열 수 없습니다 (Google Play 서비스 필요)", "Cannot open the QR scanner (needs Google Play services)") }
 
     NowCard(L("보낼 것", "What to send")) {
-        if (MainActivity.staged.isEmpty()) Sub(L("다른 앱의 '공유 → ShareNow' 로 오거나, 아래에서 고르세요.", "Come here from another app's Share → ShareNow, or pick below."))
+        if (MainActivity.staged.isEmpty()) Sub(L("다른 앱의 '공유 → PassOver' 로 오거나, 아래에서 고르세요.", "Come here from another app's Share → PassOver, or pick below."))
         if (MainActivity.staged.size > 1) Sub(L("${MainActivity.staged.size}개 · ${niceSize(MainActivity.staged.sumOf { it.size })}", "${MainActivity.staged.size} files · ${niceSize(MainActivity.staged.sumOf { it.size })}"))
         if (MainActivity.staged.size > 20) Btn(L("모두 비우기", "Clear all"), Icons.Outlined.Close) { MainActivity.staged.clear() }
         MainActivity.staged.take(20).forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, tint = p.sub, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(f.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = p.text); Sub(niceSize(f.size)); IconButton({ MainActivity.staged.remove(f) }) { Icon(Icons.Outlined.Close, null, tint = p.sub) } } }
@@ -303,8 +303,8 @@ private fun SendPage() {
         else Btn(L("목록 비우기", "Clear list"), Icons.Outlined.Close) { Sends.jobs.clear() }
     }
 
-    NowCard(L("주변 기기", "Nearby devices"), L("같은 Wi-Fi 의 ShareNow (PC · 폰 · Linux). 누르면 보냅니다.", "ShareNow on this Wi-Fi (PC, phone, Linux). Tap to send.")) {
-        if (Node.peers.isEmpty()) Sub(L("아직 없습니다. 상대 기기에서 ShareNow 를 켜거나, 그 기기의 QR 을 찍으세요.", "None yet. Open ShareNow on the other device, or scan its QR."))
+    NowCard(L("주변 기기", "Nearby devices"), L("같은 Wi-Fi 의 PassOver (PC · 폰 · Linux). 누르면 보냅니다.", "PassOver on this Wi-Fi (PC, phone, Linux). Tap to send.")) {
+        if (Node.peers.isEmpty()) Sub(L("아직 없습니다. 상대 기기에서 PassOver 를 켜거나, 그 기기의 QR 을 찍으세요.", "None yet. Open PassOver on the other device, or scan its QR."))
         Node.peers.forEach { pe -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { sendTo(pe.base, pe.id, pe.name) }.background(p.surface2).padding(start = 2.dp, top = 6.dp, end = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Checkbox(pe.id in sel, { on -> if (on) sel += pe.id else sel -= pe.id })
             Icon(when (pe.os) { "android", "ios" -> Icons.Outlined.PhoneAndroid; "linux", "macos" -> Icons.Outlined.Terminal; else -> Icons.Outlined.Computer }, null, tint = p.accent)
@@ -378,7 +378,7 @@ private fun SaveCard() {
         key(tick, Store.saveTree) {
             Text(SaveTo.label(ctx), color = p.text, fontWeight = FontWeight.SemiBold)
             if (Store.saveTree != null && (SaveTo.lost || !SaveTo.usable(ctx)))
-                Text(L("⚠ 고른 폴더를 쓸 수 없어 다운로드/ShareNow 에 받고 있습니다 (폴더가 지워졌거나 USB · SD 를 뺐거나 권한이 풀림). 다시 고르세요.", "⚠ The chosen folder can't be used, so files go to Download/ShareNow (folder deleted, USB/SD removed or permission lost). Choose it again."), color = p.danger, fontSize = 13.sp)
+                Text(L("⚠ 고른 폴더를 쓸 수 없어 다운로드/PassOver 에 받고 있습니다 (폴더가 지워졌거나 USB · SD 를 뺐거나 권한이 풀림). 다시 고르세요.", "⚠ The chosen folder can't be used, so files go to Download/PassOver (folder deleted, USB/SD removed or permission lost). Choose it again."), color = p.danger, fontSize = 13.sp)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Btn(L("폴더 고르기", "Choose folder"), Icons.Outlined.Folder, primary = true) { try { pick.launch(Store.saveTree?.let { Uri.parse(it) }) } catch (_: Exception) {} }
@@ -429,7 +429,7 @@ private fun Grid2(vararg t: Triple<String, ImageVector, () -> Unit>) {
         if (row.size == 1) Spacer(Modifier.weight(1f)) } }
 }
 
-private fun copy(c: android.content.Context, t: String) { c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("ShareNow", t)); if (Build.VERSION.SDK_INT < 33) Toast.makeText(c, L("복사했습니다", "Copied"), Toast.LENGTH_SHORT).show() }
+private fun copy(c: android.content.Context, t: String) { c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("PassOver", t)); if (Build.VERSION.SDK_INT < 33) Toast.makeText(c, L("복사했습니다", "Copied"), Toast.LENGTH_SHORT).show() }
 
 private var hotspotRes: WifiManager.LocalOnlyHotspotReservation? = null
 private fun hotspotIp(): String? = try { java.net.NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && (it.name.startsWith("ap") || it.name.startsWith("swlan") || it.name == "wlan1") }
@@ -492,7 +492,7 @@ private fun ReceivePage() {
         Store.manual.forEach { m -> Row(verticalAlignment = Alignment.CenterVertically) { Text(m, Modifier.weight(1f), color = p.text, fontFamily = FontFamily.Monospace); TextButton({ Store.manual.remove(m); Store.save(); Node.peers.removeAll { it.manual }; Node.refresh() }) { Text(L("빼기", "Remove"), color = p.danger) } } }
     }
     NowCard(L("받은 것", "Received")) {
-        if (Node.incoming.isEmpty() && Node.texts.isEmpty()) Sub(L("아직 없습니다. 받은 파일은 다운로드/ShareNow 에 저장됩니다.", "Nothing yet. Files go to Download/ShareNow."))
+        if (Node.incoming.isEmpty() && Node.texts.isEmpty()) Sub(L("아직 없습니다. 받은 파일은 다운로드/PassOver 에 저장됩니다.", "Nothing yet. Files go to Download/PassOver."))
         Node.texts.take(20).forEach { m -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Message, null, tint = p.accent, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Column(Modifier.weight(1f)) { Text(m.text, color = p.text, maxLines = 3, overflow = TextOverflow.Ellipsis); Sub(m.fromName) }; IconButton({ copy(ctx, m.text) }) { Icon(Icons.Outlined.ContentCopy, null, tint = p.sub) } } }
         Node.incoming.take(30).forEach { inc -> Column { Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.Download, null, tint = p.accent, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
@@ -574,12 +574,12 @@ private fun SettingsPage(setTheme: (String) -> Unit) {
         }
     }
     SysLabsCard()
-    NowCard("ShareNow $VERSION", L("어디서나 · 어떤 기기에서나 보내고 받기. PC · 폰 · 웹 · Linux 명령줄. MIT 라이선스.", "Send and receive anywhere, on any device. PC, phone, web, Linux CLI. MIT license.")) {
+    NowCard("PassOver $VERSION", L("어디서나 · 어떤 기기에서나 보내고 받기. PC · 폰 · 웹 · Linux 명령줄. MIT 라이선스.", "Send and receive anywhere, on any device. PC, phone, web, Linux CLI. MIT license.")) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             fun open(u: String) = ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)))
-            Btn(L("웹사이트", "Website"), Icons.Outlined.Public) { open("https://kgy9948.github.io/ShareNow/") }
-            Btn("GitHub", Icons.Outlined.Code) { open("https://github.com/kgy9948/ShareNow") }
-            Btn(L("업데이트", "Updates"), Icons.Outlined.SystemUpdate) { open("https://github.com/kgy9948/ShareNow/releases/latest") }
+            Btn(L("웹사이트", "Website"), Icons.Outlined.Public) { open("https://kgy9948.github.io/PassOver/") }
+            Btn("GitHub", Icons.Outlined.Code) { open("https://github.com/kgy9948/PassOver") }
+            Btn(L("업데이트", "Updates"), Icons.Outlined.SystemUpdate) { open("https://github.com/kgy9948/PassOver/releases/latest") }
             Btn("X") { open("https://x.com/daenamu_Labs") }
         }
         Sub(L("문의 kgy9948@naver.com · AI(Claude Code)로 만들었습니다", "Contact kgy9948@naver.com · Made with AI (Claude Code)"))
@@ -608,13 +608,13 @@ private fun SysLabsCard() {
                     L("이 스위치를 끄거나 '모두 되돌리기' 를 누르면 바로 풉니다. 앱을 강제 종료 · 삭제해도 Android 가 자동으로 풉니다.", "Turn this switch off or press 'Undo everything' to release them now. Force-stopping or uninstalling the app also releases them.")),
                 onOff = { SysLabs.releaseLocks() })
             LabToggle("lab.batteryExempt", L("🧪 배터리 최적화에서 빼기", "🧪 Exclude from battery optimization"),
-                L("받기를 켜 둔 동안 Android 가 ShareNow 를 재우거나 끄지 않게 합니다 (지금: ", "Stops Android from putting ShareNow to sleep while receiving is on (now: ") + (if (SysLabs.isExempt(ctx)) L("예외", "excluded") else L("최적화", "optimized")) + ")",
+                L("받기를 켜 둔 동안 Android 가 PassOver 를 재우거나 끄지 않게 합니다 (지금: ", "Stops Android from putting PassOver to sleep while receiving is on (now: ") + (if (SysLabs.isExempt(ctx)) L("예외", "excluded") else L("최적화", "optimized")) + ")",
                 warn = Triple(
                     L("• 이 앱의 '배터리 최적화' 를 '최적화 안 함' 으로 (Android 시스템 창에서 직접 허락합니다).\n• 원래 상태를 앱 안에 저장해 둡니다.", "• Sets this app's 'Battery optimization' to 'Not optimized' (you approve it in Android's own dialog).\n• The original state is saved inside the app."),
                     L("• 받기를 켜 두면 배터리가 조금 더 닳을 수 있습니다.\n• 일부 제조사 폰은 따로 '절전 예외' 설정이 있습니다.", "• Leaving receiving on may use a bit more battery.\n• Some phone makers have their own separate battery saver settings."),
-                    L("이 스위치를 끄면 원래 '최적화' 였을 때 배터리 최적화 화면을 엽니다 — 'ShareNow → 최적화' 로 바꾸면 끝입니다. 앱을 지우면 Android 가 자동으로 없앱니다.", "Turning this off opens the battery optimization screen if it was 'Optimized' before — set ShareNow back to 'Optimize'. Uninstalling the app removes it automatically.")),
+                    L("이 스위치를 끄면 원래 '최적화' 였을 때 배터리 최적화 화면을 엽니다 — 'PassOver → 최적화' 로 바꾸면 끝입니다. 앱을 지우면 Android 가 자동으로 없앱니다.", "Turning this off opens the battery optimization screen if it was 'Optimized' before — set PassOver back to 'Optimize'. Uninstalling the app removes it automatically.")),
                 onOn = { SysLabs.backupExempt(ctx); if (!SysLabs.isExempt(ctx)) try { battery.launch(SysLabs.requestExemptIntent(ctx)) } catch (_: Exception) { battery.launch(SysLabs.settingsIntent()) } },
-                onOff = { if (!SysLabs.settleExempt(ctx)) { Toast.makeText(ctx, L("ShareNow 를 '최적화' 로 바꾸면 원래대로 돌아갑니다", "Set ShareNow back to 'Optimize' to restore it"), Toast.LENGTH_LONG).show(); battery.launch(SysLabs.settingsIntent()) } })
+                onOff = { if (!SysLabs.settleExempt(ctx)) { Toast.makeText(ctx, L("PassOver 를 '최적화' 로 바꾸면 원래대로 돌아갑니다", "Set PassOver back to 'Optimize' to restore it"), Toast.LENGTH_LONG).show(); battery.launch(SysLabs.settingsIntent()) } })
         }
         if (pending) {
             Text(L("⚠ 배터리 최적화 예외가 아직 남아 있습니다 (원래는 '최적화').", "⚠ The battery optimization exception is still on (it was 'Optimized' before)."), color = p.danger, fontSize = 13.sp)
@@ -627,7 +627,7 @@ private fun SysLabsCard() {
     if (askAll) AlertDialog(onDismissRequest = { askAll = false }, title = { Text(L("모두 되돌리기", "Undo everything")) },
         text = { Text(L("실험 기능을 모두 끄고 잠금을 풉니다. 배터리 최적화 예외가 남았으면 그 설정 화면을 엽니다.", "Every lab feature is turned off and the locks are released. If the battery exception is still on, its settings screen opens.")) },
         confirmButton = { Button({ askAll = false; val i = SysLabs.revertAll(ctx); MainActivity.labsVer.intValue++; ver++
-            if (i != null) { pending = true; Toast.makeText(ctx, L("ShareNow 를 '최적화' 로 바꾸세요", "Set ShareNow back to 'Optimize'"), Toast.LENGTH_LONG).show(); battery.launch(i) }
+            if (i != null) { pending = true; Toast.makeText(ctx, L("PassOver 를 '최적화' 로 바꾸세요", "Set PassOver back to 'Optimize'"), Toast.LENGTH_LONG).show(); battery.launch(i) }
             else Toast.makeText(ctx, L("모두 되돌렸습니다 ✓", "Everything is back to normal ✓"), Toast.LENGTH_SHORT).show() }) { Text(L("되돌리기", "Undo")) } },
         dismissButton = { TextButton({ askAll = false }) { Text(L("취소", "Cancel")) } })
 }

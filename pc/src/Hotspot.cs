@@ -33,7 +33,7 @@ public static class Hotspot
     /// <summary>켤 수 있는지 (안 되면 이유)</summary>
     public static string WhyNot() { try { Manager(out var why); return why; } catch (Exception ex) { return Friendly(ex); } }
     static string Friendly(Exception ex) => ex.HResult == unchecked((int)0x80070490)
-        ? L("이 PC 에 Wi-Fi 어댑터가 없어 핫스팟을 켤 수 없습니다. Wi-Fi 가 있는 PC 나 폰(ShareNow 앱의 'Wi-Fi 없이')을 쓰세요.", "This PC has no Wi-Fi adapter, so it can't host a hotspot. Use a PC with Wi-Fi, or a phone (ShareNow app › 'No Wi-Fi').")
+        ? L("이 PC 에 Wi-Fi 어댑터가 없어 핫스팟을 켤 수 없습니다. Wi-Fi 가 있는 PC 나 폰(PassOver 앱의 'Wi-Fi 없이')을 쓰세요.", "This PC has no Wi-Fi adapter, so it can't host a hotspot. Use a PC with Wi-Fi, or a phone (PassOver app › 'No Wi-Fi').")
         : L("모바일 핫스팟을 켤 수 없습니다: ", "Mobile Hotspot can't be turned on: ") + (string.IsNullOrEmpty(ex.Message) ? "0x" + ex.HResult.ToString("X8") : ex.Message);
 
     /// <summary>켜기 → (이름, 암호). 이미 켜져 있었으면 그대로 쓰고, 끌 때도 그대로 둠</summary>

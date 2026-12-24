@@ -48,10 +48,10 @@ public sealed class App : ApplicationContext
         Node.Upnp.Changed += () => Post(() => Changed?.Invoke());
         if (!_shot)
         {
-            try { Node.Start(); } catch (Exception ex) { MessageBox.Show(L("받기 서버를 열지 못했습니다: ", "Could not open the receiver: ") + ex.Message, "ShareNow"); }
+            try { Node.Start(); } catch (Exception ex) { MessageBox.Show(L("받기 서버를 열지 못했습니다: ", "Could not open the receiver: ") + ex.Message, "PassOver"); }
         }
 
-        _tray = new NotifyIcon { Text = "ShareNow", Visible = false }; NoFlicker.KeepTrayIcon(_tray);
+        _tray = new NotifyIcon { Text = "PassOver", Visible = false }; NoFlicker.KeepTrayIcon(_tray);
         try { _tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { _tray.Icon = SystemIcons.Application; }
         _tray.Visible = !_shot;   // 아이콘 그림을 정한 뒤에 띄움
         BuildTrayMenu();
@@ -68,7 +68,7 @@ public sealed class App : ApplicationContext
             _labTimer.Tick += (_, _) => { try { SysLabs.Tick(S, Busy); } catch { } };
             _labTimer.Start();
         }
-        if (!_shot) { SyncSendToDevices(); HandleArgs(args, false); }
+        if (!_shot) { SyncSendToDevices(); HandleArgs(args, false); Commands.Start(this); }
         SystemEvents.UserPreferenceChanged += OnSystemTheme;
     }
 
@@ -77,6 +77,17 @@ public sealed class App : ApplicationContext
         if (e.Category != UserPreferenceCategory.General || S.Theme is "light" or "dark") return;
         Post(() => { var p = Pal.For(S.Theme); if (p != Pal.Cur) { Pal.Cur = p; ReopenMain(); } });
     }
+
+    /// <summary>화면 스레드에서 값을 읽음 (3초 안에 답이 없으면 기본값)</summary>
+    public T Ui<T>(Func<T> f)
+    {
+        T v = default; using var done = new ManualResetEventSlim();
+        Post(() => { try { v = f(); } catch { } try { done.Set(); } catch (ObjectDisposedException) { } });
+        done.Wait(3000); return v;
+    }
+
+    /// <summary>새 파일 받기 켜기 · 끄기 (이번에 켜져 있는 동안만)</summary>
+    public void SetReceiving(bool on) { Node.Receiving = on; BuildTrayMenu(); Changed?.Invoke(); }
 
     public void Post(Action a) { try { if (_ui.IsHandleCreated) _ui.BeginInvoke(a); } catch { } }
 
@@ -119,7 +130,7 @@ public sealed class App : ApplicationContext
         Changed?.Invoke();
     }
 
-    /// <summary>탐색기 '보내기 › ShareNow · 기기' : 창을 열지 않고 그 기기로 바로 보냄 (주변에 없으면 짝지을 때 주소로)</summary>
+    /// <summary>탐색기 '보내기 › PassOver · 기기' : 창을 열지 않고 그 기기로 바로 보냄 (주변에 없으면 짝지을 때 주소로)</summary>
     async Task SendToId(string id, List<string> paths)
     {
         var files = new List<string>(); var names = new List<string>();
@@ -137,27 +148,28 @@ public sealed class App : ApplicationContext
         var tp = S.Trusted.FirstOrDefault(x => x.Id == id);
         string baseUrl = peer?.BaseUrl ?? (tp?.Addr is { Length: > 0 } a ? Net.ToBaseUrl(a.Contains(':') ? a : $"{a}:{Settings.DefaultPort}") : null);
         string name = peer?.Name ?? tp?.Name ?? id;
-        if (baseUrl == null) { Notify(L("보내지 못했습니다", "Could not send"), L($"{name} 을(를) 찾지 못했습니다. 그 기기에서 ShareNow 를 켜 주세요.", $"Could not find {name}. Open ShareNow on it.")); return; }
+        if (baseUrl == null) { Notify(L("보내지 못했습니다", "Could not send"), L($"{name} 을(를) 찾지 못했습니다. 그 기기에서 PassOver 를 켜 주세요.", $"Could not find {name}. Open PassOver on it.")); return; }
         Notify(L($"{name} 에게 보내는 중", $"Sending to {name}"), files.Count == 1 ? Path.GetFileName(files[0]) : L($"{files.Count}개 파일", $"{files.Count} files"));
         await SendTo(baseUrl, id, name, files, names);
     }
 
-    // 탐색기 '보내기' 메뉴의 기기별 항목: 짝지은 기기마다 "ShareNow · 이름.lnk" (--send-to 아이디)
+    // 탐색기 '보내기' 메뉴의 기기별 항목: 짝지은 기기마다 "PassOver · 이름.lnk" (--send-to 아이디)
     static string SendToDir => Environment.GetFolderPath(Environment.SpecialFolder.SendTo);
     public void SyncSendToDevices()
     {
+        if (MiniHttp.LocalOnly) return;   // 시험 중: 사용자의 '보내기' 메뉴를 건드리지 않음
         try
         {
-            foreach (var f in Directory.EnumerateFiles(SendToDir, "ShareNow · *.lnk")) File.Delete(f);
+            foreach (var f in Directory.EnumerateFiles(SendToDir, "PassOver · *.lnk")) File.Delete(f);
             if (!InSendTo) return;
             dynamic wsh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
             foreach (var t in S.Trusted.Take(8))
             {
                 string n = string.Concat((t.Name ?? t.Id).Split(Path.GetInvalidFileNameChars())).Trim();
                 if (n.Length == 0) continue;
-                dynamic l = wsh.CreateShortcut(Path.Combine(SendToDir, $"ShareNow · {n}.lnk"));
+                dynamic l = wsh.CreateShortcut(Path.Combine(SendToDir, $"PassOver · {n}.lnk"));
                 l.TargetPath = Application.ExecutablePath; l.Arguments = "--send-to " + t.Id; l.IconLocation = Application.ExecutablePath + ",0";
-                l.Description = L($"ShareNow 로 {t.Name} 에게 바로 보내기", $"Send straight to {t.Name} with ShareNow");
+                l.Description = L($"PassOver 로 {t.Name} 에게 바로 보내기", $"Send straight to {t.Name} with PassOver");
                 l.Save();
             }
         }
@@ -175,6 +187,7 @@ public sealed class App : ApplicationContext
         menu.Items.Add(L("클립보드 보내기…", "Send clipboard…"), null, (_, _) => { ShowMain("clip"); });
         menu.Items.Add(L("QR · 링크", "QR · Link"), null, (_, _) => ShowMain("links"));
         menu.Items.Add(L("받은 폴더 열기", "Open received folder"), null, (_, _) => OpenFolder(S.SaveDir));
+        menu.Items.Add(new ToolStripMenuItem(L("파일 받기", "Receive files"), null, (_, _) => SetReceiving(!Node.Receiving)) { Checked = Node.Receiving });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(L("끝내기", "Quit"), null, (_, _) => Shutdown());
         _tray.ContextMenuStrip = menu; old?.Dispose();
@@ -347,8 +360,8 @@ public sealed class App : ApplicationContext
     {
         var entries = files.Select((f, i) => names != null && i < names.Count && !string.IsNullOrEmpty(names[i]) ? names[i] : Path.GetFileName(f)).ToList();
         var tops = entries.Select(e => e.Contains('/') ? e[..e.IndexOf('/')] : null).Distinct().ToList();
-        string zipName = (tops.Count == 1 && tops[0] != null ? tops[0] : $"ShareNow-{files.Count}-{DateTime.Now:yyyyMMdd-HHmmss}") + ".zip";
-        string dir = Path.Combine(Path.GetTempPath(), "ShareNow-zip", Guid.NewGuid().ToString("N")[..8]);
+        string zipName = (tops.Count == 1 && tops[0] != null ? tops[0] : $"PassOver-{files.Count}-{DateTime.Now:yyyyMMdd-HHmmss}") + ".zip";
+        string dir = Path.Combine(Path.GetTempPath(), "PassOver-zip", Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(dir);
         string path = Path.Combine(dir, zipName);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -371,14 +384,19 @@ public sealed class App : ApplicationContext
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     public static bool StartWithWindows
     {
-        get { using var k = Registry.CurrentUser.OpenSubKey(RunKey); return k?.GetValue("ShareNow") != null; }
+        get { using var k = Registry.CurrentUser.OpenSubKey(RunKey); return k?.GetValue("PassOver") != null; }
         set
         {
             using var k = Registry.CurrentUser.CreateSubKey(RunKey);
-            if (value) k.SetValue("ShareNow", $"\"{Application.ExecutablePath}\" --tray"); else k.DeleteValue("ShareNow", false);
+            if (value) k.SetValue("PassOver", $"\"{Application.ExecutablePath}\" --tray"); else k.DeleteValue("PassOver", false);
         }
     }
-    static string SendToLink => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SendTo), "ShareNow.lnk");
+    static string SendToLink => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SendTo), "PassOver.lnk");
+    /// <summary>옛 이름으로 만든 '보내기' 항목을 새 이름으로</summary>
+    public static void OldSendTo()
+    {
+        try { string old = Path.Combine(Path.GetDirectoryName(SendToLink), "ShareNow.lnk"); if (File.Exists(old)) { InSendTo = true; if (InSendTo) File.Delete(old); } } catch { }
+    }
     public static bool InSendTo
     {
         get => File.Exists(SendToLink);
@@ -389,7 +407,7 @@ public sealed class App : ApplicationContext
                 if (!value) { File.Delete(SendToLink); return; }
                 dynamic wsh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
                 dynamic l = wsh.CreateShortcut(SendToLink);
-                l.TargetPath = Application.ExecutablePath; l.Arguments = "--send"; l.IconLocation = Application.ExecutablePath + ",0"; l.Description = L("ShareNow 로 보내기", "Send with ShareNow");
+                l.TargetPath = Application.ExecutablePath; l.Arguments = "--send"; l.IconLocation = Application.ExecutablePath + ",0"; l.Description = L("PassOver 로 보내기", "Send with PassOver");
                 l.Save();
             }
             catch { }
@@ -398,6 +416,7 @@ public sealed class App : ApplicationContext
 
     public void Shutdown()
     {
+        if (!_shot) Commands.Stop();
         _labTimer?.Dispose();
         try { Hotspot.Stop().Wait(3000); } catch { }
         SysLabs.RestoreAll();

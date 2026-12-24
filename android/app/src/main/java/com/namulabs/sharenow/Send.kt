@@ -111,7 +111,7 @@ object Known {
     /** 공유 메뉴용 동그란 그림: 파란 바탕에 기기 이름 첫 글자 (적응형 아이콘 안전 영역 안) */
     private fun avatar(name: String, os: String): Bitmap {
         val s = 216; val b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888); val cv = Canvas(b)
-        cv.drawColor(if (os == "android" || os == "ios") 0xFF2EA043.toInt() else 0xFF2563EB.toInt())
+        cv.drawColor(if (os == "android" || os == "ios") 0xFF2EA043.toInt() else 0xFF3647C9.toInt())
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = 84f; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
         val ch = name.trim().take(1).uppercase().ifEmpty { "?" }
         cv.drawText(ch, s / 2f, s / 2f - (p.descent() + p.ascent()) / 2, p)
@@ -203,7 +203,7 @@ class SendService : Service() {
         fun start(c: Context, uris: List<Uri>) {
             val i = Intent(c, SendService::class.java)
             if (uris.isNotEmpty()) {
-                val clip = ClipData.newRawUri("ShareNow", uris[0]); uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+                val clip = ClipData.newRawUri("PassOver", uris[0]); uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
                 i.clipData = clip; i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             running = true

@@ -1,5 +1,21 @@
 # 변경 기록 · Changelog
 
+## 1.10.0 (2026-12-25) — 새 이름 PassOver · New name: PassOver
+- **이름이 PassOver 로 바뀌었습니다** (옛 이름 ShareNow). 설정과 기록은 그대로 이어집니다. 짝지은 기기, 받는 폴더, 메모장도 그대로이고, 아직 옛 이름을 쓰는 기기와도 계속 주고받습니다.
+- **새 아이콘 · 시작 화면 · 색**: 아이콘과 시작 애니메이션을 새로 그리고, 버튼과 강조 색을 맞췄습니다 (Windows · Android · 웹 화면).
+- **업데이트한 뒤 다시 켜기** (Windows): 업데이트가 끝나면 PassOver 를 다시 열지 고를 수 있습니다.
+- **명령줄** (Windows): `PassOver.exe status`, `receive on|off`, `port 번호`. `--json` 을 붙이면 다른 프로그램이 읽기 좋은 한 줄로 답합니다. 따로 쓰는 명령은 `passover` 이고, Windows 설치본에서는 옛 `sharenow-cli` 도 됩니다.
+- 지금 쓰는 포트를 이 PC 의 다른 NAMU.LABS 앱에게 알려 줍니다. 파일 받기를 끄면 왼쪽 아래에 표시됩니다.
+- Windows 방화벽이 새 이름의 앱을 처음 보고 허용할지 한 번 물을 수 있습니다.
+
+---
+- **ShareNow is now called PassOver.** Settings and history carry over, with your paired devices, receive folder and memos. It keeps working with devices that still have the old name.
+- **New icon, start animation and colours** on Windows, Android and the web pages.
+- **Reopen after updating** (Windows): choose whether PassOver opens again when an update is finished.
+- **Command line** (Windows): `PassOver.exe status`, `receive on|off`, `port <number>`; add `--json` for a one-line answer that other programs can read. The separate command is now `passover`; the Windows installer still includes the old `sharenow-cli`.
+- It tells other NAMU.LABS apps on this PC which port it uses, and shows at the bottom left when receiving is off.
+- Windows Firewall may ask once whether to allow the app under its new name.
+
 ## 1.9.0 (2026-12-22) — 부팅 애니메이션 · Startup animation
 - **앱을 켤 때 짧은 부팅 애니메이션**: 보내기 · 받기 화살표가 엇갈려 지나갑니다. 이어서 로고 자리에서 원이 열리며 바로 앱 화면이 나옵니다 (약 1.5초)
 - **끄기**: 테마 › 시작 화면 의 부팅 애니메이션 항목. 클릭하거나 키를 누르면 그때만 건너뜁니다. Windows 의 애니메이션 효과를 꺼 두었으면 나오지 않습니다

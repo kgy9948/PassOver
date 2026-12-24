@@ -4,7 +4,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
-    <!-- 같은 Wi-Fi 의 ShareNow 기기 찾기 (UDP 멀티캐스트) -->
+    <!-- 같은 Wi-Fi 의 PassOver 기기 찾기 (UDP 멀티캐스트) -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- Wi-Fi 다이렉트(로컬 핫스팟): Android 13+ 근처 기기, 12 이하 위치 권한 (위치를 쓰지 않음) -->
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
@@ -20,10 +20,10 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
-        android:label="ShareNow"
+        android:label="PassOver"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:theme="@style/Theme.ShareNow"
+        android:theme="@style/Theme.PassOver"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
         android:allowBackup="false">
@@ -34,7 +34,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- 다른 앱의 '공유' 메뉴에서 ShareNow 로 보내기 -->
+            <!-- 다른 앱의 '공유' 메뉴에서 PassOver 로 보내기 -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
@@ -46,7 +46,7 @@
         </activity>
 
         <!-- 인터넷 너머로 (P2P): 사이트의 웹 앱을 앱 안에서 -->
-        <activity android:name=".P2PActivity" android:exported="false" android:label="ShareNow P2P"
+        <activity android:name=".P2PActivity" android:exported="false" android:label="PassOver P2P"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize" />
 
         <!-- 보내기: 보내는 동안만 켜짐 -->
@@ -59,7 +59,7 @@
         </service>
         <receiver android:name=".AskReceiver" android:exported="false" />
         <!-- 빠른 설정 타일: 알림창에서 받기 켜기 · 끄기 -->
-        <service android:name=".ReceiveTile" android:exported="true" android:label="ShareNow"
+        <service android:name=".ReceiveTile" android:exported="true" android:label="PassOver"
             android:icon="@drawable/ic_stat" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
             <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />

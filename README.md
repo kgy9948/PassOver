@@ -1,15 +1,17 @@
-# ShareNow
+# PassOver
+
+(옛 이름: ShareNow · formerly ShareNow)
 
 **어떤 기기든, 앱이 없어도 바로.** 파일 · 글 · 클립보드를 PC · 폰 · 태블릿 · Linux 로 주고받습니다.
 **Any device, no app needed.** Send files, text and your clipboard between PCs, phones, tablets and Linux.
 
-🌐 사이트 · Site: https://kgy9948.github.io/ShareNow/ · 웹 앱 · Web app: https://kgy9948.github.io/ShareNow/app/
+🌐 사이트 · Site: https://kgy9948.github.io/PassOver/ · 웹 앱 · Web app: https://kgy9948.github.io/PassOver/app/
 
 | 상황 · Situation | 방법 · How |
 |---|---|
 | 같은 Wi-Fi · Same Wi-Fi | 앱 · CLI 끼리 바로 (가장 빠름) · app to app, fastest |
 | 상대에게 앱이 없음 · No app on the other side | QR · 링크 → 브라우저로 받기 / 올리기 · QR or link, download or upload in a browser |
-| 다른 망 · Different networks | ShareNow 웹: 브라우저끼리 직접 (WebRTC, 신호는 링크 속 열쇠로 암호화) · browser to browser, signal encrypted with the key in the link · Tailscale 주소 · address |
+| 다른 망 · Different networks | PassOver 웹: 브라우저끼리 직접 (WebRTC, 신호는 링크 속 열쇠로 암호화) · browser to browser, signal encrypted with the key in the link · Tailscale 주소 · address |
 | 공유기 없음 · No router | Android Wi-Fi 다이렉트 (로컬 핫스팟 + Wi-Fi QR) · 블루투스 · Bluetooth |
 
 - 클립보드 주고받기 (짝지은 기기) · Shared clipboard between paired devices
@@ -22,27 +24,27 @@
 - 모르는 기기는 먼저 묻고, PIN 으로 짝지은 기기만 바로 받기 · Unknown devices must be accepted; only PIN-paired devices skip the question
 
 ## 받기 · Download
-[Releases](https://github.com/kgy9948/ShareNow/releases/latest)
+[Releases](https://github.com/kgy9948/PassOver/releases/latest)
 
-- Windows 10 · 11: `ShareNow-<ver>-Setup.exe` · `ShareNow-<ver>-Portable.zip`
-- Android 10+: `ShareNow-<ver>.apk`
-- 명령줄 · CLI: Windows 설치 폴더의 `sharenow-cli.exe` 또는 / or `sharenow-<ver>-win-x64.exe`
-- Linux · macOS: `sharenow-<ver>-linux-x64` · `linux-arm64` · `osx-arm64`
+- Windows 10 · 11: `PassOver-<ver>-Setup.exe` · `PassOver-<ver>-Portable.zip`
+- Android 10+: `PassOver-<ver>.apk`
+- 명령줄 · CLI: Windows 설치 폴더의 `passover-cli.exe` 또는 / or `passover-<ver>-win-x64.exe`
+- Linux · macOS: `passover-<ver>-linux-x64` · `linux-arm64` · `osx-arm64`
 - iPhone · 그 밖 / others: 설치 없이 웹 · QR · 링크 / nothing to install
 
 ## CLI
 ```
-sharenow send 사진.jpg --to 내PC        # 주변 기기 · 주소 · 짝지은 기기
-sharenow text "안녕" --to 폰
-sharenow link 문서.pdf                   # QR · 링크 (앱 없는 기기)
-sharenow recv | daemon                   # 받기 (한 번 / 계속)
-sharenow pin | pair <주소>               # 짝짓기
-sharenow service install                 # Linux: systemd 사용자 서비스로 늘 받기
-sharenow memo list | add | rm            # GitHub Gist 메모 (sharenow memo token <토큰>)
+passover send 사진.jpg --to 내PC        # 주변 기기 · 주소 · 짝지은 기기
+passover text "안녕" --to 폰
+passover link 문서.pdf                   # QR · 링크 (앱 없는 기기)
+passover recv | daemon                   # 받기 (한 번 / 계속)
+passover pin | pair <주소>               # 짝짓기
+passover service install                 # Linux: systemd 사용자 서비스로 늘 받기
+passover memo list | add | rm            # GitHub Gist 메모 (passover memo token <토큰>)
 ```
 
 ## 구성 · Layout
-`core/` 공용 (.NET 10) · `cli/` sharenow · `pc/` Windows 앱 · `android/` Android 앱 · `docs/` 사이트와 웹 앱 — 자세한 프로토콜은 [DESIGN.md](DESIGN.md).
+`core/` 공용 (.NET 10) · `cli/` passover · `pc/` Windows 앱 · `android/` Android 앱 · `docs/` 사이트와 웹 앱 — 자세한 프로토콜은 [DESIGN.md](DESIGN.md).
 
 ## 라이선스 · License
 MIT · NAMU.LABS · AI(Claude Code)로 만들었습니다 · Made with AI (Claude Code).

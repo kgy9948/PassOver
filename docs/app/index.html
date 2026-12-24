@@ -1,18 +1,18 @@
 <!DOCTYPE html>
 <html lang="ko"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>ShareNow Web — 설치 없이 보내고 받기</title>
+<title>PassOver Web — 설치 없이 보내고 받기</title>
 <meta name="description" content="설치 없이 브라우저끼리 직접 파일 · 글을 주고받기 (WebRTC, 종단 암호화 신호). 웹 메모 링크 · GitHub Gist 메모.">
-<meta name="theme-color" content="#2563eb">
+<meta name="theme-color" content="#3647c9">
 <link rel="icon" href="../icon.png">
 <style>
-:root{--bg:#0f1115;--card:#181b22;--card2:#1f232c;--line:#2a2f3a;--tx:#e9ecf2;--tx2:#9aa3b2;--ac:#3b82f6;--ac2:#22c3a6;--bad:#ef4444;--good:#22c55e}
-:root[data-theme=light]{--bg:#f5f7fb;--card:#fff;--card2:#f1f4f9;--line:#e3e7ef;--tx:#171a21;--tx2:#5d6675;--ac:#2563eb;--ac2:#0d9f86}
-@media (prefers-color-scheme:light){:root:not([data-theme=dark]){--bg:#f5f7fb;--card:#fff;--card2:#f1f4f9;--line:#e3e7ef;--tx:#171a21;--tx2:#5d6675;--ac:#2563eb;--ac2:#0d9f86}}
+:root{--bg:#0f1115;--card:#181b22;--card2:#1f232c;--line:#2a2f3a;--tx:#e9ecf2;--tx2:#9aa3b2;--ac:#8691df;--ac2:#a9b1ea;--on:#101114;--bad:#ef4444;--good:#22c55e}
+:root[data-theme=light]{--bg:#f5f7fb;--card:#fff;--card2:#f1f4f9;--line:#e3e7ef;--tx:#171a21;--tx2:#5d6675;--ac:#3647c9;--ac2:#5a69d8;--on:#fff}
+@media (prefers-color-scheme:light){:root:not([data-theme=dark]){--bg:#f5f7fb;--card:#fff;--card2:#f1f4f9;--line:#e3e7ef;--tx:#171a21;--tx2:#5d6675;--ac:#3647c9;--ac2:#5a69d8;--on:#fff}}
 *{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--tx);font:15px/1.55 system-ui,-apple-system,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo",sans-serif;min-height:100vh}
 main{max-width:720px;margin:0 auto;padding:18px 16px 80px}
 header{display:flex;align-items:center;gap:12px;margin-bottom:10px}
-.logo{width:42px;height:42px;border-radius:13px;background:linear-gradient(135deg,var(--ac),var(--ac2));display:grid;place-items:center;color:#fff;font-weight:800;font-size:21px;box-shadow:0 6px 20px #3b82f640;cursor:pointer}
+.logo{width:42px;height:42px;border-radius:13px;background:linear-gradient(135deg,var(--ac),var(--ac2));display:grid;place-items:center;color:var(--on);font-weight:800;font-size:21px;box-shadow:0 6px 20px #3647c940;cursor:pointer}
 h1{font-size:20px;margin:0}h2{font-size:17px;margin:0 0 6px}.sub{color:var(--tx2);font-size:13.5px}
 .top{margin-left:auto;display:flex;gap:6px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;margin:12px 0;animation:up .35s ease both}
@@ -22,7 +22,7 @@ h1{font-size:20px;margin:0}h2{font-size:17px;margin:0 0 6px}.sub{color:var(--tx2
 .big:hover{border-color:var(--ac);transform:translateY(-2px)}.big .ic{font-size:28px}
 .drop{border:2px dashed var(--line);border-radius:14px;padding:26px 14px;text-align:center;color:var(--tx2);cursor:pointer;transition:.15s;background:var(--card2)}
 .drop.on,.drop:hover{border-color:var(--ac);color:var(--tx)}
-button,.btn{appearance:none;border:0;border-radius:11px;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer;background:var(--ac);color:#fff;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+button,.btn{appearance:none;border:0;border-radius:11px;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer;background:var(--ac);color:var(--on);text-decoration:none;display:inline-flex;align-items:center;gap:6px}
 button.ghost,.btn.ghost{background:transparent;color:var(--tx);border:1px solid var(--line)}button.sm{padding:6px 10px;font-size:13px}
 button:disabled{opacity:.5;cursor:default}
 textarea,input[type=text],input[type=password]{width:100%;border-radius:11px;border:1px solid var(--line);background:var(--bg);color:var(--tx);padding:10px;font:inherit}
@@ -43,7 +43,7 @@ footer{color:var(--tx2);font-size:12.5px;text-align:center;margin-top:26px}foote
 </style>
 <script src="qrcode.js"></script>
 </head><body><main>
-<header><div class="logo" onclick="goHome()">⇄</div><div><h1>ShareNow Web</h1>
+<header><div class="logo" onclick="goHome()">⇄</div><div><h1>PassOver Web</h1>
 <div class="sub"><span lang-ko>설치 없이 · 어떤 기기든 · 브라우저끼리 직접</span><span lang-en>No install · any device · browser to browser</span></div></div>
 <div class="top"><button class="ghost sm" onclick="toggleLang()">EN/한</button><button class="ghost sm" id="themeB" onclick="themeToggle()">◐</button></div></header>
 
@@ -57,7 +57,7 @@ footer{color:var(--tx2);font-size:12.5px;text-align:center;margin-top:26px}foote
   <div class="big" onclick="show('gist');gistLoad()"><div class="ic">☁️</div><h2 lang-ko>GitHub 메모</h2><h2 lang-en>GitHub memos</h2>
    <div class="sub" lang-ko>내 GitHub 비밀 Gist 에 메모 보관 · 어디서나 열기 (앱과 같은 메모)</div><div class="sub" lang-en>Keep memos in your private GitHub Gist, shared with the apps.</div></div>
  </div>
- <div class="card"><b lang-ko>같은 Wi-Fi 의 ShareNow 기기로</b><b lang-en>To a ShareNow device on the same Wi-Fi</b>
+ <div class="card"><b lang-ko>같은 Wi-Fi 의 PassOver 기기로</b><b lang-en>To a PassOver device on the same Wi-Fi</b>
   <div class="sub" lang-ko>그 기기(PC · 폰 · Linux)의 '받기' 화면에 있는 QR 을 찍으면 이 브라우저에서 바로 보낼 수 있습니다. 더 빠르고 인터넷을 쓰지 않습니다.</div>
   <div class="sub" lang-en>Scan the QR on that device's Receive screen (PC, phone or Linux) to send from this browser. Faster, and no internet needed.</div>
   <div class="row"><a class="btn ghost" href="../#download"><span lang-ko>앱 · 명령줄 받기</span><span lang-en>Get the apps &amp; CLI</span></a></div></div>
@@ -103,14 +103,14 @@ footer{color:var(--tx2);font-size:12.5px;text-align:center;margin-top:26px}foote
  <div class="sub" lang-ko>'gist' 권한만 있는 토큰을 넣으세요. 토큰은 이 브라우저(localStorage)에만 저장되고 GitHub 에만 보냅니다.</div>
  <div class="sub" lang-en>Enter a token with only the 'gist' scope. It stays in this browser (localStorage) and is sent only to GitHub.</div>
  <div class="row"><input type="password" id="gTok" class="grow" placeholder="ghp_…" style="flex:1;min-width:200px"><button onclick="gistSaveTok()"><span lang-ko>저장</span><span lang-en>Save</span></button>
- <a class="btn ghost" href="https://github.com/settings/tokens/new?scopes=gist&amp;description=ShareNow" target="_blank" rel="noopener"><span lang-ko>토큰 만들기</span><span lang-en>Create token</span></a></div>
+ <a class="btn ghost" href="https://github.com/settings/tokens/new?scopes=gist&amp;description=PassOver" target="_blank" rel="noopener"><span lang-ko>토큰 만들기</span><span lang-en>Create token</span></a></div>
  <div id="gList" style="margin-top:10px"></div>
  <textarea id="gTxt" style="margin-top:10px;min-height:160px" placeholder="…"></textarea>
  <div class="row"><button class="ghost" onclick="gName=null;gTxt.value=''"><span lang-ko>새 메모</span><span lang-en>New</span></button><span class="grow"></span>
  <button class="ghost" onclick="gistDel()"><span lang-ko>지우기</span><span lang-en>Delete</span></button><button onclick="gistSave()"><span lang-ko>저장</span><span lang-en>Save</span></button></div>
  <div class="msg" id="gMsg"></div></div></section>
 
-<footer><a href="../">ShareNow</a> · <span lang-ko>파일은 서버를 거치지 않습니다 (WebRTC). 연결 신호만 공개 MQTT 중계(EMQX · HiveMQ)를 거치며, 링크 안의 열쇠로 암호화돼 중계는 내용을 볼 수 없습니다.</span><span lang-en>Files never touch a server (WebRTC). Only the connection signal passes through a public MQTT relay (EMQX · HiveMQ), encrypted with the key inside the link so the relay cannot read it.</span></footer>
+<footer><a href="../">PassOver</a> · <span lang-ko>파일은 서버를 거치지 않습니다 (WebRTC). 연결 신호만 공개 MQTT 중계(EMQX · HiveMQ)를 거치며, 링크 안의 열쇠로 암호화돼 중계는 내용을 볼 수 없습니다.</span><span lang-en>Files never touch a server (WebRTC). Only the connection signal passes through a public MQTT relay (EMQX · HiveMQ), encrypted with the key inside the link so the relay cannot read it.</span></footer>
 </main>
 <script>
 "use strict";
@@ -182,7 +182,7 @@ async function startRoom(rid,k,creator){
  else{setState(L('상대와 연결하는 중…','Connecting…'),false);const hi=()=>{if([...peers.values()].some(p=>p.dc&&p.dc.readyState=='open'))return;pub({t:'hello',name:devName})};hi();helloTimer=setInterval(hi,4000)}
  refreshTexts()}
 async function createRoom(){await startRoom(b64u(crypto.getRandomValues(new Uint8Array(9))),b64u(crypto.getRandomValues(new Uint8Array(16))),true)}
-async function shareLink(){try{await navigator.share({title:'ShareNow',url:roomLink()})}catch(e){}}
+async function shareLink(){try{await navigator.share({title:'PassOver',url:roomLink()})}catch(e){}}
 function setState(t,on){$('state').textContent=t;$('dot').classList.toggle('on',!!on)}
 function iceDone(pc,ms){return new Promise(r=>{if(pc.iceGatheringState=='complete')return r();const t=setTimeout(r,ms);pc.addEventListener('icegatheringstatechange',()=>{if(pc.iceGatheringState=='complete'){clearTimeout(t);r()}})})}
 function newPc(id,name){const pc=new RTCPeerConnection({iceServers:ICE});const p={id,name,pc,dc:null};peers.set(id,p);
@@ -247,7 +247,7 @@ function gistSaveTok(){localStorage.setItem('sn-gist',$('gTok').value.trim());gI
 async function gh(path,opt={}){const r=await fetch(GH+path,{...opt,headers:{Authorization:'Bearer '+localStorage.getItem('sn-gist'),Accept:'application/vnd.github+json',...(opt.body?{'Content-Type':'application/json'}:{})}});
  if(!r.ok)throw new Error(r.status==401?L('토큰이 맞지 않습니다','Bad token'):'GitHub '+r.status);return r.status==204?null:r.json()}
 async function gistId(){if(gId)return gId;for(let p=1;p<=10;p++){const a=await gh('/gists?per_page=100&page='+p);if(!a.length)break;const g=a.find(x=>x.description=='ShareNow memos');if(g)return gId=g.id}
- const c=await gh('/gists',{method:'POST',body:JSON.stringify({description:'ShareNow memos',public:false,files:{'README.md':{content:'ShareNow 클라우드 메모 · ShareNow cloud memos'}}})});return gId=c.id}
+ const c=await gh('/gists',{method:'POST',body:JSON.stringify({description:'ShareNow memos',public:false,files:{'README.md':{content:'PassOver 클라우드 메모 · PassOver cloud memos'}}})});return gId=c.id}
 async function gistLoad(){const m=$('gMsg');if(!localStorage.getItem('sn-gist')){m.textContent=L('토큰을 넣으면 메모를 불러옵니다','Enter a token to load memos');return}
  m.textContent=L('불러오는 중…','Loading…');try{const g=await gh('/gists/'+await gistId());gMemos=Object.entries(g.files).filter(([n])=>n!='README.md').map(([n,f])=>({n,t:f.content||''})).sort((a,b)=>b.n.localeCompare(a.n));
   $('gList').innerHTML=gMemos.map((x,i)=>'<div class="item" style="cursor:pointer" onclick="gOpen('+i+')"><span class="n">'+esc(x.t.replace(/\s+/g,' ').slice(0,90)||x.n)+'</span><span class="s">'+esc(x.n.replace(/^memo-|\.md$/g,''))+'</span></div>').join('')||'<div class="sub">'+L('메모가 없습니다','No memos')+'</div>';

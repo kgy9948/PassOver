@@ -35,7 +35,7 @@ const val VERSION = "1.2.0"
 const val DEFAULT_PORT = 47290
 const val UDP_PORT = 47291
 const val MCAST = "239.255.72.91"
-const val WEB_URL = "https://kgy9948.github.io/ShareNow/app/"
+const val WEB_URL = "https://kgy9948.github.io/PassOver/app/"
 
 data class Trusted(val id: String, val name: String, val key: String, val addr: String?)
 
@@ -48,9 +48,13 @@ object Store {
     var saveTree by androidx.compose.runtime.mutableStateOf<String?>(null)
     val trusted = mutableStateListOf<Trusted>()
     val manual = mutableStateListOf<String>()
+    /** 다운로드 안의 받은 파일 폴더 이름 */
+    var folder = "PassOver"
     fun init(c: Context) {
         if (::p.isInitialized) return
         p = c.getSharedPreferences("sharenow", 0)
+        if (!p.contains("dir")) p.edit().putString("dir", if (p.contains("id")) "ShareNow" else "PassOver").apply()   // 다운로드 안의 폴더 이름: 옛 이름 때부터 쓰던 폰은 그 폴더 그대로
+        folder = p.getString("dir", "PassOver")!!
         id = p.getString("id", null) ?: rnd(8).also { p.edit().putString("id", it).apply() }
         name = p.getString("name", null) ?: (Build.MODEL ?: "Android")
         autoAccept = p.getBoolean("autoAccept", false); theme = p.getString("theme", "auto")!!; gistToken = p.getString("gist", "")!!
@@ -351,7 +355,7 @@ object Node {
                 val pk = DatagramPacket(buf, buf.size)
                 try { s.receive(pk) } catch (e: Exception) { break }
                 try {
-                    val o = JSONObject(String(pk.data, 0, pk.length)); if (o.optString("app") != "ShareNow" || o.optString("id") == Store.id) continue
+                    val o = JSONObject(String(pk.data, 0, pk.length)); if (o.optString("app") !in listOf("ShareNow", "PassOver") || o.optString("id") == Store.id) continue
                     val addr = pk.address.hostAddress ?: continue
                     upsert(Peer(o.getString("id"), o.optString("name"), o.optString("os"), addr, o.optInt("port", DEFAULT_PORT)))
                     Known.addrs(ctx, o.getString("id"), o.optJSONArray("addrs"))
@@ -399,7 +403,7 @@ object Client {
     private val JSON = "application/json; charset=utf-8".toMediaType()
     fun info(base: String, timeoutMs: Long = 4000): JSONObject {
         val c = http.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
-        c.newCall(Request.Builder().url("$base/api/info").build()).execute().use { val o = JSONObject(it.body!!.string()); if (o.optString("app") != "ShareNow") throw IOException("ShareNow 가 아닙니다"); return o }
+        c.newCall(Request.Builder().url("$base/api/info").build()).execute().use { val o = JSONObject(it.body!!.string()); if (o.optString("app") !in listOf("ShareNow", "PassOver")) throw IOException("PassOver 가 아닙니다"); return o }
     }
     private fun keyFor(id: String?) = Store.trusted.firstOrNull { it.id == id }?.key
     private fun from() = JSONObject().put("id", Store.id).put("name", Store.name).put("os", "android")
@@ -500,11 +504,11 @@ fun describeTree(c: Context, tree: Uri, max: Int = 5000): List<SharedItem> {
 
 /** 글을 파일로 (공유 메뉴의 긴 글 · 링크 공유용) */
 fun textItem(c: Context, text: String): SharedItem {
-    val f = File(c.cacheDir, "ShareNow-" + System.currentTimeMillis() + ".txt"); f.writeText(text)
+    val f = File(c.cacheDir, "PassOver-" + System.currentTimeMillis() + ".txt"); f.writeText(text)
     return SharedItem(androidx.core.content.FileProvider.getUriForFile(c, "com.namulabs.sharenow.files", f), f.name, f.length(), "text/plain")
 }
 
-/** GitHub 비밀 Gist 'ShareNow memos' (PC core/Gist.cs · 웹과 같은 메모) */
+/** GitHub 비밀 Gist 'PassOver memos' (PC core/Gist.cs · 웹과 같은 메모) */
 object Gist {
     data class Memo(val name: String, val text: String)
     private var gid: String? = null
@@ -517,7 +521,7 @@ object Gist {
         gid?.let { return it }
         for (p in 1..10) { val a = JSONArray(req("/gists?per_page=100&page=$p")); if (a.length() == 0) break
             for (i in 0 until a.length()) if (a.getJSONObject(i).optString("description") == "ShareNow memos") return a.getJSONObject(i).getString("id").also { gid = it } }
-        val c = JSONObject(req("/gists", "POST", JSONObject().put("description", "ShareNow memos").put("public", false).put("files", JSONObject().put("README.md", JSONObject().put("content", "ShareNow 클라우드 메모 · ShareNow cloud memos")))))
+        val c = JSONObject(req("/gists", "POST", JSONObject().put("description", "ShareNow memos").put("public", false).put("files", JSONObject().put("README.md", JSONObject().put("content", "PassOver 클라우드 메모 · PassOver cloud memos")))))
         return c.getString("id").also { gid = it }
     }
     fun reset() { gid = null }

@@ -15,7 +15,7 @@ string Opt(string name) { int i = argv.IndexOf(name); if (i < 0 || i + 1 >= argv
 bool Flag(params string[] names) { bool f = false; foreach (var n in names) while (argv.Remove(n)) f = true; return f; }
 
 if (argv.Count == 0 || Flag("-h", "--help", "help")) { Help(); return 0; }
-if (Flag("-v", "--version", "version")) { Console.WriteLine("sharenow " + Settings.Version); return 0; }
+if (Flag("-v", "--version", "version")) { Console.WriteLine("passover " + Settings.Version); return 0; }
 string cmd = argv[0]; argv.RemoveAt(0);
 try
 {
@@ -35,7 +35,7 @@ try
         case "memo": return await Memo();
         case "config": return Config();
         case "service": return Service();
-        case "web": Console.WriteLine("https://kgy9948.github.io/ShareNow/app/"); return 0;
+        case "web": Console.WriteLine("https://kgy9948.github.io/PassOver/app/"); return 0;
         default: Err(L("모르는 명령: ", "Unknown command: ") + cmd); Help(); return 2;
     }
 }
@@ -44,51 +44,51 @@ catch (Exception ex) { Err(ex.Message); return 1; }
 void Help()
 {
     Console.WriteLine(KO ? $$"""
-    ShareNow {{Settings.Version}} — 어디서나 보내고 받기 (Windows · Linux · macOS)
+    PassOver {{Settings.Version}} — 어디서나 보내고 받기 (Windows · Linux · macOS)
 
     보내기
-      sharenow send <파일...> [--to 기기]          파일 보내기 (기기: 이름 · IP · Tailscale 이름)
-      sharenow text "<글>" [--to 기기]            글 · 링크 보내기
-      sharenow clip [--to 기기]                   내 클립보드(텍스트)를 보내기
-      sharenow link <파일...> [--text "글"] [--minutes 60]
+      passover send <파일...> [--to 기기]          파일 보내기 (기기: 이름 · IP · Tailscale 이름)
+      passover text "<글>" [--to 기기]            글 · 링크 보내기
+      passover clip [--to 기기]                   내 클립보드(텍스트)를 보내기
+      passover link <파일...> [--text "글"] [--minutes 60]
                                                   QR · 링크로 공유 (받는 쪽은 브라우저만)
     받기
-      sharenow recv [--dir 폴더] [--yes]          켜 둔 동안 받기 (--yes: 묻지 않고)
-      sharenow daemon [--yes] [--upnp]            계속 받기 (Taildrop 처럼, 믿는 기기는 바로 · --upnp: 공유기에 포트 열어 인터넷에서도)
-      sharenow service install|uninstall          (Linux) 로그인하면 데몬 자동 실행 (systemd)
+      passover recv [--dir 폴더] [--yes]          켜 둔 동안 받기 (--yes: 묻지 않고)
+      passover daemon [--yes] [--upnp]            계속 받기 (Taildrop 처럼, 믿는 기기는 바로 · --upnp: 공유기에 포트 열어 인터넷에서도)
+      passover service install|uninstall          (Linux) 로그인하면 데몬 자동 실행 (systemd)
     기기
-      sharenow list                               주변 기기
-      sharenow pin                                이 기기의 짝짓기 PIN (recv · daemon · 앱이 켜져 있을 때)
-      sharenow pair <기기> <PIN>                  짝짓기 → 서로 묻지 않고 받기 · 클립보드 동기화
-      sharenow untrust <기기>                     짝 끊기
-      sharenow add-peer <주소>                    멀티캐스트가 안 되는 망(Tailscale 등) 기기 추가
+      passover list                               주변 기기
+      passover pin                                이 기기의 짝짓기 PIN (recv · daemon · 앱이 켜져 있을 때)
+      passover pair <기기> <PIN>                  짝짓기 → 서로 묻지 않고 받기 · 클립보드 동기화
+      passover untrust <기기>                     짝 끊기
+      passover add-peer <주소>                    멀티캐스트가 안 되는 망(Tailscale 등) 기기 추가
     그 밖
-      sharenow memo [list | add "글" | get <이름> | rm <이름> | token <GitHub 토큰>]
-      sharenow config [name|dir|port|auto-accept|lang <값>]
-      sharenow web                                인터넷 너머로 보내는 웹 주소
+      passover memo [list | add "글" | get <이름> | rm <이름> | token <GitHub 토큰>]
+      passover config [name|dir|port|auto-accept|lang <값>]
+      passover web                                인터넷 너머로 보내는 웹 주소
     """ : $$"""
-    ShareNow {{Settings.Version}} — send and receive anywhere (Windows · Linux · macOS)
+    PassOver {{Settings.Version}} — send and receive anywhere (Windows · Linux · macOS)
 
     Send
-      sharenow send <files...> [--to device]      send files (device: name, IP or Tailscale name)
-      sharenow text "<text>" [--to device]        send text or a link
-      sharenow clip [--to device]                 send your clipboard text
-      sharenow link <files...> [--text "t"] [--minutes 60]
+      passover send <files...> [--to device]      send files (device: name, IP or Tailscale name)
+      passover text "<text>" [--to device]        send text or a link
+      passover clip [--to device]                 send your clipboard text
+      passover link <files...> [--text "t"] [--minutes 60]
                                                   share by QR / link (receiver only needs a browser)
     Receive
-      sharenow recv [--dir folder] [--yes]        receive while running (--yes: don't ask)
-      sharenow daemon [--yes] [--upnp]            keep receiving (like Taildrop; paired devices go straight in; --upnp: open the port on the router)
-      sharenow service install|uninstall          (Linux) run the daemon at login (systemd)
+      passover recv [--dir folder] [--yes]        receive while running (--yes: don't ask)
+      passover daemon [--yes] [--upnp]            keep receiving (like Taildrop; paired devices go straight in; --upnp: open the port on the router)
+      passover service install|uninstall          (Linux) run the daemon at login (systemd)
     Devices
-      sharenow list                               nearby devices
-      sharenow pin                                this device's pairing PIN (needs recv / daemon / app running)
-      sharenow pair <device> <PIN>                pair: receive without asking, clipboard sync
-      sharenow untrust <device>                   unpair
-      sharenow add-peer <address>                 add a device on a network without multicast (Tailscale etc.)
+      passover list                               nearby devices
+      passover pin                                this device's pairing PIN (needs recv / daemon / app running)
+      passover pair <device> <PIN>                pair: receive without asking, clipboard sync
+      passover untrust <device>                   unpair
+      passover add-peer <address>                 add a device on a network without multicast (Tailscale etc.)
     Other
-      sharenow memo [list | add "text" | get <name> | rm <name> | token <GitHub token>]
-      sharenow config [name|dir|port|auto-accept|lang <value>]
-      sharenow web                                web address for sending over the internet
+      passover memo [list | add "text" | get <name> | rm <name> | token <GitHub token>]
+      passover config [name|dir|port|auto-accept|lang <value>]
+      passover web                                web address for sending over the internet
     """);
 }
 
@@ -123,7 +123,7 @@ async Task<(string url, string id, string name)> Target(string to)
     {
         // 주소처럼 보이면 바로 (이름에 점이 있는 기기면 아래 목록에서 다시)
         try { string u = Net.ToBaseUrl(to); var info = await Client.Info(u, TimeSpan.FromSeconds(5)); return (u, (string)info["id"], (string)info["name"]); }
-        catch (Exception e) { addrErr = L($"{to} 에 연결할 수 없습니다 ({e.Message}). 받는 쪽에 ShareNow 가 켜져 있는지, 방화벽이 막지 않는지 확인하세요.", $"Cannot reach {to} ({e.Message}). Check ShareNow is running there and no firewall blocks it."); }
+        catch (Exception e) { addrErr = L($"{to} 에 연결할 수 없습니다 ({e.Message}). 받는 쪽에 PassOver 가 켜져 있는지, 방화벽이 막지 않는지 확인하세요.", $"Cannot reach {to} ({e.Message}). Check PassOver is running there and no firewall blocks it."); }
     }
     Console.Error.WriteLine(L("주변 기기를 찾는 중…", "Looking for nearby devices…"));
     var peers = await Discover();
@@ -132,9 +132,9 @@ async Task<(string url, string id, string name)> Target(string to)
         var m = peers.Where(p => p.Id == to || p.Name.Equals(to, StringComparison.OrdinalIgnoreCase)).ToList();
         if (m.Count == 0) m = peers.Where(p => p.Name.StartsWith(to, StringComparison.OrdinalIgnoreCase) || p.Name.Contains(to, StringComparison.OrdinalIgnoreCase)).ToList();
         if (m.Count == 1) return (m[0].BaseUrl, m[0].Id, m[0].Name);
-        if (m.Count > 1) peers = m; else throw new InvalidOperationException(addrErr ?? L($"'{to}' 기기를 찾지 못했습니다. 같은 망인지, 받는 쪽에 ShareNow 가 켜져 있는지 확인하세요. (다른 망이면 주소로: --to 100.x.y.z)", $"Device '{to}' not found. Check it's on the same network and ShareNow is running there (other networks: --to 100.x.y.z)."));
+        if (m.Count > 1) peers = m; else throw new InvalidOperationException(addrErr ?? L($"'{to}' 기기를 찾지 못했습니다. 같은 망인지, 받는 쪽에 PassOver 가 켜져 있는지 확인하세요. (다른 망이면 주소로: --to 100.x.y.z)", $"Device '{to}' not found. Check it's on the same network and PassOver is running there (other networks: --to 100.x.y.z)."));
     }
-    if (peers.Count == 0) throw new InvalidOperationException(L("주변에 ShareNow 기기가 없습니다. --to 로 주소를 직접 적거나, 브라우저로 받으려면 'sharenow link' 를 쓰세요.", "No ShareNow devices nearby. Use --to <address>, or 'sharenow link' to share with a browser."));
+    if (peers.Count == 0) throw new InvalidOperationException(L("주변에 PassOver 기기가 없습니다. --to 로 주소를 직접 적거나, 브라우저로 받으려면 'passover link' 를 쓰세요.", "No PassOver devices nearby. Use --to <address>, or 'passover link' to share with a browser."));
     if (peers.Count == 1) return (peers[0].BaseUrl, peers[0].Id, peers[0].Name);
     if (Console.IsInputRedirected) throw new InvalidOperationException(L("기기가 여럿입니다. --to 로 고르세요: ", "Several devices; pick one with --to: ") + string.Join(", ", peers.Select(p => p.Name)));
     for (int i = 0; i < peers.Count; i++) Console.WriteLine($"  {i + 1}) {peers[i].Name}  ({peers[i].Addr}, {peers[i].Os})");
@@ -195,7 +195,7 @@ async Task<int> Recv(bool daemon)
     string dir = Opt("--dir"); if (dir != null) S.SaveDir = Path.GetFullPath(dir);
     bool yes = Flag("--yes", "-y");
     if (yes) S.AutoAccept = true;
-    if (Flag("--upnp")) { S.Upnp = true; S.Save(); }   // 공유기에 포트 열기 (끄기: sharenow config upnp off)
+    if (Flag("--upnp")) { S.Upnp = true; S.Save(); }   // 공유기에 포트 열기 (끄기: passover config upnp off)
     using var node = new Node(S);
     node.Upnp.Changed += () => { if (node.Upnp.Status.Length > 0) Console.WriteLine("  UPnP · " + node.Upnp.Status); };
     var gate = new SemaphoreSlim(1, 1);
@@ -296,7 +296,7 @@ async Task<int> List()
 {
     Console.Error.WriteLine(L("찾는 중…", "Searching…"));
     var peers = await Discover(3);
-    if (peers.Count == 0) { Console.WriteLine(L("주변에 ShareNow 기기가 없습니다", "No ShareNow devices nearby")); return 0; }
+    if (peers.Count == 0) { Console.WriteLine(L("주변에 PassOver 기기가 없습니다", "No PassOver devices nearby")); return 0; }
     foreach (var p in peers)
         Console.WriteLine($"  {p.Name,-24} {p.Addr + ":" + p.Port,-24} {p.Os,-8} {(S.Trusted.Any(t => t.Id == p.Id) ? L("짝지음", "paired") : "")}{(p.Manual ? L(" · 직접 추가", " · manual") : "")}");
     return 0;
@@ -305,14 +305,14 @@ async Task<int> List()
 async Task<int> Pin()
 {
     var o = await Local("/api/local/pin" + (Flag("--new") ? "?renew=1" : ""));
-    if (o == null) throw new InvalidOperationException(L("이 기기에서 ShareNow 가 받는 중이 아닙니다. 먼저 'sharenow recv' 나 'sharenow daemon' 을 켜세요.", "ShareNow isn't receiving on this device. Start 'sharenow recv' or 'sharenow daemon' first."));
-    Console.WriteLine(L($"PIN: {o["pin"]}   (10분 동안 · 다른 기기에서: sharenow pair {o["name"]} {o["pin"]})", $"PIN: {o["pin"]}   (valid 10 min · on the other device: sharenow pair {o["name"]} {o["pin"]})"));
+    if (o == null) throw new InvalidOperationException(L("이 기기에서 PassOver 가 받는 중이 아닙니다. 먼저 'passover recv' 나 'passover daemon' 을 켜세요.", "PassOver isn't receiving on this device. Start 'passover recv' or 'passover daemon' first."));
+    Console.WriteLine(L($"PIN: {o["pin"]}   (10분 동안 · 다른 기기에서: passover pair {o["name"]} {o["pin"]})", $"PIN: {o["pin"]}   (valid 10 min · on the other device: passover pair {o["name"]} {o["pin"]})"));
     return 0;
 }
 
 async Task<int> Pair()
 {
-    if (argv.Count < 2) throw new ArgumentException(L("사용법: sharenow pair <기기> <PIN>", "Usage: sharenow pair <device> <PIN>"));
+    if (argv.Count < 2) throw new ArgumentException(L("사용법: passover pair <기기> <PIN>", "Usage: passover pair <device> <PIN>"));
     var (url, id, name) = await Target(argv[0]);
     var tp = await Client.Pair(S, url, argv[1]);
     await Reload();
@@ -338,7 +338,7 @@ async Task<int> Memo()
         Console.WriteLine(S.GistToken.Length > 0 ? L("GitHub 토큰을 저장했습니다 (gist 권한만 있으면 됩니다)", "Saved the GitHub token (needs only the gist scope)") : L("토큰을 지웠습니다", "Token removed"));
         return 0;
     }
-    if (string.IsNullOrEmpty(S.GistToken)) throw new InvalidOperationException(L("먼저 GitHub 토큰을 넣으세요: sharenow memo token <토큰>  (github.com/settings/tokens 에서 gist 권한으로 만들기)", "Set a GitHub token first: sharenow memo token <token>  (create one with the gist scope at github.com/settings/tokens)"));
+    if (string.IsNullOrEmpty(S.GistToken)) throw new InvalidOperationException(L("먼저 GitHub 토큰을 넣으세요: passover memo token <토큰>  (github.com/settings/tokens 에서 gist 권한으로 만들기)", "Set a GitHub token first: passover memo token <token>  (create one with the gist scope at github.com/settings/tokens)"));
     var g = new Gist(S.GistToken);
     switch (sub)
     {
@@ -390,21 +390,22 @@ int Config()
 int Service()
 {
     string sub = argv.FirstOrDefault() ?? "status";
-    if (!OperatingSystem.IsLinux()) { Console.WriteLine(L("서비스 등록은 Linux(systemd) 용입니다. Windows 는 ShareNow 앱의 '시작할 때 켜기'를 쓰세요.", "Service setup is for Linux (systemd). On Windows use the ShareNow app's 'start with Windows'.")); return 1; }
+    if (!OperatingSystem.IsLinux()) { Console.WriteLine(L("서비스 등록은 Linux(systemd) 용입니다. Windows 는 PassOver 앱의 '시작할 때 켜기'를 쓰세요.", "Service setup is for Linux (systemd). On Windows use the PassOver app's 'start with Windows'.")); return 1; }
     string unitDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "systemd", "user");
-    string unit = Path.Combine(unitDir, "sharenow.service");
+    string unit = Path.Combine(unitDir, "passover.service"), oldUnit = Path.Combine(unitDir, "sharenow.service");
     string exe = Environment.ProcessPath;
     int Run(string a) { try { var p = Process.Start(new ProcessStartInfo("systemctl", "--user " + a) { UseShellExecute = false }); p.WaitForExit(); return p.ExitCode; } catch (Exception e) { Err(e.Message); return 1; } }
+    void DropOld() { if (!File.Exists(oldUnit)) return; Run("disable --now sharenow.service"); try { File.Delete(oldUnit); } catch { } }   // 옛 이름으로 등록한 서비스
     if (sub == "install")
     {
-        Directory.CreateDirectory(unitDir);
-        File.WriteAllText(unit, $"[Unit]\nDescription=ShareNow receiver\nAfter=network-online.target\n\n[Service]\nExecStart=\"{exe}\" daemon{(Flag("--yes") ? " --yes" : "")}\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n");
-        Run("daemon-reload"); int rc = Run("enable --now sharenow.service");
+        Directory.CreateDirectory(unitDir); DropOld();
+        File.WriteAllText(unit, $"[Unit]\nDescription=PassOver receiver\nAfter=network-online.target\n\n[Service]\nExecStart=\"{exe}\" daemon{(Flag("--yes") ? " --yes" : "")}\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n");
+        Run("daemon-reload"); int rc = Run("enable --now passover.service");
         Console.WriteLine(rc == 0 ? L("✓ 등록했습니다. 로그아웃해도 계속 받으려면: loginctl enable-linger $USER", "✓ Installed. To keep receiving after logout: loginctl enable-linger $USER") : L("systemctl 실행에 실패했습니다", "systemctl failed"));
         return rc;
     }
-    if (sub == "uninstall") { Run("disable --now sharenow.service"); try { File.Delete(unit); } catch { } Run("daemon-reload"); Console.WriteLine(L("✓ 지웠습니다", "✓ Removed")); return 0; }
-    return Run("status sharenow.service");
+    if (sub == "uninstall") { DropOld(); Run("disable --now passover.service"); try { File.Delete(unit); } catch { } Run("daemon-reload"); Console.WriteLine(L("✓ 지웠습니다", "✓ Removed")); return 0; }
+    return Run("status " + (File.Exists(unit) || !File.Exists(oldUnit) ? "passover" : "sharenow") + ".service");
 }
 
 static class Clipboard

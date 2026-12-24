@@ -28,7 +28,7 @@ class ReceiveTile : TileService() {
     private fun update(on: Boolean = Node.running.value || NodeService.running) {
         val t = qsTile ?: return
         t.state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        t.label = L("ShareNow 받기", "ShareNow receive")
+        t.label = L("PassOver 받기", "PassOver receive")
         if (Build.VERSION.SDK_INT >= 29) t.subtitle = if (on) L("켜짐", "On") else L("꺼짐", "Off")
         t.icon = Icon.createWithResource(this, R.drawable.ic_stat)
         t.updateTile()

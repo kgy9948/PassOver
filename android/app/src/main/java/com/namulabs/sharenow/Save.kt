@@ -28,7 +28,7 @@ object SaveTo {
 
     /** 화면에 보일 이름 */
     fun label(c: Context): String {
-        val t = tree(c) ?: return L("다운로드/ShareNow (기본)", "Download/ShareNow (default)")
+        val t = tree(c) ?: return L("다운로드/PassOver (기본)", "Download/PassOver (default)")
         val id = runCatching { DocumentsContract.getTreeDocumentId(t) }.getOrNull() ?: return t.toString()
         // "primary:Movies/Share" → 내장 저장소/Movies/Share, "1234-ABCD:Pics" → SD · USB (1234-ABCD)/Pics
         val vol = id.substringBefore(':'); val path = id.substringAfter(':', "")
@@ -72,7 +72,7 @@ object SaveTo {
         val pending = size < 0 || size >= (1 shl 20)
         val u = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name); if (!mime.isNullOrEmpty()) put(MediaStore.Downloads.MIME_TYPE, mime)
-            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ShareNow" + dirs.joinToString("") { "/$it" }); if (pending) put(MediaStore.Downloads.IS_PENDING, 1)
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + Store.folder + dirs.joinToString("") { "/$it" }); if (pending) put(MediaStore.Downloads.IS_PENDING, 1)
         }) ?: return null
         return Out(u, cr.openOutputStream(u) ?: return null, false, pending)
     }

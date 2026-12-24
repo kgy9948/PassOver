@@ -82,14 +82,16 @@ public sealed class MiniHttp : IDisposable
     public MiniHttp(Func<Req, Res, Task> handler) { _handler = handler; }
 
     /// <summary>port 가 쓰이고 있으면 다음 번호로 (최대 +20)</summary>
+    /// <summary>시험용 (환경 변수 SHARENOW_LOCAL=1): 이 PC 안에서만 받고 주변 기기를 찾지 않음</summary>
+    public static readonly bool LocalOnly = Environment.GetEnvironmentVariable("SHARENOW_LOCAL") == "1";
     public int Start(int port)
     {
         for (int p = port; p < port + 20; p++)
         {
             try
             {
-                var l = new TcpListener(IPAddress.IPv6Any, p);
-                try { l.Server.DualMode = true; } catch { l = new TcpListener(IPAddress.Any, p); }
+                var l = new TcpListener(LocalOnly ? IPAddress.Loopback : IPAddress.IPv6Any, p);
+                if (!LocalOnly) try { l.Server.DualMode = true; } catch { l = new TcpListener(IPAddress.Any, p); }
                 l.Start(64);
                 _l = l; Port = p;
                 _ = Task.Run(AcceptLoop);

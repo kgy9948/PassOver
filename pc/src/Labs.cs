@@ -165,7 +165,7 @@ public static class SysLabs
     /// <summary>(개발용) 백업 · 되돌리기 시험: 진짜 시스템 대신 HKCU\Software\NowTest\ShareNow 값으로. 끝나면 키를 지움</summary>
     public static string SelfTest()
     {
-        const string K = @"Software\NowTest\ShareNow";
+        const string K = @"Software\NowTest\PassOver";
         var log = new System.Text.StringBuilder();
         void Check(bool ok, string what) => log.AppendLine((ok ? "PASS " : "FAIL ") + what);
         try

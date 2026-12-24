@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- namu/make.py 가 만든 파일 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <group android:pivotX="54" android:pivotY="54" android:scaleX="1.000" android:scaleY="1.000">
+    <path android:fillType="evenOdd" android:fillColor="#FFFFFF" android:pathData="M38,56L47.5,56C48.88,56 50,57.12 50,58.5L50,68C50,72.97 45.97,77 41,77L31.5,77C30.12,77 29,75.88 29,74.5L29,65C29,60.03 33.03,56 38,56Z" />
+    <path android:fillType="evenOdd" android:fillColor="#FFFFFF" android:pathData="M67,56L76.5,56C77.88,56 79,57.12 79,58.5L79,68C79,72.97 74.97,77 70,77L60.5,77C59.12,77 58,75.88 58,74.5L58,65C58,60.03 62.03,56 67,56Z" />
+    <path android:fillType="evenOdd" android:fillColor="#FFFFFF" android:fillAlpha="0.55" android:pathData="M33.16,45.95C34.45,41.15 37.53,37.02 41.76,34.4C46,31.79 51.07,30.9 55.94,31.9C60.82,32.91 65.12,35.74 67.97,39.82C68.43,40.47 68.61,41.27 68.47,42.06C68.33,42.84 67.89,43.54 67.24,43.99C66.58,44.45 65.78,44.63 65,44.49C64.21,44.35 63.51,43.91 63.06,43.26C61.08,40.44 58.1,38.48 54.73,37.78C51.36,37.08 47.84,37.7 44.91,39.51C41.98,41.32 39.85,44.18 38.96,47.51C38.75,48.27 38.25,48.93 37.56,49.33C36.87,49.73 36.05,49.83 35.29,49.63C34.52,49.42 33.86,48.92 33.46,48.23C33.07,47.54 32.96,46.72 33.16,45.95Z" />
+    <path android:fillType="evenOdd" android:fillColor="#FFFFFF" android:fillAlpha="0.55" android:pathData="M61.05,46.42C60.12,45.87 60.15,45.19 61.13,44.74L73.87,38.76C74.85,38.31 75.39,38.71 75.21,39.78L73.29,51.72C73.11,52.79 72.38,53.13 71.45,52.58Z" />
+  </group>
+</vector>

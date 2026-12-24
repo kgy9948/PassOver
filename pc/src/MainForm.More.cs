@@ -13,7 +13,7 @@ public sealed partial class MainForm
         var k = Card(page, L("GitHub 연결", "Connect GitHub"), L("github.com 에서 'gist' 권한만 있는 토큰을 만들어 넣으세요. 토큰은 이 PC 에 Windows 암호화(DPAPI)로 보관합니다.", "Create a token with only the 'gist' scope on github.com and paste it here. It is kept on this PC with Windows encryption (DPAPI)."));
         _token = Box(340, true); _token.Text = S.GistToken;
         k.Add(new Row(_token, Btn(L("저장", "Save"), async (_, _) => { S.GistToken = _token.Text.Trim(); S.Save(); await LoadMemos(); }, FlatButton.Kind.Primary, Ui.GCheck),
-            Btn(L("토큰 만들기 페이지", "Token page"), (_, _) => App.OpenUrl("https://github.com/settings/tokens/new?scopes=gist&description=ShareNow"), glyph: Ui.GKey)));
+            Btn(L("토큰 만들기 페이지", "Token page"), (_, _) => App.OpenUrl("https://github.com/settings/tokens/new?scopes=gist&description=PassOver"), glyph: Ui.GKey)));
         var c = Card(page, L("메모", "Memo"), L("토큰 없이도 '웹 메모 링크'는 됩니다: 글을 링크 안에 담아 서버에 올리지 않습니다.", "'Web memo link' works without a token: the text goes inside the link and is never uploaded."));
         c.Add(Ui.Sub(L("저장된 메모 (누르면 열림)", "Saved memos (click to open)")));
         _memos = c.Add(Ui.Input(new ListBox { Height = 140, BorderStyle = BorderStyle.FixedSingle, IntegralHeight = false, Tag = "fill" }));
@@ -46,7 +46,7 @@ public sealed partial class MainForm
             _memoList = await new Gist(S.GistToken).List();
             _memos.Items.Clear();
             foreach (var m in _memoList) { string one = m.Text.Replace("\r", "").Replace('\n', ' ').Trim(); _memos.Items.Add(one.Length == 0 ? m.Name : one.Length > 80 ? one[..80] + "…" : one); }
-            _memoMsg.Text = L($"{_memoList.Count}개 · 내 GitHub 비밀 Gist 'ShareNow memos'", $"{_memoList.Count} memos · private Gist 'ShareNow memos' on your GitHub");
+            _memoMsg.Text = L($"{_memoList.Count}개 · 내 GitHub 비밀 Gist 'PassOver memos'", $"{_memoList.Count} memos · private Gist 'PassOver memos' on your GitHub");
         }
         catch (Exception ex) { _memoMsg.Text = L("실패: ", "Failed: ") + ex.Message; }
     }
@@ -59,7 +59,7 @@ public sealed partial class MainForm
     async Task DeleteMemo()
     {
         if (_memoName == null) return;
-        if (MessageBox.Show(this, L("이 메모를 지울까요? (Gist 에서도 지워집니다)", "Delete this memo? (It is removed from the Gist too)"), "ShareNow", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+        if (MessageBox.Show(this, L("이 메모를 지울까요? (Gist 에서도 지워집니다)", "Delete this memo? (It is removed from the Gist too)"), "PassOver", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
         try { await new Gist(S.GistToken).Delete(_memoName); _memoName = null; _memo.Text = ""; await LoadMemos(); }
         catch (Exception ex) { _memoMsg.Text = L("실패: ", "Failed: ") + ex.Message; }
     }
@@ -81,13 +81,13 @@ public sealed partial class MainForm
     // ───────────── 인터넷 · 다른 기기 ─────────────
     void BuildWeb(FlowLayoutPanel page)
     {
-        var w = Card(page, L("ShareNow 웹 (설치 없이 · 인터넷 너머)", "ShareNow Web (no install · across the internet)"), L("브라우저 두 개가 직접 연결해(WebRTC) 주고받습니다. 파일은 어떤 서버에도 올라가지 않고, 연결 신호는 링크 안의 열쇠로 암호화됩니다.", "Two browsers connect directly (WebRTC). Files never go to any server, and the connection signal is encrypted with the key inside the link."));
-        w.Add(new Row(Btn(L("ShareNow 웹 열기", "Open ShareNow Web"), (_, _) => App.OpenUrl(WebUrl), FlatButton.Kind.Primary, Ui.GGlobe), Btn(L("주소 복사", "Copy address"), (_, _) => Clipboard.SetText(WebUrl), glyph: Ui.GCopy)));
-        var a = Card(page, L("폰 · 태블릿", "Phones · tablets"), L("Android 앱은 같은 Wi-Fi 의 ShareNow 와 바로 주고받고, 공유 메뉴 · QR 스캔 · Wi-Fi Direct 를 지원합니다. iPhone 은 앱 없이 QR · 링크 · 웹으로 됩니다.", "The Android app sends and receives with ShareNow on the same Wi-Fi and supports the share menu, QR scanning and Wi-Fi Direct. iPhones work without an app through QR, links and the web."));
-        a.Add(new Row(Btn(L("다운로드 페이지", "Download page"), (_, _) => App.OpenUrl("https://kgy9948.github.io/ShareNow/#download"), glyph: Ui.GDownload)));
-        var l = Card(page, L("Linux · macOS · 명령줄", "Linux · macOS · command line"), L("sharenow 명령 하나로 보내기 · 받기 · QR 링크 · 메모. Linux 에서는 'sharenow service install' 로 Taildrop 처럼 늘 받아 둡니다.", "One sharenow command to send, receive, make QR links and memos. On Linux, 'sharenow service install' keeps it receiving, like Taildrop."));
-        l.Add(Ui.Text(L("sharenow send 사진.jpg --to 내PC\nsharenow daemon\nsharenow link 문서.pdf", "sharenow send photo.jpg --to my-pc\nsharenow daemon\nsharenow link doc.pdf"), new Font("Consolas", 10f), P.Text, new Padding(0, 4, 0, 8)));
-        l.Add(new Row(Btn(L("명령줄 받기", "Get the command line"), (_, _) => App.OpenUrl("https://github.com/kgy9948/ShareNow/releases/latest"), glyph: Ui.GDownload)));
+        var w = Card(page, L("PassOver 웹 (설치 없이 · 인터넷 너머)", "PassOver Web (no install · across the internet)"), L("브라우저 두 개가 직접 연결해(WebRTC) 주고받습니다. 파일은 어떤 서버에도 올라가지 않고, 연결 신호는 링크 안의 열쇠로 암호화됩니다.", "Two browsers connect directly (WebRTC). Files never go to any server, and the connection signal is encrypted with the key inside the link."));
+        w.Add(new Row(Btn(L("PassOver 웹 열기", "Open PassOver Web"), (_, _) => App.OpenUrl(WebUrl), FlatButton.Kind.Primary, Ui.GGlobe), Btn(L("주소 복사", "Copy address"), (_, _) => Clipboard.SetText(WebUrl), glyph: Ui.GCopy)));
+        var a = Card(page, L("폰 · 태블릿", "Phones · tablets"), L("Android 앱은 같은 Wi-Fi 의 PassOver 와 바로 주고받고, 공유 메뉴 · QR 스캔 · Wi-Fi Direct 를 지원합니다. iPhone 은 앱 없이 QR · 링크 · 웹으로 됩니다.", "The Android app sends and receives with PassOver on the same Wi-Fi and supports the share menu, QR scanning and Wi-Fi Direct. iPhones work without an app through QR, links and the web."));
+        a.Add(new Row(Btn(L("다운로드 페이지", "Download page"), (_, _) => App.OpenUrl("https://kgy9948.github.io/PassOver/#download"), glyph: Ui.GDownload)));
+        var l = Card(page, L("Linux · macOS · 명령줄", "Linux · macOS · command line"), L("passover 명령 하나로 보내기 · 받기 · QR 링크 · 메모. Linux 에서는 'passover service install' 로 Taildrop 처럼 늘 받아 둡니다.", "One passover command to send, receive, make QR links and memos. On Linux, 'passover service install' keeps it receiving, like Taildrop."));
+        l.Add(Ui.Text(L("passover send 사진.jpg --to 내PC\npassover daemon\npassover link 문서.pdf", "passover send photo.jpg --to my-pc\npassover daemon\npassover link doc.pdf"), new Font("Consolas", 10f), P.Text, new Padding(0, 4, 0, 8)));
+        l.Add(new Row(Btn(L("명령줄 받기", "Get the command line"), (_, _) => App.OpenUrl("https://github.com/kgy9948/PassOver/releases/latest"), glyph: Ui.GDownload)));
     }
 
     // ───────────── 테마 · 정보 ─────────────
@@ -140,15 +140,15 @@ public sealed partial class MainForm
             L("Wi-Fi 가 끊기면 못 간 파일부터 다시 보냅니다. 짝짓지 않은 기기는 다시 수락해야 합니다.", "Resends the files that didn't arrive when Wi-Fi drops. Unpaired devices must accept again."));
 
         var sys = Card(page, L("🧪 시스템 튜닝 (Windows 설정을 건드림)", "🧪 System tuning (touches Windows settings)"),
-            L("주고받는 동안에만 켜지고, 끝나고 15초 뒤 · 끌 때 · 앱을 끌 때 · 제거할 때 원래 값으로 돌아갑니다. 켤 때 무엇을 바꾸는지 보여 줍니다.", "Active only while sending or receiving; restored 15 s after, when turned off, when ShareNow quits and on uninstall. You'll see exactly what changes before turning one on."));
+            L("주고받는 동안에만 켜지고, 끝나고 15초 뒤 · 끌 때 · 앱을 끌 때 · 제거할 때 원래 값으로 돌아갑니다. 켤 때 무엇을 바꾸는지 보여 줍니다.", "Active only while sending or receiving; restored 15 s after, when turned off, when PassOver quits and on uninstall. You'll see exactly what changes before turning one on."));
         LabSwitch(sys, "lab.keepAwake", L("🧪 주고받는 동안 PC 잠들지 않게", "🧪 Keep the PC awake while transferring"),
             L("큰 파일을 받는 중에 PC 가 절전 모드로 들어가 끊기는 것을 막습니다.", "Stops the PC from going to sleep in the middle of a big transfer."),
             warn: () => LabWarnForm.Ask(this, L("주고받는 동안 PC 잠들지 않게", "Keep the PC awake while transferring"),
-                L("• 주고받는 동안 Windows 에 'ShareNow 가 시스템을 쓰는 중' 전원 요청을 겁니다 (SetThreadExecutionState · ES_SYSTEM_REQUIRED).\n• 레지스트리 · 전원 계획은 바꾸지 않습니다. 'powercfg /requests' 에 ShareNow 가 보입니다.",
-                  "• While transferring, ShareNow tells Windows the system is in use (SetThreadExecutionState · ES_SYSTEM_REQUIRED).\n• No registry or power plan values change. ShareNow shows up in 'powercfg /requests'."),
+                L("• 주고받는 동안 Windows 에 'PassOver 가 시스템을 쓰는 중' 전원 요청을 겁니다 (SetThreadExecutionState · ES_SYSTEM_REQUIRED).\n• 레지스트리 · 전원 계획은 바꾸지 않습니다. 'powercfg /requests' 에 PassOver 가 보입니다.",
+                  "• While transferring, PassOver tells Windows the system is in use (SetThreadExecutionState · ES_SYSTEM_REQUIRED).\n• No registry or power plan values change. PassOver shows up in 'powercfg /requests'."),
                 L("• 전송이 멈춘 채 오래 남아 있으면 그동안 PC 가 자동으로 잠들지 않아 배터리가 더 닳습니다.\n• 노트북 덮개를 닫거나 직접 절전하는 것은 막지 않습니다.",
                   "• If a transfer hangs, the PC won't fall asleep on its own meanwhile, using more battery.\n• Closing the lid or choosing Sleep yourself still works."),
-                L("이 스위치를 끄거나 ShareNow 를 끄면 바로 풀립니다 (Windows 가 자동으로 풉니다).", "Turn this switch off or quit ShareNow; Windows releases it right away.")));
+                L("이 스위치를 끄거나 PassOver 를 끄면 바로 풀립니다 (Windows 가 자동으로 풉니다).", "Turn this switch off or quit PassOver; Windows releases it right away.")));
         LabSwitch(sys, "lab.wifiPerf", L("🧪 주고받는 동안 Wi-Fi 절전 끄기", "🧪 Turn off Wi-Fi power saving while transferring"),
             L("노트북에서 Wi-Fi 어댑터 절전 때문에 속도가 들쭉날쭉하거나 끊기는 것을 줄입니다.", "On laptops, reduces the stutter and drops caused by Wi-Fi adapter power saving."),
             warn: () =>
@@ -158,10 +158,10 @@ public sealed partial class MainForm
                 return LabWarnForm.Ask(this, L("주고받는 동안 Wi-Fi 절전 끄기", "Turn off Wi-Fi power saving while transferring"),
                     L($"• 지금 전원 계획 ({w.Value.scheme}) 의 '무선 어댑터 설정 › 절전 모드'\n   (powercfg 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 / 12bbebe6-58d6-4636-95bb-3217ef867c1a)\n• 전원 연결 {w.Value.ac} → 0, 배터리 {w.Value.dc} → 0 (0 = 최대 성능)\n• 주고받는 동안만 바꾸고, 끝나고 15초 뒤 원래 값으로. 원래 값은 설정 폴더의 labs-backup.json 에 저장합니다.",
                       $"• 'Wireless Adapter Settings › Power Saving Mode' of the current power plan ({w.Value.scheme})\n   (powercfg 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 / 12bbebe6-58d6-4636-95bb-3217ef867c1a)\n• Plugged in {w.Value.ac} → 0, on battery {w.Value.dc} → 0 (0 = maximum performance)\n• Only while transferring, restored 15 s after. The original values are saved in labs-backup.json in the settings folder."),
-                    L("• 전송 중에는 노트북 배터리가 조금 더 빨리 닳습니다.\n• 회사 · 학교 PC 는 정책으로 막혀 있을 수 있습니다 (그러면 알림을 띄우고 아무것도 바꾸지 않습니다).\n• 전송 중에 PC 가 갑자기 꺼지면, 다음에 ShareNow 를 켤 때 되돌립니다.",
-                      "• Laptop battery drains a bit faster during transfers.\n• Work or school PCs may block this by policy (you'll get a notice and nothing changes).\n• If the PC shuts down mid-transfer, ShareNow restores it the next time it starts."),
-                    L($"• 이 스위치 끄기 · '모두 되돌리기' 버튼 · ShareNow 끄기 · 앱 제거 때 자동으로 되돌립니다.\n• 직접: 제어판 › 전원 옵션 › 고급 설정 › 무선 어댑터 설정, 또는\n   powercfg /setacvalueindex SCHEME_CURRENT 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a {w.Value.ac}\n   powercfg /setdcvalueindex SCHEME_CURRENT 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a {w.Value.dc}",
-                      $"• Turn this switch off, press 'Undo everything', quit ShareNow or uninstall it — all restore automatically.\n• By hand: Control Panel › Power Options › Advanced settings › Wireless Adapter Settings, or\n   powercfg /setacvalueindex SCHEME_CURRENT 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a {w.Value.ac}\n   powercfg /setdcvalueindex SCHEME_CURRENT 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a {w.Value.dc}"));
+                    L("• 전송 중에는 노트북 배터리가 조금 더 빨리 닳습니다.\n• 회사 · 학교 PC 는 정책으로 막혀 있을 수 있습니다 (그러면 알림을 띄우고 아무것도 바꾸지 않습니다).\n• 전송 중에 PC 가 갑자기 꺼지면, 다음에 PassOver 를 켤 때 되돌립니다.",
+                      "• Laptop battery drains a bit faster during transfers.\n• Work or school PCs may block this by policy (you'll get a notice and nothing changes).\n• If the PC shuts down mid-transfer, PassOver restores it the next time it starts."),
+                    L($"• 이 스위치 끄기 · '모두 되돌리기' 버튼 · PassOver 끄기 · 앱 제거 때 자동으로 되돌립니다.\n• 직접: 제어판 › 전원 옵션 › 고급 설정 › 무선 어댑터 설정, 또는\n   powercfg /setacvalueindex SCHEME_CURRENT 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a {w.Value.ac}\n   powercfg /setdcvalueindex SCHEME_CURRENT 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a {w.Value.dc}",
+                      $"• Turn this switch off, press 'Undo everything', quit PassOver or uninstall it — all restore automatically.\n• By hand: Control Panel › Power Options › Advanced settings › Wireless Adapter Settings, or\n   powercfg /setacvalueindex SCHEME_CURRENT 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a {w.Value.ac}\n   powercfg /setdcvalueindex SCHEME_CURRENT 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a {w.Value.dc}"));
             });
 
         var undo = Card(page, L("모두 되돌리기", "Undo everything"), L("실험 기능을 모두 끄고, 실험실이 바꾼 Windows 설정을 원래 값으로 돌려놓습니다.", "Turns every lab feature off and puts any Windows setting the Labs changed back to its original value."));
@@ -193,17 +193,19 @@ public sealed partial class MainForm
     {
         var v = Card(page, L("업데이트", "Updates"));
         v.Add(Ui.Text(L("지금 버전 ", "Version ") + Program.Version, Pal.Bold));
-        v.Add(Ui.Sub(L("새 버전을 ShareNow 안에서 바로 받아 설치합니다.", "Download and install new versions right inside ShareNow.")));
+        v.Add(Ui.Sub(L("새 버전을 PassOver 안에서 바로 받아 설치합니다.", "Download and install new versions right inside PassOver.")));
         v.Add(new Row(Btn(L("업데이트 확인", "Check for updates"), (_, _) => CheckUpdate(), glyph: Ui.GSync),
             Btn(L("처음 설정 다시 하기", "Run setup again"), (_, _) => SetupForm.Run(_app, this), glyph: Ui.GSync)));
-        var a = Card(page, "ShareNow", L("어디서나 · 어떤 기기에서나 보내고 받기. MIT 라이선스 · AI(Claude Code)로 만들었습니다.", "Send and receive anywhere, on any device. MIT license · made with AI (Claude Code)."));
-        a.Add(new Row(Btn(L("웹사이트", "Website"), (_, _) => App.OpenUrl("https://kgy9948.github.io/ShareNow/"), glyph: Ui.GGlobe),
-            Btn("GitHub", (_, _) => App.OpenUrl("https://github.com/kgy9948/ShareNow"), glyph: Ui.GLink),
+        var again = v.Add(new Switch(L("업데이트한 뒤 다시 켜기", "Reopen after updating"), L("끄면 설치만 하고 PassOver 는 꺼진 채로 둡니다", "When off, PassOver is installed and stays closed")));
+        again.Checked = S.Relaunch; again.CheckedChanged += (_, _) => { S.Relaunch = again.Checked; S.Save(); };
+        var a = Card(page, "PassOver", L("어디서나 · 어떤 기기에서나 보내고 받기. MIT 라이선스 · AI(Claude Code)로 만들었습니다.", "Send and receive anywhere, on any device. MIT license · made with AI (Claude Code)."));
+        a.Add(new Row(Btn(L("웹사이트", "Website"), (_, _) => App.OpenUrl("https://kgy9948.github.io/PassOver/"), glyph: Ui.GGlobe),
+            Btn("GitHub", (_, _) => App.OpenUrl("https://github.com/kgy9948/PassOver"), glyph: Ui.GLink),
             Btn(L("설정 폴더", "Settings folder"), (_, _) => App.OpenFolder(Settings.Dir), glyph: Ui.GFolder)));
         a.Add(new Row(
             Btn(L("버그 리포트", "Bug report"), (_, _) => NamuLabs.SupportCore.ShowBugReport(this, new NamuLabs.SupportInfo
             {
-                App = "ShareNow", Version = Program.Version, ReportDir = Path.Combine(Settings.Dir, "reports"),
+                App = "PassOver", Version = Program.Version, ReportDir = Path.Combine(Settings.Dir, "reports"),
                 English = !System.Globalization.CultureInfo.CurrentUICulture.Name.StartsWith("ko"), Dark = P.Dark, Accent = P.Accent
             })),
             Btn(L("이메일", "Email"), (_, _) => NamuLabs.SupportCore.OpenEmail()), Btn("X", (_, _) => NamuLabs.SupportCore.OpenX()), Btn(L("후원", "Donate"), (_, _) => NamuLabs.SupportCore.OpenDonate())));
@@ -212,9 +214,9 @@ public sealed partial class MainForm
     /// <summary>업데이트 창: 확인 → 달라진 점 → 받기 → 설치 → 다시 열기 (앱 안에서)</summary>
     void CheckUpdate() => NamuLabs.UpdateCore.Show(this, new NamuLabs.UpdateInfo
     {
-        App = "ShareNow", Version = Program.Version, Portable = File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.txt")), English = I18n.En, Dark = P.Dark, Accent = P.Accent, Font = Pal.Body,
+        App = "PassOver", Version = Program.Version, Portable = File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.txt")), English = I18n.En, Dark = P.Dark, Accent = P.Accent, Font = Pal.Body,
         Note = L("설치하는 동안 이 PC 는 파일을 받을 수 없고, 만들어 둔 QR · 링크는 끝납니다. 받은 파일과 기억한 기기는 그대로입니다.", "While it installs, this PC cannot receive files, and QR codes and links you made stop working. Received files and remembered devices are kept."),
         Block = () => _app.Busy ? L("파일을 주고받는 중입니다. 전송이 끝난 뒤 업데이트하세요.", "A transfer is running. Update after it finishes.") : null,
-        Quit = _app.Shutdown
+        Quit = _app.Shutdown, Relaunch = S.Relaunch
     });
 }

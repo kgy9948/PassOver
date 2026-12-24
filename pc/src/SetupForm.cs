@@ -28,7 +28,7 @@ sealed class SetupForm : Form
         _name = S.Name; _theme = S.Theme; _lang = S.Lang; _dir = S.SaveDir; _auto = S.AutoAccept;
         _startup = App.StartWithWindows || !S.SetupDone; _sendto = App.InSendTo || !S.SetupDone; _clip = S.ClipSync; _upnp = S.Upnp; _per = S.SenderFolders; _askDir = S.AskSaveDir;
         var p = Pal.Cur;
-        Text = L("ShareNow · 처음 설정", "ShareNow · Setup"); FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false;
+        Text = L("PassOver · 처음 설정", "PassOver · Setup"); FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen; ClientSize = new Size(620, 520); BackColor = p.Surface; ForeColor = p.Text; Font = Pal.Body; ShowInTaskbar = true;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         _pages = new() { PageStart, PageReceive, PageSend, PageDone };
@@ -77,7 +77,7 @@ sealed class SetupForm : Form
     Control PageStart()
     {
         var c = Col();
-        c.Controls.Add(Head(L("ShareNow 에 오신 걸 환영합니다", "Welcome to ShareNow")));
+        c.Controls.Add(Head(L("PassOver 에 오신 걸 환영합니다", "Welcome to PassOver")));
         c.Controls.Add(Info(L("어떤 기기로든 보내고 받습니다. 받는 쪽에 앱이 없어도, Wi-Fi 가 없어도 됩니다. 몇 가지만 정하면 바로 쓸 수 있습니다 (나중에 언제든 바꿀 수 있음).", "Send to and receive from any device, even without the app or Wi-Fi on the other side. Pick a few things and you're ready (you can change them anytime).")));
         c.Controls.Add(Field(L("이 PC 이름 (다른 기기에 보이는 이름)", "This PC's name (what other devices see)")));
         var name = Ui.Input(new TextBox { Width = 340, Text = _name }); name.TextChanged += (_, _) => _name = name.Text.Trim(); c.Controls.Add(name);
@@ -109,7 +109,7 @@ sealed class SetupForm : Form
         c.Controls.Add(Info(L("짝짓기: 받기 · 기기 › 짝짓기에서 상대 기기의 PIN 을 넣으면, 서로 묻지 않고 주고받고 클립보드를 함께 쓸 수 있습니다.", "Pairing: enter the other device's PIN under Receive · Devices › Pairing; then you send without asking and can share the clipboard.")));
         var st = new Switch(L("Windows 시작할 때 트레이로 켜기", "Start in the tray when Windows starts"), L("켜 두어야 다른 기기가 언제든 보낼 수 있습니다", "Keep it running so other devices can send anytime")) { Checked = _startup };
         st.CheckedChanged += (_, _) => _startup = st.Checked; c.Controls.Add(st);
-        var so = new Switch(L("탐색기 오른쪽 클릭 › 보내기 › ShareNow", "Explorer right-click › Send to › ShareNow"), L("짝지은 기기마다 'ShareNow · 이름' 도 생겨 바로 보냅니다", "Each paired device also gets a 'ShareNow · name' entry that sends straight away")) { Checked = _sendto };
+        var so = new Switch(L("탐색기 오른쪽 클릭 › 보내기 › PassOver", "Explorer right-click › Send to › PassOver"), L("짝지은 기기마다 'PassOver · 이름' 도 생겨 바로 보냅니다", "Each paired device also gets a 'PassOver · name' entry that sends straight away")) { Checked = _sendto };
         so.CheckedChanged += (_, _) => _sendto = so.Checked; c.Controls.Add(so);
         return c;
     }
@@ -129,7 +129,7 @@ sealed class SetupForm : Form
         up.CheckedChanged += (_, _) =>
         {
             if (up.Checked && !_upnp && !LabWarnForm.Ask(this, L("UPnP 로 포트 자동 열기", "Open the port with UPnP"),
-                    L($"• 공유기에 'ShareNow' 포트 넘기기를 만듭니다 (바깥 TCP {S.Port} → 이 PC).\n• 이 PC 의 바깥 주소를 짝지은 기기에 알려 줍니다.", $"• Adds a 'ShareNow' port forward on the router (outside TCP {S.Port} → this PC).\n• Tells paired devices this PC's outside address."),
+                    L($"• 공유기에 'PassOver' 포트 넘기기를 만듭니다 (바깥 TCP {S.Port} → 이 PC).\n• 이 PC 의 바깥 주소를 짝지은 기기에 알려 줍니다.", $"• Adds a 'PassOver' port forward on the router (outside TCP {S.Port} → this PC).\n• Tells paired devices this PC's outside address."),
                     L("• 인터넷의 누구나 이 PC 의 받기 창구에 닿습니다 (모르는 기기는 여전히 묻고 받음).\n• 인터넷 구간은 암호화되지 않습니다. 민감한 파일은 Tailscale 을 쓰세요.\n• 통신사 공유 주소(CGNAT)면 열어도 닿지 않습니다.", "• Anyone on the internet can reach this PC's receiver (unknown devices are still asked).\n• The internet leg is not encrypted. Use Tailscale for sensitive files.\n• Behind a carrier-shared address (CGNAT) it won't be reachable."),
                     L("받기 · 기기에서 끄면 바로 닫힙니다. 끝내거나 제거할 때도 닫습니다.", "Turn it off under Receive · Devices to close it right away; quitting or uninstalling closes it too.")))
             { up.Checked = false; return; }
@@ -143,8 +143,8 @@ sealed class SetupForm : Form
     {
         var c = Col();
         c.Controls.Add(Head(L("다 됐습니다", "All set")));
-        c.Controls.Add(Info(L("폰 · 태블릿에도 ShareNow 를 깔면 같은 Wi-Fi 에서 바로 보이고, 공유 메뉴에 이 PC 가 뜹니다. 앱이 없으면 '받기 · 기기' 의 QR 을 찍어 브라우저로 보내면 됩니다.",
-            "Install ShareNow on your phone or tablet and it shows up right away on the same Wi-Fi, with this PC in its Share menu. Without the app, scan the QR under 'Receive · Devices' to send from a browser.")));
+        c.Controls.Add(Info(L("폰 · 태블릿에도 PassOver 를 깔면 같은 Wi-Fi 에서 바로 보이고, 공유 메뉴에 이 PC 가 뜹니다. 앱이 없으면 '받기 · 기기' 의 QR 을 찍어 브라우저로 보내면 됩니다.",
+            "Install PassOver on your phone or tablet and it shows up right away on the same Wi-Fi, with this PC in its Share menu. Without the app, scan the QR under 'Receive · Devices' to send from a browser.")));
         c.Controls.Add(Info(L("이 설정은 언제든 정보 › '처음 설정 다시 하기' 에서 다시 열 수 있습니다.", "You can reopen this anytime from About › 'Run setup again'.")));
         c.Controls.Add(Ui.Sub(L($"이름 {_name} · 저장 {_dir}", $"Name {_name} · saving to {_dir}")));
         return c;

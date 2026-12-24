@@ -59,7 +59,7 @@ class NodeService : Service() {
             Node.onReceived = { inc ->
                 if (!MainActivity.visible) nm.notify(inc.token.hashCode() + 7, Notification.Builder(ac, "got").setSmallIcon(R.drawable.ic_stat)
                     .setContentTitle(L("${inc.fromName} 에게서 받았습니다", "Received from ${inc.fromName}"))
-                    .setContentText(L("${inc.files.size}개 · ", "${inc.files.size} files · ") + (if (SaveTo.lost) L("⚠ 고른 폴더를 못 써서 다운로드/ShareNow", "⚠ chosen folder unavailable, saved to Download/ShareNow") else SaveTo.label(ac))).setAutoCancel(true)
+                    .setContentText(L("${inc.files.size}개 · ", "${inc.files.size} files · ") + (if (SaveTo.lost) L("⚠ 고른 폴더를 못 써서 다운로드/PassOver", "⚠ chosen folder unavailable, saved to Download/PassOver") else SaveTo.label(ac))).setAutoCancel(true)
                     .setContentIntent(PendingIntent.getActivity(ac, 3, Intent(DownloadManager.ACTION_VIEW_DOWNLOADS), PendingIntent.FLAG_IMMUTABLE)).build())
             }
             Node.onText = { m, clip ->
@@ -72,7 +72,7 @@ class NodeService : Service() {
                         .setContentTitle(L("링크 열기 · ${m.fromName}", "Open link · ${m.fromName}")).setContentText(link).setAutoCancel(true)
                         .setContentIntent(PendingIntent.getActivity(ac, 5, view, PendingIntent.FLAG_IMMUTABLE)).build())
                 } else {
-                if (clip) ac.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("ShareNow", m.text))
+                if (clip) ac.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("PassOver", m.text))
                 if (!MainActivity.visible) nm.notify(m.at.toInt(), Notification.Builder(ac, "got").setSmallIcon(R.drawable.ic_stat)
                     .setContentTitle(if (clip) L("클립보드에 넣었습니다 · ${m.fromName}", "Copied to clipboard · ${m.fromName}") else m.fromName)
                     .setContentText(m.text).setStyle(Notification.BigTextStyle().bigText(m.text)).setAutoCancel(true)

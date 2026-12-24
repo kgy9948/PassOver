@@ -38,11 +38,11 @@ object SysLabs {
     private fun acquire() {
         val c = ctx ?: return
         try {
-            if (wake?.isHeld != true) wake = (c.getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ShareNow:transfer").apply { setReferenceCounted(false); acquire(2 * 60 * 60_000L) }
+            if (wake?.isHeld != true) wake = (c.getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PassOver:transfer").apply { setReferenceCounted(false); acquire(2 * 60 * 60_000L) }
             val wm = c.getSystemService(Context.WIFI_SERVICE) as WifiManager
             // HIGH_PERF: Android 13 까지 화면이 꺼져도 Wi-Fi 절전 끔 · LOW_LATENCY: 앱이 화면에 있을 때 지연 최소 (14+ 는 이것만 효과)
-            if (wifiHp?.isHeld != true) wifiHp = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "ShareNow:hp").apply { setReferenceCounted(false); acquire() }
-            if (wifiLl?.isHeld != true) wifiLl = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "ShareNow:ll").apply { setReferenceCounted(false); acquire() }
+            if (wifiHp?.isHeld != true) wifiHp = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "PassOver:hp").apply { setReferenceCounted(false); acquire() }
+            if (wifiLl?.isHeld != true) wifiLl = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "PassOver:ll").apply { setReferenceCounted(false); acquire() }
         } catch (_: Exception) {}
     }
     fun releaseLocks(): Unit = synchronized(this) {

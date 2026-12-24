@@ -19,7 +19,7 @@ sealed class AskForm : Form
     {
         _tcs = tcs;
         var p = Pal.Cur;
-        Text = L("ShareNow · 파일 받기", "ShareNow · Incoming files"); FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; TopMost = true; ShowInTaskbar = true;
+        Text = L("PassOver · 파일 받기", "PassOver · Incoming files"); FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; TopMost = true; ShowInTaskbar = true;
         BackColor = p.Surface; ForeColor = p.Text; Font = Pal.Body; Padding = new Padding(18);
         ClientSize = new Size(420, 340); StartPosition = FormStartPosition.Manual;
         var wa = Screen.PrimaryScreen.WorkingArea; Location = new Point(wa.Right - Width - 16, wa.Bottom - Height - 16);

@@ -60,6 +60,8 @@ public sealed class Node : IDisposable
 
     /// <summary>모르는 기기에서 온 파일을 받을지 (UI · 콘솔이 정함). null 이면 거절</summary>
     public Func<Incoming, Task<bool>> Ask;
+    /// <summary>false = 새 파일 · 글을 받지 않음 (받고 있던 것은 끝까지). 앱을 다시 켜면 다시 받음</summary>
+    public volatile bool Receiving = true;
     public event Action<Incoming> InChanged;
     public event Action<TextMsg> TextReceived;
     public event Action<TrustedPeer> Paired;
@@ -78,7 +80,19 @@ public sealed class Node : IDisposable
         int p = _http.Start(S.Port);
         Disc.Start(p);
         if (S.Upnp) Upnp.Start(p);
-        Log?.Invoke($"ShareNow {Settings.Version} · {S.Name} · 포트 {p}");
+        Log?.Invoke($"PassOver {Settings.Version} · {S.Name} · 포트 {p}");
+    }
+
+    /// <summary>받는 포트 바꾸기: 그 번호를 정말 열 수 있을 때만 옮김 (못 열면 쓰던 번호 그대로)</summary>
+    public bool Rebind(int port)
+    {
+        if (port == Port && _http != null) { S.Port = port; S.Save(); return true; }
+        var h = new MiniHttp(Handle); h.Log += m => Log?.Invoke(m);
+        try { if (h.Start(port) != port) { h.Dispose(); return false; } } catch { h.Dispose(); return false; }
+        var old = _http; _http = h; S.Port = port; S.Save();
+        Disc.SetPort(port); old?.Dispose();
+        if (S.Upnp) { Upnp.Stop(); Upnp.Start(port); }
+        Log?.Invoke("포트 " + port); return true;
     }
 
     public void Dispose() { if (S.Upnp) Upnp.Stop(); _http?.Dispose(); Disc.Dispose(); }
@@ -135,7 +149,7 @@ public sealed class Node : IDisposable
         if (r.Method == "GET" && (p == "/" || p == "/index.html"))
         { await w.Html((_nodeHtml ??= Web("node.html")).Replace("{{NAME}}", WebUtility.HtmlEncode(S.Name))); return; }
         if (r.Method == "GET" && p == "/api/info")
-        { await w.Json(new JsonObject { ["app"] = "ShareNow", ["id"] = S.Id, ["name"] = S.Name, ["os"] = Net.OsName, ["ver"] = Settings.Version, ["port"] = Port, ["addrs"] = Net.MyAddrs(Port) }); return; }
+        { await w.Json(new JsonObject { ["app"] = "ShareNow" /* 옛 이름 그대로: 옛 버전을 쓰는 기기와 주고받는 이름표 */, ["id"] = S.Id, ["name"] = S.Name, ["os"] = Net.OsName, ["ver"] = Settings.Version, ["port"] = Port, ["addrs"] = Net.MyAddrs(Port) }); return; }
 
         if (p.StartsWith("/s/"))
         {
@@ -157,6 +171,8 @@ public sealed class Node : IDisposable
             await w.Text(404, "not found"); return;
         }
 
+        if (!Receiving && r.Method == "POST" && p is "/api/ask" or "/api/text")
+        { await w.Json(new JsonObject { ["ok"] = false, ["error"] = "받는 쪽에서 받기를 꺼 두었습니다" }, 403); return; }
         if (r.Method == "POST" && p == "/api/ask") { await HandleAsk(r, w); return; }
         if (r.Method == "PUT" && p == "/api/upload") { await HandleUpload(r, w); return; }
         if (r.Method == "POST" && p == "/api/text")

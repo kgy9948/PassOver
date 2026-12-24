@@ -31,6 +31,8 @@ namespace NamuLabs
         public Func<string> Block;
         /// <summary>묻지 않고 앱을 끝냄</summary>
         public Action Quit = () => Application.Exit();
+        /// <summary>업데이트한 뒤 다시 켜기 (앱 설정 update.relaunch, 기본 켜짐). false = 설치만 하고 켜지 않음</summary>
+        public bool Relaunch = true;
         /// <summary>릴리스 파일 고르기를 바꿀 때 (기본: 설치형 = -Setup.exe, 포터블 = -Portable.zip)</summary>
         public Func<string, bool> Asset;
         /// <summary>받은 파일을 직접 설치할 때 (기본 방식 대신)</summary>
@@ -106,16 +108,16 @@ namespace NamuLabs
         {
             if (i.Apply != null) { i.Apply(file); return; }
             string exe = Path.GetFullPath(Environment.ProcessPath ?? Application.ExecutablePath);
-            if (file.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) { SwapPortable(file, exe); return; }
+            if (file.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) { SwapPortable(file, exe, i.Relaunch); return; }
             bool all = ForAll(exe);
-            var psi = new ProcessStartInfo(file, "/S" + (all ? " /allusers" : " /me") + " /run") { UseShellExecute = true, WorkingDirectory = Path.GetTempPath() };
+            var psi = new ProcessStartInfo(file, "/S" + (all ? " /allusers" : " /me") + (i.Relaunch ? " /run" : "")) { UseShellExecute = true, WorkingDirectory = Path.GetTempPath() };
             if (all && !Environment.IsPrivilegedProcess) psi.Verb = "runas";
             try { Process.Start(psi); }
             catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { throw new OperationCanceledException(); }
         }
 
         /// <summary>포터블: 쓰는 중인 파일도 이름은 바꿀 수 있으므로 옛 파일을 .old 로 밀어내고 새 파일을 넣는다. 도중에 실패하면 모두 되돌림</summary>
-        static void SwapPortable(string zip, string exe)
+        static void SwapPortable(string zip, string exe, bool run)
         {
             string dir = Path.GetDirectoryName(exe), tmp = Path.Combine(Path.GetDirectoryName(zip), Path.GetFileNameWithoutExtension(zip));
             if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
@@ -142,7 +144,7 @@ namespace NamuLabs
             try { Directory.Delete(tmp, true); } catch { }
             // 옛 프로세스가 끝난 뒤 새 버전을 열고 .old 를 지움 (한 번만 켜지는 앱이라 먼저 켜면 옛 창으로 넘어가 버림)
             string q(string s) => "'" + s.Replace("'", "''") + "'";
-            string ps = "Wait-Process -Id " + Environment.ProcessId + " -Timeout 30 -ErrorAction SilentlyContinue; Start-Process -FilePath " + q(exe) + "; Start-Sleep 1; "
+            string ps = "Wait-Process -Id " + Environment.ProcessId + " -Timeout 30 -ErrorAction SilentlyContinue; " + (run ? "Start-Process -FilePath " + q(exe) + "; " : "") + "Start-Sleep 1; "
                 + string.Join("; ", moved.Select(d => "Remove-Item -LiteralPath " + q(d + ".old") + " -Force -ErrorAction SilentlyContinue"));
             Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(ps))) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetTempPath() });
         }
@@ -214,7 +216,7 @@ namespace NamuLabs
 
         Button Btn(string t, bool primary)
         {
-            var b = new Button { Text = t, AutoSize = true, FlatStyle = FlatStyle.Flat, Padding = new Padding(D(10), D(4), D(10), D(4)), Margin = new Padding(D(8), 0, 0, 0), BackColor = primary ? _i.Accent : _field, ForeColor = primary ? Color.White : _text, UseVisualStyleBackColor = false };
+            var b = new Button { Text = t, AutoSize = true, FlatStyle = FlatStyle.Flat, Padding = new Padding(D(10), D(4), D(10), D(4)), Margin = new Padding(D(8), 0, 0, 0), BackColor = primary ? _i.Accent : _field, ForeColor = primary ? (_i.Dark ? Color.FromArgb(16, 17, 20) : Color.White) : _text, UseVisualStyleBackColor = false };
             b.FlatAppearance.BorderColor = primary ? _i.Accent : Mix(_field, _text, 0.18); return b;
         }
         static Color Mix(Color a, Color b, double k) => Color.FromArgb((int)(a.R + (b.R - a.R) * k), (int)(a.G + (b.G - a.G) * k), (int)(a.B + (b.B - a.B) * k));
@@ -270,7 +272,8 @@ namespace NamuLabs
                 }), _cts.Token);
                 if (IsDisposed) return;
                 if (Blocked()) { Reset(false); return; }
-                _working = false; _close.Enabled = false; _status.Text = Tx(_i.App + " 새 버전을 설치하는 중… 끝나면 다시 열립니다.", "Installing " + _i.App + "… it will reopen when done.");
+                _working = false; _close.Enabled = false; _status.Text = _i.Relaunch ? Tx(_i.App + " 새 버전을 설치하는 중… 끝나면 다시 열립니다.", "Installing " + _i.App + "… it will reopen when done.")
+                    : Tx(_i.App + " 새 버전을 설치하는 중… 끝나도 다시 켜지지 않습니다.", "Installing " + _i.App + "… it will stay closed when done.");
                 await Task.Run(() => UpdateCore.Install(_i, f));
                 _i.Quit();
             }

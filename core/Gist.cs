@@ -4,10 +4,10 @@ using System.Text.Json.Nodes;
 
 namespace ShareNow;
 
-/// <summary>클라우드 메모: 내 GitHub 의 비밀 Gist 하나("ShareNow memos")에 메모를 파일로 보관</summary>
+/// <summary>클라우드 메모: 내 GitHub 의 비밀 Gist 하나("PassOver memos")에 메모를 파일로 보관</summary>
 public sealed class Gist
 {
-    const string Desc = "ShareNow memos";
+    const string Desc = "ShareNow memos";   // 옛 이름 그대로: 이미 만들어 둔 메모장(Gist)을 이 이름으로 찾음
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
     readonly string _token;
     string _id;
@@ -19,7 +19,7 @@ public sealed class Gist
     {
         var r = new HttpRequestMessage(m, "https://api.github.com" + url);
         r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
-        r.Headers.UserAgent.ParseAdd("ShareNow/" + Settings.Version);
+        r.Headers.UserAgent.ParseAdd("PassOver/" + Settings.Version);
         r.Headers.Accept.ParseAdd("application/vnd.github+json");
         if (body != null) r.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
         return r;
@@ -47,7 +47,7 @@ public sealed class Gist
         var created = await Send(R(HttpMethod.Post, "/gists", new JsonObject
         {
             ["description"] = Desc, ["public"] = false,
-            ["files"] = new JsonObject { ["README.md"] = new JsonObject { ["content"] = "ShareNow 클라우드 메모 · ShareNow cloud memos" } }
+            ["files"] = new JsonObject { ["README.md"] = new JsonObject { ["content"] = "PassOver 클라우드 메모 · PassOver cloud memos" } }
         }));
         return _id = (string)created["id"];
     }
