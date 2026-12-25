@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 코어 시험: dotnet run (이 폴더에서)   (127.0.0.1 만 쓰고, 임시 폴더에서만 읽고 씀) -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="../../core/PassOver.Core.csproj" /></ItemGroup>
+</Project>

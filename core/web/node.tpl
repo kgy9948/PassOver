@@ -1,5 +1,5 @@
 <!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ShareNow · {{NAME}}</title><style>/*CSS*/</style><script>/*JS*/</script></head><body><main>
+<title>PassOver · {{NAME}}</title><style>/*CSS*/</style><script>/*JS*/</script></head><body><main>
 <header><div class="logo">⇄</div><div><h1><span lang-ko>{{NAME}} 로 보내기</span><span lang-en>Send to {{NAME}}</span></h1>
 <div class="sub"><span lang-ko>설치 없이 브라우저에서 · 같은 Wi-Fi</span><span lang-en>Right from your browser · same Wi-Fi</span></div></div>
 <div class="top"><button class="ghost" onclick="themeToggle(this)">◐</button></div></header>
@@ -15,7 +15,7 @@
 <button class="ghost" onclick="pasteIn()"><span lang-ko>붙여넣기</span><span lang-en>Paste</span></button>
 <button onclick="sendText()"><span lang-ko>보내기</span><span lang-en>Send</span></button></div><div class="msg" id="tmsg"></div></div>
 
-<footer><span lang-ko>인터넷 너머로 보내려면</span><span lang-en>Sending over the internet?</span> <a href="https://kgy9948.github.io/ShareNow/app/" target="_blank" rel="noopener">ShareNow Web</a> · ShareNow</footer>
+<footer><span lang-ko>인터넷 너머로 보내려면</span><span lang-en>Sending over the internet?</span> <a href="https://kgy9948.github.io/PassOver/app/" target="_blank" rel="noopener">PassOver Web</a> · PassOver</footer>
 </main><script>
 var dev=(function(){var u=navigator.userAgent;return /iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?'Android':/Mac/.test(u)?'Mac':/Windows/.test(u)?'Windows PC':/Linux/.test(u)?'Linux':'Browser'})();
 var from={name:dev+' (browser)',browser:true};

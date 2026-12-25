@@ -15,7 +15,9 @@ static class Program
     public static string Version => Settings.Version;
     /// <summary>시험용 실행 (설정 폴더를 따로 준 경우): 사용자가 켜 둔 ShareNow 와 섞이지 않게</summary>
     static bool Test => Environment.GetEnvironmentVariable("SHARENOW_HOME") is { Length: > 0 };
-    static string PipeName => "ShareNow-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(Environment.UserDomainName + "\\" + Environment.UserName)))[..12] + (Test ? ".test" : "");
+    /// <summary>시험용끼리도 설정 폴더가 다르면 따로 켜지게</summary>
+    internal static string TestTag => !Test ? "" : ".test" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(Environment.GetEnvironmentVariable("SHARENOW_HOME")).ToLowerInvariant())))[..8];
+    static string PipeName => "ShareNow-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(Environment.UserDomainName + "\\" + Environment.UserName)))[..12] + TestTag;
 
     [STAThread]
     static int Main(string[] args)
@@ -38,7 +40,7 @@ static class Program
         if (args.Length >= 2 && args[0] == "--labs-warnshot") { ApplicationConfiguration.Initialize(); I18n.Set("ko"); Pal.Cur = Pal.DarkPal;
             LabWarnForm.Shot(args[1], "주고받는 동안 Wi-Fi 절전 끄기", "• 지금 전원 계획 (8c5e...) 의 '무선 어댑터 설정 › 절전 모드'\n   (powercfg 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 / 12bbebe6-58d6-4636-95bb-3217ef867c1a)\n• 전원 연결 3 → 0, 배터리 3 → 0", "• 전송 중에는 배터리가 조금 더 빨리 닳습니다.\n• 회사 PC 는 막혀 있을 수 있습니다.", "• 이 스위치 끄기 · 모두 되돌리기\n   powercfg /setacvalueindex SCHEME_CURRENT 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a 3"); return 0; }
 #endif
-        using var mutex = new Mutex(true, @"Local\ShareNow.App" + (Test ? ".test" : ""), out bool first);
+        using var mutex = new Mutex(true, @"Local\ShareNow.App" + TestTag, out bool first);
         if (!first)
         {
             // 이미 켜진 ShareNow 에 넘기고 끝

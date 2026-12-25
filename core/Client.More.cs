@@ -1,0 +1,132 @@
+using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Text.Json.Nodes;
+
+namespace ShareNow;
+
+/// <summary>묶음 하나를 보낼 때 함께 가는 것 · 받는 쪽이 답한 것 (1.11.0~)</summary>
+public sealed class SendInfo
+{
+    /// <summary>묶음 번호: 끊긴 뒤 이어 보내기 · 거두기에 씀</summary>
+    public string Xid = Node.NewToken(12);
+    public string Title, Note, Token;
+    public HashSet<string> Can = new();
+    public Action Asked;
+    internal bool NoteSent;
+    /// <summary>달라진 곳을 셈하는 중: 한동안 보내는 것이 없어도 끊긴 것이 아님</summary>
+    internal volatile bool Counting;
+}
+
+/// <summary>거두기 답: 거둠(거둘 수 있음) · 열어 봄 · 바뀜 · 그 자리에 없음</summary>
+public sealed record RecallResult(int Taken, int Opened, int Changed, int Gone, bool Off, bool Late);
+
+public static partial class Client
+{
+    /// <summary>아직 열지 않은 파일을 거둠. take=false 면 몇 개나 거둘 수 있는지 묻기만</summary>
+    public static async Task<RecallResult> Recall(Settings s, string url, string peerId, string xid, string token, bool take, CancellationToken ct = default)
+    {
+        var o = await Call(Req(s, HttpMethod.Post, url + "/api/recall", peerId, Json(new JsonObject { ["from"] = From(s), ["xid"] = xid, ["t"] = token, ["take"] = take })), ct);
+        return new((int?)o["taken"] ?? 0, (int?)o["opened"] ?? 0, (int?)o["changed"] ?? 0, (int?)o["gone"] ?? 0, (bool?)o["off"] == true, (bool?)o["late"] == true);
+    }
+
+    /// <summary>취소함: 받는 쪽에 남은 조각을 치우게 함 (안 되면 사흘 뒤 스스로 치움)</summary>
+    public static async Task Drop(Settings s, string url, string peerId, string xid)
+    {
+        try { using var t = new CancellationTokenSource(4000); await Call(Req(s, HttpMethod.Post, url + "/api/drop", peerId, Json(new JsonObject { ["from"] = From(s), ["xid"] = xid })), t.Token); } catch { }
+    }
+
+    /// <summary>짝지은 기기인지 확인하며 묻기. proven: 짝지을 때 나눈 열쇠를 정말 가지고 있음 (옛 버전은 늘 false)</summary>
+    public static async Task<(JsonObject info, bool proven)> Check(Settings s, string url, string peerId, TimeSpan timeout)
+    {
+        string nonce = Node.NewToken(18); using var cts = new CancellationTokenSource(timeout);
+        var o = JsonNode.Parse(await Http.GetStringAsync($"{url}/api/info?who={Uri.EscapeDataString(s.Id)}&n={Uri.EscapeDataString(nonce)}", cts.Token)) as JsonObject ?? throw new InvalidDataException();
+        var t = s.Trusted.FirstOrDefault(x => x.Id == peerId);
+        return (o, t != null && (string)o["id"] == peerId && Proof.Same((string)o["proof"], Proof.Make(t.Key, nonce, peerId)));
+    }
+    public static bool CanDo(JsonObject info, string what) => (info?["can"] as JsonArray)?.Any(x => (string)x == what) == true;
+
+    /// <summary>
+    /// 짝지은 기기에 닿는 길 찾기: 지금 보이는 주소 · 알려 준 주소들(같은 망 → Tailscale → VPN → 인터넷)을 한꺼번에 두드려, 열쇠로 확인된 것 가운데 가장 좋은 길.
+    /// strict 가 아니면 확인할 줄 모르는 옛 버전도 아이디가 맞으면 받아들임
+    /// </summary>
+    public static async Task<(string url, JsonObject info, bool proven)?> FindRoute(Settings s, string peerId, IEnumerable<string> first = null, bool strict = false, double seconds = 3)
+    {
+        var urls = new List<string>(first?.Where(x => x != null) ?? Array.Empty<string>());
+        lock (s.PeerAddrs) if (s.PeerAddrs.TryGetValue(peerId, out var a)) urls.AddRange(a.Select(Net.ToBaseUrl));
+        if (s.Trusted.FirstOrDefault(x => x.Id == peerId)?.Addr is { Length: > 0 } at) urls.Add(Net.ToBaseUrl(at));
+        var got = await Task.WhenAll(urls.Distinct().Take(12).Select(async u =>
+        {
+            try { var (o, ok) = await Check(s, u, peerId, TimeSpan.FromSeconds(seconds)); return (u, o, ok, good: (string)o["id"] == peerId && (ok || !strict && !CanDo(o, "proof"))); }
+            catch { return (u, o: null, ok: false, good: false); }
+        }));
+        foreach (var x in got.Where(x => x.good).OrderBy(x => x.ok ? 0 : 1).ThenBy(x => Discovery.Rank(x.u))) return (x.u, x.o, x.ok);
+        return null;
+    }
+
+    /// <summary>다시 보내 볼 만한 오류 (연결 끊김 · 시간 초과). 받는 쪽의 거절 · 공간 부족 같은 답은 아님</summary>
+    public static bool IsNetError(Exception ex) => ex is HttpRequestException or SocketException or TimeoutException or Stalled || ex is IOException and not FileNotFoundException and not DirectoryNotFoundException
+        || (ex is TaskCanceledException tc && tc.InnerException is TimeoutException) || (ex.InnerException != null && IsNetError(ex.InnerException));
+    sealed class Stalled : Exception { public Stalled() : base(Net.T("연결이 멈췄습니다", "The connection stalled")) { } }
+
+    /// <summary>
+    /// 묶음 하나를 끝까지 보냄. 짝지은 1.11.0 이상 기기와 끊기면 길을 다시 찾아(다른 망이어도) 받은 데부터 2분 동안 이어 보냄.
+    /// 그 밖의 기기는 예전처럼: 실험실 '끊기면 다시 보내기' 를 켰을 때만 3번까지
+    /// </summary>
+    public static async Task Deliver(Settings s, string url, string peerId, IReadOnlyList<string> files, IReadOnlyList<string> names, SendInfo info, Action<long, long, string> progress, Action<string> status, CancellationToken ct, bool resume = false, Func<string> seen = null)
+    {
+        int doneFiles = 0, tries = 0; long doneBytes = 0, total = files.Sum(f => new FileInfo(f).Length), best = -1; bool paired = s.Trusted.Any(t => t.Id == peerId); DateTime since = DateTime.UtcNow;
+        try
+        {
+            while (true)
+            {
+                var part = files.Skip(doneFiles).ToList(); var partNames = names?.Skip(doneFiles).ToList(); int start = doneFiles; long baseBytes = doneBytes;
+                using var link = CancellationTokenSource.CreateLinkedTokenSource(ct); long lastMove = Environment.TickCount64, lastAt = -1; bool asking = true, stalled = false;
+                // 연결은 살아 있는데 한 바이트도 안 가는 경우 (Wi-Fi 가 바뀜): 30초 뒤 끊고 길을 다시 찾음
+                using var watch = new Timer(_ => { if (info.Counting) lastMove = Environment.TickCount64; else if (!asking && info.Can.Contains("part") && paired && Environment.TickCount64 - lastMove > 30_000 && lastAt < total) { stalled = true; try { link.Cancel(); } catch (ObjectDisposedException) { } } }, null, 5000, 5000);
+                try
+                {
+                    await SendFiles(s, url, peerId, part, (d, t, what) =>
+                    {
+                        long now = baseBytes + d; if (now != lastAt) { lastAt = now; lastMove = Environment.TickCount64; }
+                        if (now > best && d > 0) { best = now; since = DateTime.UtcNow; }
+                        if (d > 0) asking = false; progress?.Invoke(now, total, what);
+                    }, link.Token, partNames, k => { doneFiles = start + k + 1; doneBytes += new FileInfo(files[start + k]).Length; }, resume || tries > 0, info);
+                    return;
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested && (stalled || IsNetError(ex)))
+                {
+                    bool smart = paired && info.Can.Contains("part") && (DateTime.UtcNow - since).TotalMinutes < 2, lab = s.Lab("lab.autoRetry") && tries < 3;
+                    if (!smart && !lab) { if (stalled) throw new Stalled(); throw; }
+                    tries++; status?.Invoke(smart ? Net.T("끊겨서 길을 다시 찾는 중", "Connection lost, looking for a way") : Net.T($"끊겨서 다시 보내는 중 ({tries}/3)", $"Connection lost, retrying ({tries}/3)"));
+                    await Task.Delay(Math.Min(2000 * tries, 6000), ct);
+                    if (smart)
+                    {
+                        string way;
+                        while ((way = (await FindRoute(s, peerId, new[] { url, seen?.Invoke() }))?.url) == null) { if ((DateTime.UtcNow - since).TotalMinutes >= 2) throw; await Task.Delay(3000, ct); }
+                        url = way; status?.Invoke(Net.T("이어서 보내는 중", "Continuing"));
+                    }
+                }
+            }
+        }
+        catch (Exception) when (ct.IsCancellationRequested) { if (paired && info.Can.Contains("part")) await Drop(s, url, peerId, info.Xid); throw; }
+    }
+
+    /// <summary>실험실: 받는 쪽에 옛 파일이 있으면 달라진 곳만 보냄. 안 되면 false (보통 방법으로)</summary>
+    static async Task<bool> SendDelta(Settings s, string url, string peerId, string token, int i, FileInfo f, Action<long> progress, CancellationToken ct)
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "PassOver-" + Node.NewToken(9) + ".delta"), q = $"?t={Uri.EscapeDataString(token)}&i={i}";
+        try
+        {
+            byte[] sig; using (var res = await Open(Req(s, HttpMethod.Get, url + "/api/blocks" + q, peerId, null), ct)) sig = await res.Content.ReadAsByteArrayAsync(ct);
+            if (await Task.Run(() => Delta.Make(f.FullName, sig, tmp, ct), ct) is not var (size, hash)) return false;
+            await using var fs = new FileStream(tmp, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, true);
+            var c = new ProgressContent(fs, size, x => progress(size == 0 ? f.Length : (long)((double)x / size * f.Length)), LimitFor(s), ct); c.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            await Call(Req(s, HttpMethod.Put, url + "/api/patch" + q + "&h=" + hash, peerId, c), ct);
+            DeltaSaved?.Invoke(f.Length - size); return true;
+        }
+        catch (InvalidOperationException) { return false; }   // 옛 파일이 없음 · 합치지 못함
+        finally { try { File.Delete(tmp); } catch { } }
+    }
+    /// <summary>덜 보낸 바이트 (알림 · 시험용)</summary>
+    public static event Action<long> DeltaSaved;
+}

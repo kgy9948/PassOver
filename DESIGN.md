@@ -24,6 +24,15 @@
 - 주소 알리기 (1.4.0~): `/api/info` 와 UDP 알림에 `addrs` ("IP:포트" 목록: 같은 망 · Tailscale · UPnP 바깥 주소). 짝지은 기기의 주소는 저장(PC `peerAddrs`, Android `Known.addrs`)해 같은 Wi-Fi 에 안 보이면 같은 망 → Tailscale → VPN → 인터넷 순으로 `/api/info` 를 찔러 닿는 길을 씀 (`Peer.Via`)
 - UPnP (PC · CLI, `upnp` 설정): SSDP 로 IGD 를 찾아 WANIPConnection/WANPPPConnection `AddPortMapping` (1시간, 30분마다 갱신), `upnpPort` 에 열어 둔 포트 저장 → 끄기 · 끝내기 · 제거(`--labs-restore`) 때 `DeletePortMapping`
 - Wi-Fi 없이: Android `LocalOnlyHotspot`, Windows `NetworkOperatorTetheringManager`(모바일 핫스팟, 192.168.137.1). 인터넷 P2P 는 Android `P2PActivity` 가 웹 앱을 WebView 로 열고 blob 저장을 JS 다리로 받음
+- 할 줄 아는 일 (1.11.0~): `/api/info` 와 `/api/ask` 답에 `can:["note","part","proof","pair","recall","delta"]`. 옛 버전은 보내지 않으므로 새 기능을 내놓지 않고 예전처럼 주고받음. Android 는 `pair` · `delta` 없음
+  - `proof`: `/api/info?who=<내 id>&n=<임의의 글>` → `proof = HMAC-SHA256(짝 열쇠, "passover-proof|n|상대 id")`. 사람이 보고 있지 않을 때 보내는 것(켜지면 보내기 · 이어 보내기 · 폴더 짝)은 이걸로 확인된 기기에만
+  - `note`: ask 에 `xid`(묶음 번호) `title` `note`, `files[].m`(원본이 바뀐 때, ms). 모르는 기기에는 메모를 `/api/text` 로
+  - `recall`: `POST /api/recall {from,xid,t,take}` (t = ask 때 받은 token, 짝지은 기기였으면 열쇠도) → `taken opened changed gone` · `off` · `late`(하루 지남). 받는 쪽 장부 `got.json` 에 적힌, 크기 · 때가 그대로이고 PassOver 로 열지 않은 파일만 지움
+  - `part`: 짝지은 기기의 1 MB 넘게 받은 조각은 남김(`parts.json`, 사흘). 다시 ask(`resume:true`, 같은 `xid`) 하면 `have:{"i":{"o":받은 바이트,"c":끝 1 MB 의 SHA-256}|{"d":true}}` → 내용이 같으면 `/api/upload …&o=` 로 뒤만. 취소하면 `POST /api/drop {from,xid}`
+  - `pair`: `/api/pf/ask list get put del done`. 경로는 `SafePath` 로 검사해 이상하면 거절(고쳐 쓰지 않음), 바로가기 폴더는 따라가지 않음, `was` 확인값이 지금 파일과 다르면 409. 상태 `pairs.json`, 마지막으로 맞춘 내용 `pair-<id>.json`
+  - `delta` (실험실): `GET /api/blocks?t&i` 옛 파일의 조각 확인값 → `PUT /api/patch?t&i&h=<전체 SHA-256>` 달라진 곳. 안 맞으면 버리고 보통 방법으로
+- 켜지면 보내기: PC `waiting.json`, Android `files/waiting.json`. 원본의 크기 · 때를 적어 두고 다르면 멈춤
+- 시험: `tests/CoreTests` 에서 `dotnet run` (127.0.0.1 · 임시 폴더만), `android` 에서 `gradlew testReleaseUnitTest`
 - 주고받은 기록: PC `%APPDATA%\PassOver\history.json`, Android `files/history.json` (최근 200개)
 - 실험실(Labs) 설정: PC · CLI 는 settings.json 의 `"labs": {"lab.이름": true}`, Android 는 SharedPreferences `lab.이름`. 모두 기본 꺼짐
 - Tailscale 등 다른 망: 주소(IP · MagicDNS 이름)를 직접 넣으면 같은 프로토콜로 동작

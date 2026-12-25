@@ -7,9 +7,21 @@ namespace ShareNow;
 
 public static class Net
 {
+    /// <summary>창 언어가 영어인지 (앱 · 명령줄이 정함)</summary>
+    public static bool En;
+    public static string T(string ko, string en) => En ? en : ko;
+    /// <summary>다른 기기가 보낸 짧은 글: 줄바꿈 · 제어 문자를 빼고 길이를 자름. 비면 null</summary>
+    public static string OneLine(string t, int max) { t = t == null ? "" : new string(t.Select(c => char.IsControl(c) ? ' ' : c).ToArray()).Trim(); return t.Length == 0 ? null : t.Length > max ? t[..max].TrimEnd() : t; }
+    public static string Clip(string t, int max) { t = t == null ? "" : new string(t.Replace("\r", "").Where(c => c == '\n' || !char.IsControl(c)).ToArray()).Trim(); return t.Length == 0 ? null : t.Length > max ? t[..max].TrimEnd() : t; }
+
+    static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase) { "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "COM¹", "COM²", "COM³", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³" };
+    /// <summary>Windows 가 장치로 여기는 이름 (CON · NUL.txt · COM1 …)</summary>
+    public static bool IsReserved(string name) => Reserved.Contains(name.Split('.')[0].TrimEnd());
+
     /// <summary>이 기기의 LAN 주소들 (사설망 우선, Tailscale 100.64/10 포함, 루프백 · 링크 로컬 제외)</summary>
     public static List<IPAddress> LocalAddresses()
     {
+        if (MiniHttp.LocalOnly) return new() { IPAddress.Loopback };
         var list = new List<(IPAddress ip, int rank)>();
         try
         {
@@ -53,7 +65,7 @@ public static class Net
         if (IsTailscale(ip)) return "Tailscale";
         var b = ip.GetAddressBytes();
         if (b.Length != 4) return "";
-        bool priv = b[0] == 10 || b[0] == 192 && b[1] == 168 || b[0] == 172 && b[1] >= 16 && b[1] < 32;
+        bool priv = b[0] is 10 or 127 || b[0] == 192 && b[1] == 168 || b[0] == 172 && b[1] >= 16 && b[1] < 32;
         return priv ? "" : "인터넷";
     }
 
@@ -80,9 +92,10 @@ public static class Net
     {
         name = Path.GetFileName((name ?? "").Replace('\\', '/').Split('/').Last());
         foreach (var c in Path.GetInvalidFileNameChars().Concat(new[] { '<', '>', ':', '"', '|', '?', '*' })) name = name.Replace(c, '_');
-        name = name.Trim().TrimEnd('.');
+        name = name.Trim().TrimEnd('.', ' ');
         if (name.Length == 0 || name == "." || name == "..") name = "file";
-        if (name.Length > 180) name = name[..120] + Path.GetExtension(name);
+        if (name.Length > 180) { string e = Path.GetExtension(name); name = name[..120].TrimEnd('.', ' ') + (e.Length <= 40 ? e : ""); }
+        if (IsReserved(name)) name = "_" + name;
         return name;
     }
 

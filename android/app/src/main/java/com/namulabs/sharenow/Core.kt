@@ -31,7 +31,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** PC · CLI(core/Settings.cs) 와 같은 값 · 같은 프로토콜 (DESIGN.md) */
-const val VERSION = "1.2.0"
+const val VERSION = "1.11.0"
 const val DEFAULT_PORT = 47290
 const val UDP_PORT = 47291
 const val MCAST = "239.255.72.91"
@@ -46,6 +46,9 @@ object Store {
     var setupDone by androidx.compose.runtime.mutableStateOf(true)
     /** 받은 파일을 저장할 폴더 (SAF 트리 Uri, null = 다운로드/ShareNow) */
     var saveTree by androidx.compose.runtime.mutableStateOf<String?>(null)
+    /** 보낸 기기가 아직 열지 않은 파일을 하루 안에 거둘 수 있게 · 받을 자리 규칙 */
+    val allowRecall = mutableStateOf(true)
+    val rules = mutableStateListOf<SaveRule>()
     val trusted = mutableStateListOf<Trusted>()
     val manual = mutableStateListOf<String>()
     /** 다운로드 안의 받은 파일 폴더 이름 */
@@ -59,11 +62,13 @@ object Store {
         name = p.getString("name", null) ?: (Build.MODEL ?: "Android")
         autoAccept = p.getBoolean("autoAccept", false); theme = p.getString("theme", "auto")!!; gistToken = p.getString("gist", "")!!
         setupDone = p.getBoolean("setupDone", false); saveTree = p.getString("saveTree", null)
+        allowRecall.value = p.getBoolean("allowRecall", true)
+        try { JSONArray(p.getString("rules", "[]")).let { a -> for (i in 0 until a.length()) rules += SaveRule.of(a.getJSONObject(i)) } } catch (_: Exception) {}
         JSONArray(p.getString("trusted", "[]")).let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { trusted += Trusted(it.getString("id"), it.getString("name"), it.getString("key"), it.optString("addr").ifEmpty { null }) } }
         JSONArray(p.getString("manual", "[]")).let { a -> for (i in 0 until a.length()) manual += a.getString(i) }
     }
     fun save() {
-        p.edit().putString("name", name).putBoolean("autoAccept", autoAccept).putString("theme", theme).putString("gist", gistToken).putBoolean("setupDone", setupDone).putString("saveTree", saveTree)
+        p.edit().putString("name", name).putBoolean("autoAccept", autoAccept).putString("theme", theme).putString("gist", gistToken).putBoolean("setupDone", setupDone).putString("saveTree", saveTree).putBoolean("allowRecall", allowRecall.value).putString("rules", JSONArray(rules.map { it.json() }).toString())
             .putString("trusted", JSONArray(trusted.map { JSONObject().put("id", it.id).put("name", it.name).put("key", it.key).put("addr", it.addr ?: "") }).toString())
             .putString("manual", JSONArray(manual.toList()).toString()).apply()
     }
@@ -168,10 +173,13 @@ class MiniHttp(private val handler: suspend (Req, Res) -> Unit) {
 
 // ───────────── 주고받기 상태 ─────────────
 enum class XState { Asking, Receiving, Done, Rejected, Failed }
-class InFile(val name: String, val size: Long, val dir: String = "") { var got = 0L; var done = false; var uri: Uri? = null }
+class InFile(val name: String, val size: Long, val dir: String = "", /** 보낸 쪽이 적은 이름 그대로 · 원본이 바뀐 때 */ val wire: String = name, val m: Long = 0) { var got = 0L; var done = false; var uri: Uri? = null; var part: Ledger.Part? = null }
 class Incoming(val token: String, val fromId: String?, val fromName: String, val trusted: Boolean, val files: List<InFile>) {
     val state = mutableStateOf(XState.Asking); val progress = mutableStateOf(0f); var error: String? = null
     val total get() = files.sumOf { it.size }
+    /** 1.11.0~: 묶음 번호 · 이름 · 메모 (없으면 null) */
+    var xid: String? = null; var bundle: String? = null; var note: String? = null; var ledger: Ledger.Got? = null; @Volatile var dropped = false
+    val title get() = bundle ?: if (files.size == 1) files[0].name else L("${files.size}개 파일", "${files.size} files")
     var recvStarted = 0L; var baseDir = ""
     /** 받는 속도 (바이트/초) · 남은 초 */
     val speed: Double get() { val t = (System.currentTimeMillis() - recvStarted) / 1000.0; return if (recvStarted > 0 && t > 0.5) files.sumOf { it.got } / t else 0.0 }
@@ -210,6 +218,7 @@ object Node {
         ctx = c.applicationContext; Store.init(ctx)
         http = MiniHttp(::handle).also { port = it.start(DEFAULT_PORT) }
         running.value = true
+        scope.launch { Ledger.clean(ctx) }
         startDiscovery()
     }
     fun stop() { http?.stop(); http = null; disc?.cancel(); try { udp?.close() } catch (_: Exception) {}; try { mlock?.release() } catch (_: Exception) {}; running.value = false }
@@ -232,7 +241,9 @@ object Node {
     private suspend fun handle(r: Req, w: Res) {
         val p = r.path
         if (r.method == "GET" && (p == "/" || p == "/index.html")) return w.html(asset("node.html").replace("{{NAME}}", Store.name.replace("<", "&lt;")))
-        if (r.method == "GET" && p == "/api/info") return w.json(JSONObject().put("app", "ShareNow").put("id", Store.id).put("name", Store.name).put("os", "android").put("ver", VERSION).put("port", port).put("addrs", myAddrs(port)))
+        if (r.method == "GET" && p == "/api/info") return w.json(JSONObject().put("app", "ShareNow").put("id", Store.id).put("name", Store.name).put("os", "android").put("ver", VERSION).put("port", port).put("addrs", myAddrs(port)).put("can", canList()).apply {
+            val n = r.q["n"]; val who = Store.trusted.toList().firstOrNull { it.id == r.q["who"] }
+            if (n != null && n.length in 16..64 && who != null) put("proof", Proof.make(who.key, n, Store.id)) })
         if (r.method == "GET" && p.startsWith("/s/")) {
             val seg = p.removePrefix("/s/").split('/'); val sh = shares[seg[0]]
             if (sh == null || System.currentTimeMillis() > sh.expires) return w.json(JSONObject().put("ok", false).put("error", "링크가 끝났습니다"), 404)
@@ -266,6 +277,22 @@ object Node {
             withContext(Dispatchers.Main) { Store.trust(Trusted(id, from?.optString("name")?.ifEmpty { null } ?: id, key, r.remote)) }
             return w.json(JSONObject().put("ok", true).put("key", key).put("id", Store.id).put("name", Store.name))
         }
+        if (r.method == "POST" && p == "/api/recall") {
+            val o = r.json(); val fid = o.optJSONObject("from")?.optString("id"); val g = Ledger.find(ctx, o.optString("xid"), fid)
+            // 그 묶음을 보낸 기기만: 받을 때 준 표를 알고, 짝지은 기기였다면 열쇠도 맞아야 함
+            if (g == null || !Proof.same(g.token, o.optString("t")) || (g.trusted && trustedFrom(r, fid) == null)) return w.json(JSONObject().put("ok", false).put("error", L("그 묶음을 찾을 수 없습니다", "That transfer was not found")), 404)
+            if (!Store.allowRecall.value) return w.json(JSONObject().put("ok", true).put("off", true))
+            if (System.currentTimeMillis() - g.at > RECALL_MS) return w.json(JSONObject().put("ok", true).put("late", true))
+            val take = o.optBoolean("take"); val n = Ledger.recall(ctx, g, take)
+            if (take && n[0] > 0) { Notes.recalled(ctx, g, n[0]); val gone = g.files.filter { it.taken }.map { it.uri }.toSet()
+                History.update(ctx, g.xid, false) { it.with(state = L("보낸 쪽이 ${n[0]}개를 거두어 감", "Sender took back ${n[0]}"), uris = it.uris.filter { u -> u !in gone }) } }
+            return w.json(JSONObject().put("ok", true).put("taken", n[0]).put("opened", n[1]).put("changed", n[2]).put("gone", n[3]))
+        }
+        if (r.method == "POST" && p == "/api/drop") {
+            val o = r.json(); val fid = o.optJSONObject("from")?.optString("id"); if (trustedFrom(r, fid) == null) return w.json(JSONObject().put("ok", false), 403)
+            val x = o.optString("xid"); incoming.toList().filter { it.xid == x && it.fromId == fid }.forEach { it.dropped = true }
+            return w.json(JSONObject().put("ok", true).put("dropped", Ledger.dropParts(ctx, fid!!, x)))
+        }
         w.json(JSONObject().put("ok", false).put("error", "not found"), 404)
     }
 
@@ -274,7 +301,8 @@ object Node {
         if (arr == null || arr.length() == 0 || arr.length() > 5000) return w.json(JSONObject().put("ok", false).put("error", "파일이 없습니다"), 400)
         val from = o.optJSONObject("from"); val fid = from?.optString("id"); val tp = trustedFrom(r, fid)
         val inc = Incoming(Store.rndUrl(12), fid, tp?.name ?: from?.optString("name")?.ifEmpty { null } ?: r.remote, tp != null,
-            (0 until arr.length()).map { arr.getJSONObject(it).let { f -> InFile(safeName(f.optString("name")), maxOf(0L, f.optLong("size")), safeRelDir(f.optString("name"))) } })
+            (0 until arr.length()).map { arr.getJSONObject(it).let { f -> InFile(safeName(f.optString("name")), maxOf(0L, f.optLong("size")), safeRelDir(f.optString("name")), f.optString("name"), f.optLong("m")) } })
+        inc.xid = oneLine(o.strOrNull("xid"), 40); inc.bundle = oneLine(o.strOrNull("title"), 80); inc.note = clipText(o.strOrNull("note"), 1000)
         // 실험실 '보낸 기기별 폴더': 다운로드/ShareNow/기기 이름
         inc.baseDir = if (Store.lab("lab.senderFolders")) "/" + safeName(inc.fromName) else ""
         withContext(Dispatchers.Main) { incoming.add(0, inc) }
@@ -284,7 +312,20 @@ object Node {
         }
         if (!ok) { inc.state.value = XState.Rejected; return w.json(JSONObject().put("ok", false).put("error", "받는 쪽에서 거절했습니다"), 403) }
         inc.state.value = XState.Receiving; inc.recvStarted = System.currentTimeMillis(); byToken[inc.token] = inc
-        w.json(JSONObject().put("ok", true).put("token", inc.token).put("stream", true))   // stream: 여러 파일을 요청 하나에 이어 받을 수 있음
+        // 끊겼던 묶음이면: 이미 다 받은 파일(d)과 받은 데까지(o · 끝 1 MB 확인값 c)를 알려 줘서 그 뒤만 보내게 함
+        val have = JSONObject()
+        if (tp != null && inc.xid != null) {
+            val old = if (o.optBoolean("resume")) Ledger.find(ctx, inc.xid, fid) else null; val used = HashSet<String>()
+            inc.files.forEachIndexed { k, f ->
+                val h = Ledger.had(ctx, old, f, used)
+                if (h != null) { used += h.uri; f.done = true; f.got = f.size; f.uri = Uri.parse(h.uri); have.put("$k", JSONObject().put("d", true)) }
+                else Ledger.findPart(ctx, fid, inc.xid, f, used)?.let { pt -> val len = stampOf(ctx, Uri.parse(pt.uri))?.first ?: 0L; val c = if (len in 1..pt.size) tailHash(ctx, Uri.parse(pt.uri), len) else null
+                    if (c != null) { used += pt.uri; f.part = pt; have.put("$k", JSONObject().put("o", len).put("c", c)) } }
+            }
+        }
+        if (inc.xid != null) { inc.ledger = Ledger.begin(ctx, inc); Ledger.save(ctx) }
+        if (inc.files.all { it.done }) { inc.state.value = XState.Done; inc.progress.value = 1f; byToken.remove(inc.token) }
+        w.json(JSONObject().put("ok", true).put("token", inc.token).put("stream", true).put("can", canList()).apply { if (have.length() > 0) put("have", have) })   // stream: 여러 파일을 요청 하나에 이어 받을 수 있음
     }
 
     /** 파일 받기. i = 첫 파일, n = 이어 붙인 파일 수 (1.7.0~ 작은 파일 여러 개를 요청 하나에 차례로 → 훨씬 빠름) */
@@ -292,12 +333,16 @@ object Node {
         val inc = byToken[r.q["t"] ?: ""]; val i = r.q["i"]?.toIntOrNull(); val n = r.q["n"]?.toIntOrNull() ?: 1
         if (inc == null || inc.state.value != XState.Receiving || i == null || n < 1 || i < 0 || i + n > inc.files.size || (i until i + n).any { inc.files[it].done })
             return w.json(JSONObject().put("ok", false).put("error", "잘못된 요청"), 400)
-        val want = (i until i + n).sumOf { inc.files[it].size }
+        // 이어 받기: 받아 둔 만큼(o)은 빼고 뒤만 옴
+        val skip = r.q["o"]?.toLongOrNull() ?: 0L; val keep = if (n == 1) inc.files[i].part else null
+        if (skip != 0L && (skip < 0 || keep == null || stampOf(ctx, Uri.parse(keep.uri))?.first != skip)) return w.json(JSONObject().put("ok", false).put("error", "잘못된 요청"), 400)
+        if (skip == 0L && keep != null) { Ledger.forgetPart(ctx, keep, true); inc.files[i].part = null }
+        val want = (i until i + n).sumOf { inc.files[it].size } - skip
         if (r.length > want + 1 || (n > 1 && r.length != want)) return w.json(JSONObject().put("ok", false).put("error", "크기가 다릅니다"), 400)
         SysLabs.begin(ctx)
         try {
             for (k in i until i + n) {
-                val err = saveOne(r.body, inc, inc.files[k])
+                val err = saveOne(r.body, inc, inc.files[k], skip)
                 if (err != null) { if (!w.sent) w.json(JSONObject().put("ok", false).put("error", err).put("done", k - i), 500); return }
             }
             w.json(JSONObject().put("ok", true).put("done", n))
@@ -305,26 +350,43 @@ object Node {
     }
 
     /** 파일 하나를 크기만큼만 읽어 저장 (이어 붙인 본문이면 뒤는 다음 파일). 실패하면 오류 글 */
-    private suspend fun saveOne(body: java.io.InputStream, inc: Incoming, f: InFile): String? {
+    private suspend fun saveOne(body: java.io.InputStream, inc: Incoming, f: InFile, skip: Long = 0): String? {
         // 저장 위치: 고른 폴더(SD · USB 포함) 또는 다운로드/ShareNow. 고른 폴더를 못 쓰면 기본 위치로 받고 SaveTo.lost
-        val o = SaveTo.create(ctx, inc.baseDir.trim('/') + (if (f.dir.isNotEmpty()) "/" + f.dir else ""), f.name, null, f.size) ?: return "저장할 수 없습니다"
+        val keep = f.part.takeIf { skip > 0 }
+        val o = (if (keep != null) SaveTo.append(ctx, keep) else { val (dir, name) = placeOf(inc, f); SaveTo.create(ctx, dir, name, null, f.size) }) ?: return L("저장할 수 없습니다", "Can't be saved")
+        if (keep != null) f.got = skip
         try {
             val out = o.out
-            val buf = ByteArray(128 * 1024); var last = 0L; var left = f.size
+            val buf = ByteArray(128 * 1024); var last = 0L; var left = f.size - f.got
             while (left > 0) { val c = body.read(buf, 0, minOf(buf.size.toLong(), left).toInt()); if (c < 0) break; out.write(buf, 0, c); f.got += c; left -= c
                 if (System.currentTimeMillis() - last > 250) { last = System.currentTimeMillis(); inc.progress.value = inc.files.sumOf { it.got }.toFloat() / maxOf(1L, inc.total) } }
             if (f.got != f.size) throw IOException("끊겼습니다")
             o.done(ctx)
-            f.uri = o.uri; f.done = true
-            if (inc.files.all { it.done }) { inc.state.value = XState.Done; inc.progress.value = 1f; byToken.remove(inc.token); withContext(Dispatchers.Main) { onReceived?.invoke(inc) }
-                History.add(ctx, Hist(out = false, peer = inc.fromName, peerId = inc.fromId, title = if (inc.files.size == 1) inc.files[0].name else L("${inc.files.size}개 파일", "${inc.files.size} files"), ok = true, state = L("받음", "Received"), bytes = inc.total, uris = inc.files.mapNotNull { it.uri?.toString() })) }
+            f.uri = o.uri; f.done = true; if (keep != null) Ledger.forgetPart(ctx, keep, false); Ledger.add(ctx, inc.ledger, f)
+            if (inc.files.all { it.done }) { inc.state.value = XState.Done; inc.progress.value = 1f; byToken.remove(inc.token); if (inc.ledger != null) Ledger.save(ctx); withContext(Dispatchers.Main) { onReceived?.invoke(inc) }
+                History.add(ctx, Hist(out = false, peer = inc.fromName, peerId = inc.fromId, title = inc.title, bundle = inc.bundle, note = inc.note, xid = inc.xid, ok = true, state = L("받음", "Received"), bytes = inc.total, uris = inc.files.mapNotNull { it.uri?.toString() })) }
             return null
         } catch (e: Exception) {
-            o.fail(ctx)
+            // 짝지은 기기의 큰 파일은 받은 데까지 남겨 두고 다음에 그 뒤부터 (사흘)
+            val x = inc.xid
+            if (inc.trusted && !inc.dropped && x != null && f.got in PART_MIN until f.size) { o.close(); Ledger.keepPart(ctx, Ledger.Part(inc.fromId ?: "", x, f.wire, f.size, f.m, o.uri.toString(), o.saf, o.pending)); if (inc.dropped) Ledger.dropParts(ctx, inc.fromId ?: "", x) }
+            else { o.fail(ctx); if (keep != null) Ledger.forgetPart(ctx, keep, false) }
+            if (inc.ledger != null) Ledger.save(ctx); f.got = 0
             inc.state.value = XState.Failed; inc.error = e.message; byToken.remove(inc.token)
             return e.message ?: "error"
         }
     }
+
+    /** 저장할 (하위 폴더, 이름): 맞는 규칙이 있으면 저장 위치 안의 규칙 폴더 */
+    private fun placeOf(inc: Incoming, f: InFile): Pair<String, String> {
+        val folder = f.dir.isNotEmpty(); val tail = if (folder) "/" + f.dir else ""
+        val r = Store.rules.toList().firstOrNull { it.matches(if (inc.trusted) inc.fromId else null, f.name, folder) } ?: return inc.baseDir.trim('/') + tail to f.name
+        val (sub, name) = if (folder) "" to f.name else SaveRule.fill(r.name, f.name, inc.fromName, java.util.Date(inc.recvStarted))
+        val base = if (r.dir.isNotBlank()) safeRelDir(r.dir + "/x") else inc.baseDir.trim('/')
+        return listOf(base, sub).filter { it.isNotEmpty() }.joinToString("/") + tail to name
+    }
+    /** 켜지면 보내기를 지금 한 번 봄 */
+    fun kick() { if (running.value) scope.launch { Waits.tick(ctx) } }
 
     // ───── 주변 찾기: UDP 47291 멀티캐스트 + 브로드캐스트 (PC Discovery.cs 와 같은 패킷) ─────
     private fun packet(t: String) = JSONObject().put("app", "ShareNow").put("t", t).put("id", Store.id).put("name", Store.name).put("os", "android").put("ver", VERSION).put("port", port).put("addrs", myAddrs(port)).toString().toByteArray()
@@ -341,6 +403,7 @@ object Node {
         if (i >= 0 && pe.via != "" && peers[i].via == "" && !peers[i].manual && System.currentTimeMillis() - peers[i].seen < 60_000) return@launch
         if (i >= 0) peers[i] = pe else peers += pe
         Known.see(ctx, pe.id, pe.name, pe.os, pe.base)
+        if (i < 0 && Waits.items.any { it.peer == pe.id }) kick()
     }
     private fun startDiscovery() {
         try {
@@ -349,7 +412,8 @@ object Node {
         } catch (e: Exception) { udp = null }
         disc = scope.launch {
             launch { while (isActive) { announce(); probeManual(); delay(30_000) } }
-            launch { while (isActive) { delay(10_000); withContext(Dispatchers.Main) { peers.removeAll { !it.manual && System.currentTimeMillis() - it.seen > 95_000 } } } }
+            launch { withContext(Dispatchers.Main) { Waits.load(ctx) }; while (isActive) { delay(20_000); Waits.tick(ctx) } }
+            launch { while (isActive) { delay(10_000); withContext(Dispatchers.Main) { peers.removeAll { (!it.manual || Store.trusted.any { t -> t.id == it.id }) && System.currentTimeMillis() - it.seen > 95_000 } } } }
             val s = udp ?: return@launch; val buf = ByteArray(2048)
             while (isActive) {
                 val pk = DatagramPacket(buf, buf.size)
@@ -401,9 +465,9 @@ object Client {
     private fun exec(s: Sender, c: OkHttpClient, r: Request): okhttp3.Response { if (s.cancelled) throw IOException(L("취소했습니다", "Cancelled")); return c.newCall(r).also { s.call = it }.execute() }
     val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).writeTimeout(120, TimeUnit.SECONDS).build()
     private val JSON = "application/json; charset=utf-8".toMediaType()
-    fun info(base: String, timeoutMs: Long = 4000): JSONObject {
+    fun info(base: String, timeoutMs: Long = 4000, query: String = ""): JSONObject {
         val c = http.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
-        c.newCall(Request.Builder().url("$base/api/info").build()).execute().use { val o = JSONObject(it.body!!.string()); if (o.optString("app") !in listOf("ShareNow", "PassOver")) throw IOException("PassOver 가 아닙니다"); return o }
+        c.newCall(Request.Builder().url("$base/api/info$query").build()).execute().use { val o = JSONObject(it.body!!.string()); if (o.optString("app") !in listOf("ShareNow", "PassOver")) throw IOException("PassOver 가 아닙니다"); return o }
     }
     private fun keyFor(id: String?) = Store.trusted.firstOrNull { it.id == id }?.key
     private fun from() = JSONObject().put("id", Store.id).put("name", Store.name).put("os", "android")
@@ -417,40 +481,60 @@ object Client {
         val r = post(base, "/api/pair", JSONObject().put("from", from()).put("pin", pin.trim()), null, 15)
         return Trusted(r.getString("id"), r.optString("name"), r.getString("key"), URI(base).host).also { Store.trust(it) }
     }
+    /** 거두기: take 가 false 면 몇 개나 되는지 묻기만 */
+    fun recall(base: String, peerId: String?, xid: String, token: String, take: Boolean) = post(base, "/api/recall", JSONObject().put("from", from()).put("xid", xid).put("t", token).put("take", take), peerId, 15).let {
+        RecallResult(it.optInt("taken"), it.optInt("opened"), it.optInt("changed"), it.optInt("gone"), it.optBoolean("off"), it.optBoolean("late")) }
+    /** 취소함: 받는 쪽에 남은 조각을 치우게 함 */
+    fun drop(base: String, peerId: String, xid: String) { try { post(base, "/api/drop", JSONObject().put("from", from()).put("xid", xid), peerId, 5) } catch (_: Exception) {} }
     /** 받는 쪽이 답한 오류 (거절 · 공간 부족 등) — 다시 보내도 소용없음 */
     class PeerError(m: String) : IOException(m)
 
     /** items 의 name 에 "폴더/하위/파일" 이 있으면 받는 쪽이 같은 구조로 저장. cancel() 로 멈춤. 실험실 '속도 제한'이면 초당 5 MB
      *  실험실 '끊기면 다시 보내기': 연결 오류면 3번까지, 다 간 파일은 빼고 이어서. status(글) 로 다시 시도 중임을 알림 */
-    fun sendFiles(c: Context, base: String, peerId: String?, items: List<SharedItem>, s: Sender, status: ((String) -> Unit)? = null, progress: (Long, Long) -> Unit) {
-        SysLabs.begin(c)
+    fun sendFiles(c: Context, base: String, peerId: String?, items: List<SharedItem>, s: Sender, status: ((String) -> Unit)? = null, info: SendInfo = SendInfo(), again: Boolean = false, progress: (Long, Long) -> Unit) {
+        SysLabs.begin(c); var at = base; val paired = peerId != null && Store.trusted.any { it.id == peerId }
         try {
-            val total = items.sumOf { it.size }; var doneFiles = 0; var doneBytes = 0L; var tries = 0
+            val total = items.sumOf { it.size }; var doneFiles = 0; var doneBytes = 0L; var tries = 0; var best = 0L; var since = System.currentTimeMillis(); val ms = items.map { if (it.size >= PART_MIN) stampOf(c, it.uri)?.second ?: 0L else 0L }
             while (true) {
                 val start = doneFiles; val base0 = doneBytes
-                try { sendBatch(c, base, peerId, items.drop(start), tries > 0, s, { k -> doneFiles = start + k + 1; doneBytes += items[start + k].size }) { d, _ -> progress(base0 + d, total) }; break }
+                try { sendBatch(c, at, peerId, items.drop(start), ms.drop(start), again || tries > 0, s, info, { k -> doneFiles = start + k + 1; doneBytes += items[start + k].size }) { d, _ -> if (base0 + d > best) { best = base0 + d; since = System.currentTimeMillis() }; progress(base0 + d, total) }; break }
                 catch (e: IOException) {
+                    // 짝지은 1.11.0 이상 기기: 길을 다시 찾아(다른 망이어도) 받은 데부터 2분 동안 이어 보냄
+                    if (!s.cancelled && e !is PeerError && e !is java.io.FileNotFoundException && paired && "part" in info.can) {
+                        status?.invoke(L("끊겨서 길을 다시 찾는 중", "Connection lost, looking for a way")); tries++; Thread.sleep(minOf(2000L * tries, 6000L)); var way: Route.Way? = null
+                        while (!s.cancelled && System.currentTimeMillis() - since < 120_000) { way = Route.find(c, peerId!!, listOf(at)); if (way != null) break; Thread.sleep(3000) }
+                        if (s.cancelled) throw IOException(L("취소했습니다", "Cancelled"))
+                        if (way == null || System.currentTimeMillis() - since >= 120_000) throw e
+                        at = way.base; status?.invoke(L("이어서 보내는 중", "Continuing")); continue
+                    }
                     if (s.cancelled || e is PeerError || !Store.lab("lab.autoRetry") || tries >= 3) throw e
                     tries++; status?.invoke(L("끊겨서 다시 보내는 중 ($tries/3)", "Connection lost, retrying ($tries/3)"))
                     Thread.sleep(2000L * tries); if (s.cancelled) throw IOException(L("취소했습니다", "Cancelled"))
                 }
             }
             progress(total, total)
-        } finally { SysLabs.end() }
+        } finally { SysLabs.end(); if (s.cancelled && paired && "part" in info.can) drop(at, peerId!!, info.xid) }
     }
 
-    private fun sendBatch(c: Context, base: String, peerId: String?, items: List<SharedItem>, resume: Boolean, s: Sender, onFileDone: (Int) -> Unit, progress: (Long, Long) -> Unit) {
+    private fun sendBatch(c: Context, base: String, peerId: String?, items: List<SharedItem>, ms: List<Long>, resume: Boolean, s: Sender, info: SendInfo, onFileDone: (Int) -> Unit, progress: (Long, Long) -> Unit) {
         val total = items.sumOf { it.size }; val limit = if (Store.lab("lab.speedLimit")) 5L shl 20 else 0L; var t0 = 0L
-        val ask = JSONObject().put("from", from()).put("files", JSONArray(items.map { JSONObject().put("name", it.name).put("size", it.size) }))
+        val ask = JSONObject().put("from", from()).put("files", JSONArray(items.mapIndexed { k, it -> JSONObject().put("name", it.name).put("size", it.size).put("m", ms[k]) }))
+            .put("xid", info.xid).apply { info.title?.let { put("title", it) }; info.note?.let { put("note", it) } }
         if (resume) ask.put("resume", true)   // 끊긴 뒤 이어 보내기: 받는 쪽(짝지은 PC)이 같은 폴더에 이어 담음
         val r = post(base, "/api/ask", ask, peerId, 100, s)
         val token = r.getString("token"); var done = 0L
+        info.token = token; info.can = Route.canOf(r); info.onAsked?.invoke(); val have = r.optJSONObject("have")
+        // 옛 버전은 메모를 모름: 글로 따로 한 번
+        if ("note" !in info.can && info.note != null && !info.noteSent) { info.noteSent = true; try { sendText(base, peerId, (info.title?.let { it + "\n" } ?: "") + info.note, s = s) } catch (e: IOException) { if (s.cancelled) throw e } }
+        val net = if ("part" in info.can) http.newBuilder().writeTimeout(30, TimeUnit.SECONDS).build() else http
         val stream = r.optBoolean("stream")   // 받는 쪽이 1.7.0 이상: 작은 파일을 요청 하나에 이어 붙여 보냄
         var i = 0
         while (i < items.size) {
             // 이어 붙일 묶음: 8 MB 보다 작은 파일을 1000개 · 64 MB 까지
-            var n = 1; var bytes = items[i].size
-            if (stream && items[i].size < (8 shl 20)) while (i + n < items.size && n < 1000 && items[i + n].size < (8 shl 20) && bytes + items[i + n].size <= (64L shl 20)) bytes += items[i + n++].size
+            val hv = have?.optJSONObject("$i"); if (hv?.optBoolean("d") == true) { done += items[i].size; progress(done, total); onFileDone(i); i++; continue }   // 이미 다 받은 파일
+            val skip = hv?.optLong("o")?.takeIf { it in 1..items[i].size && tailHash(c, items[i].uri, it) == hv.optString("c") } ?: 0L
+            var n = 1; var bytes = items[i].size - skip; done += skip
+            if (stream && skip == 0L && items[i].size < (8 shl 20)) while (i + n < items.size && n < 1000 && have?.has("${i + n}") != true && items[i + n].size < (8 shl 20) && bytes + items[i + n].size <= (64L shl 20)) bytes += items[i + n++].size
             val part = items.subList(i, i + n); val len = bytes
             val body = object : RequestBody() {
                 override fun contentType() = "application/octet-stream".toMediaType()
@@ -459,13 +543,14 @@ object Client {
                     val buf = ByteArray(128 * 1024); var last = 0L
                     if (t0 == 0L) t0 = System.currentTimeMillis()
                     for (it in part) c.contentResolver.openInputStream(it.uri)!!.use { ins ->
+                        var sk = skip; while (sk > 0) { val k = ins.skip(sk); if (k > 0) sk -= k else if (ins.read() >= 0) sk-- else throw java.io.FileNotFoundException(it.name) }
                         while (true) { if (s.cancelled) throw IOException(L("취소했습니다", "Cancelled")); val k = ins.read(buf); if (k < 0) break; sink.write(buf, 0, k); done += k
                             if (limit > 0) { val ahead = done * 1000 / limit - (System.currentTimeMillis() - t0); if (ahead > 5) Thread.sleep(minOf(ahead, 2000)) }
                             if (System.currentTimeMillis() - last > 200) { last = System.currentTimeMillis(); progress(done, total) } } }
                 }
             }
-            val rb = Request.Builder().url("$base/api/upload?t=$token&i=$i" + (if (n > 1) "&n=$n" else "")).put(body); keyFor(peerId)?.let { k -> rb.header("X-ShareNow-Key", k) }
-            exec(s, http, rb.build()).use { res -> if (!res.isSuccessful) throw PeerError(try { JSONObject(res.body!!.string()).optString("error") } catch (e: Exception) { "HTTP ${res.code}" }) }
+            val rb = Request.Builder().url("$base/api/upload?t=$token&i=$i" + (if (n > 1) "&n=$n" else "") + (if (skip > 0) "&o=$skip" else "")).put(body); keyFor(peerId)?.let { k -> rb.header("X-ShareNow-Key", k) }
+            exec(s, net, rb.build()).use { res -> if (!res.isSuccessful) throw PeerError(try { JSONObject(res.body!!.string()).optString("error") } catch (e: Exception) { "HTTP ${res.code}" }) }
             for (k in 0 until n) onFileDone(i + k)
             i += n
         }

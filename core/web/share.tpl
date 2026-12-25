@@ -1,12 +1,12 @@
 <!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ShareNow · {{NAME}}</title><style>/*CSS*/</style><script>/*JS*/</script></head><body><main>
+<title>PassOver · {{NAME}}</title><style>/*CSS*/</style><script>/*JS*/</script></head><body><main>
 <header><div class="logo">⇄</div><div><h1><span lang-ko>{{NAME}} 에서 공유함</span><span lang-en>Shared from {{NAME}}</span></h1>
 <div class="sub" id="exp"></div></div><div class="top"><button class="ghost" onclick="themeToggle(this)">◐</button></div></header>
 <div class="card" id="tcard" hidden><b lang-ko>텍스트</b><b lang-en>Text</b><textarea id="txt" readonly></textarea>
 <div class="row" style="margin-top:8px"><span class="grow"></span><button onclick="copyT()"><span lang-ko>복사</span><span lang-en>Copy</span></button></div><div class="msg" id="tmsg"></div></div>
 <div class="card" id="fcard" hidden><div class="row"><b class="grow" id="ftitle"></b><button id="all" onclick="getAll()"><span lang-ko>모두 받기</span><span lang-en>Download all</span></button></div><div id="files" style="margin-top:8px"></div></div>
 <div class="msg" id="msg"></div>
-<footer>ShareNow · <a href="https://kgy9948.github.io/ShareNow/" target="_blank" rel="noopener">kgy9948.github.io/ShareNow</a></footer>
+<footer>PassOver · <a href="https://kgy9948.github.io/PassOver/" target="_blank" rel="noopener">kgy9948.github.io/PassOver</a></footer>
 </main><script>
 var base=location.pathname.replace(/\/+$/,''),info;
 fetch(base+'/info').then(r=>{if(!r.ok)throw new Error(r.status);return r.json()}).then(j=>{info=j;

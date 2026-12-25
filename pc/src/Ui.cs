@@ -127,6 +127,28 @@ public sealed class Row : FlowLayoutPanel
     public void FitWidth(int w) { MaximumSize = new Size(w, 0); }
 }
 
+/// <summary>글 한 덩이 + 오른쪽 버튼들. 글이 남는 폭을 다 쓰고, 버튼 때문에 너무 좁아지면 버튼을 아랫줄로</summary>
+public sealed class Entry : Panel
+{
+    readonly Control _lead; readonly Label _text; readonly List<Control> _acts;
+    public Entry(Label text, IEnumerable<Control> acts, Control lead = null)
+    {
+        _text = text; _acts = acts.ToList(); _lead = lead; BackColor = Pal.Cur.Surface; Margin = new Padding(0, 1, 0, 1); Tag = "fill"; Width = 600;
+        _text.Margin = Padding.Empty; if (lead != null) Controls.Add(lead); Controls.Add(_text); Controls.AddRange(_acts.ToArray()); Arrange();
+    }
+    protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); Arrange(); }
+    void Arrange()
+    {
+        if (_acts == null) return;
+        int gap = 6, x0 = _lead == null ? 0 : _lead.Width + 6, bw = _acts.Sum(a => a.Width + gap), free = Width - x0 - bw - 6; bool under = _acts.Count > 0 && free < 260; int tw = under ? Width - x0 : free;
+        if (_text.MaximumSize.Width != tw) _text.MaximumSize = new Size(Math.Max(60, tw), 0);
+        int th = _text.GetPreferredSize(new Size(tw, 0)).Height, bh = _acts.Count == 0 ? 0 : _acts.Max(a => a.Height), h = under ? th + bh + 10 : Math.Max(th + 6, bh + 4);
+        _text.Location = new Point(x0, under ? 3 : (h - th) / 2); if (_lead != null) _lead.Location = new Point(0, under ? 3 : (h - _lead.Height) / 2);
+        int x = under ? x0 : Width - bw + gap; foreach (var a in _acts) { a.Location = new Point(x, under ? th + 7 : (h - a.Height) / 2); x += a.Width + gap; }
+        if (Height != h) Height = h;
+    }
+}
+
 /// <summary>평면 버튼: primary(초록) · 보통(회색) · danger(빨강). 아이콘 글리프 선택</summary>
 public class FlatButton : Button
 {
@@ -205,6 +227,12 @@ public sealed class Switch : CheckBox
         Margin = new Padding(0, 4, 0, 4); BackColor = Pal.Cur.Surface;
         Height = desc == null ? 30 : 46; Width = 420;
     }
+    /// <summary>설명이 길면 자르지 않고 줄을 늘림</summary>
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e); if (Desc == null || Width < 120) return;
+        int h = Math.Max(46, 25 + TextRenderer.MeasureText(Desc, Pal.Small, new Size(Width - 52, 0), TextFormatFlags.WordBreak).Height + 5); if (Height != h) Height = h;
+    }
     protected override void OnCheckedChanged(EventArgs e) { Invalidate(); base.OnCheckedChanged(e); }
     protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
     protected override void OnPaint(PaintEventArgs e)
@@ -222,7 +250,7 @@ public sealed class Switch : CheckBox
         else
         {
             TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 3, sx - 10, 22), fg, TextFormatFlags.Top | TextFormatFlags.WordEllipsis);
-            TextRenderer.DrawText(g, Desc, Pal.Small, new Rectangle(0, 25, sx - 10, Height - 25), p.SubText, TextFormatFlags.Top | TextFormatFlags.WordEllipsis);
+            TextRenderer.DrawText(g, Desc, Pal.Small, new Rectangle(0, 25, sx - 10, Height - 25), p.SubText, TextFormatFlags.Top | TextFormatFlags.WordBreak);
         }
     }
     static Color C2(Pal p) => Color.FromArgb(0xCF, 0xD2, 0xDC);
@@ -301,7 +329,7 @@ public static class Ui
 {
     public static Label Text(string t, Font f = null, Color? c = null, Padding? m = null) => new()
     {
-        Text = t, AutoSize = true, Font = f ?? Pal.Body, ForeColor = c ?? Pal.Cur.Text, BackColor = Color.Transparent, Margin = m ?? new Padding(0, 2, 0, 2),
+        Text = t, AutoSize = true, UseMnemonic = false, Font = f ?? Pal.Body, ForeColor = c ?? Pal.Cur.Text, BackColor = Color.Transparent, Margin = m ?? new Padding(0, 2, 0, 2),
     };
     public static Label Sub(string t, Padding? m = null) => Text(t, Pal.Body, Pal.Cur.SubText, m ?? new Padding(0, 2, 0, 4));
 

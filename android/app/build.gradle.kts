@@ -13,8 +13,8 @@ android {
         applicationId = "com.namulabs.sharenow"
         minSdk = 29
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.10.0"
+        versionCode = 16
+        versionName = "1.11.0"
     }
     // 배포 키: android/signing/keystore.properties + release.jks (저장소에 넣지 말 것). 없으면 debug 키
     val ksFile = rootProject.file("signing/keystore.properties")
@@ -59,4 +59,5 @@ dependencies {
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     implementation("io.nayuki:qrcodegen:1.8.0")
     implementation("androidx.fragment:fragment-ktx:1.8.5")
+    testImplementation("junit:junit:4.13.2")
 }

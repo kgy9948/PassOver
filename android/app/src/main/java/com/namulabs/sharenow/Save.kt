@@ -48,11 +48,15 @@ object SaveTo {
         Store.saveTree = null; Store.save(); lost = false
     }
 
-    class Out(val uri: Uri, val out: OutputStream, private val saf: Boolean, private val pending: Boolean = true) {
+    class Out(val uri: Uri, val out: OutputStream, val saf: Boolean, val pending: Boolean = true) {
+        fun close() { runCatching { out.close() } }
         /** 다 받음: MediaStore 는 IS_PENDING 풀기 */
         fun done(c: Context) { runCatching { out.close() }; if (!saf && pending) c.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null) }
         fun fail(c: Context) { runCatching { out.close() }; runCatching { if (saf) DocumentsContract.deleteDocument(c.contentResolver, uri) else c.contentResolver.delete(uri, null, null) } }
     }
+
+    /** 끊겼던 파일의 뒤에 이어 씀 */
+    fun append(c: Context, p: Ledger.Part): Out? = try { val u = Uri.parse(p.uri); Out(u, c.contentResolver.openOutputStream(u, "wa")!!, p.saf, p.pending) } catch (_: Exception) { null }
 
     /** relDir: "기기/폴더/하위" (비어 있으면 바로 아래), name: 파일 이름 */
     fun create(c: Context, relDir: String, name: String, mime: String?, size: Long = -1): Out? {

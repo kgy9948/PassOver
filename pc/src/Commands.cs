@@ -8,17 +8,19 @@ namespace ShareNow.App;
 
 static class Commands
 {
+    /// <summary>명령 통로 이름. 시험용(설정 폴더를 따로 준 것)은 설치된 앱의 통로와 섞이지 않게</summary>
+    static string Pipe => "PassOver" + Program.TestTag;
     public static int Handle(string[] args)
     {
         if (!CmdPipe.IsCommand(args, "status", "receive", "port")) return -1;
         I18n.Set(Settings.Load().Lang);
-        return CmdPipe.Run("PassOver", args, Program.Version, !I18n.En);
+        return CmdPipe.Run(Pipe, args, Program.Version, !I18n.En);
     }
 
     public static void Start(App app)
     {
         if (MiniHttp.LocalOnly) PortFile.UseFolder(Path.Combine(Settings.Dir, "ports"));   // 시험용
-        CmdPipe.Serve("PassOver", a => Answer(app, a));
+        CmdPipe.Serve(Pipe, a => Answer(app, a));
         WritePorts(app.Node);
     }
     public static void Stop() { CmdPipe.Stop(); PortFile.Remove("passover"); }

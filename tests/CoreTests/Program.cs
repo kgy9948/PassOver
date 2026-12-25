@@ -1,0 +1,172 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using ShareNow;
+
+string Root = Path.Combine(Path.GetTempPath(), "passover-tests-" + Guid.NewGuid().ToString("N")[..8]);
+Environment.SetEnvironmentVariable("SHARENOW_HOME", Path.Combine(Root, "home")); Environment.SetEnvironmentVariable("SHARENOW_LOCAL", "1");
+Directory.CreateDirectory(Root); Console.OutputEncoding = Encoding.UTF8; Net.En = true;
+int ok = 0, bad = 0; int nextPort = 48500 + Random.Shared.Next(200) * 4;
+void Is(bool c, string what) { if (c) ok++; else { bad++; Console.WriteLine("FAIL " + what); } }
+void Eq<T>(T got, T want, string what) => Is(Equals(got, want), $"{what}: got {got}, want {want}");
+async Task Fails(Func<Task> f, string what) { try { await f(); Is(false, what + " should fail"); } catch (Exception e) when (e is not NullReferenceException) { ok++; } }
+string D(params string[] p) { string d = Path.Combine(new[] { Root }.Concat(p).ToArray()); Directory.CreateDirectory(d); return d; }
+string F(string path, byte[] b) { Directory.CreateDirectory(Path.GetDirectoryName(path)); File.WriteAllBytes(path, b); return path; }
+byte[] Rnd(int n) { var b = new byte[n]; Random.Shared.NextBytes(b); return b; }
+string H(string f) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(f)));
+
+(Node n, string url) Make(string name)
+{
+    var s = new Settings { Id = name + "-id-0001", Name = name, Port = nextPort, SaveDir = D(name, "save") }; nextPort += 4;
+    var n = new Node(s, D(name, "data")); n.Start(); return (n, $"http://127.0.0.1:{n.Port}");
+}
+void Pair(Node a, Node b) { string k = Node.NewToken(24); a.S.Trusted.Add(new(b.S.Id, b.S.Name, k, "127.0.0.1:" + b.Port)); b.S.Trusted.Add(new(a.S.Id, a.S.Name, k, "127.0.0.1:" + a.Port)); }
+Task Give(Node a, string url, string id, SendInfo i, string[] files, string[] names = null, CancellationToken ct = default, bool resume = false, Action<string> st = null) => Client.Deliver(a.S, url, id, files, names, i, null, st, ct, resume);
+
+try
+{
+    // ───── 이름 · 경로 ─────
+    foreach (var (a, b) in new[] { ("a.jpg", "a.jpg"), ("..\\..\\x.txt", "x.txt"), ("C:\\Windows\\a.dll", "a.dll"), ("CON", "_CON"), ("nul.txt", "_nul.txt"), ("Com1.tar.gz", "_Com1.tar.gz"), ("com10.txt", "com10.txt"), ("a. .", "a"), ("..", "file"), ("", "file"), ("console.log", "console.log") }) Eq(Net.SafeName(a), b, "SafeName " + a);
+    char s = Path.DirectorySeparatorChar;
+    Eq(Net.SafeRelDir("../../a/./b/c.txt"), $"a{s}b", "SafeRelDir"); Eq(Net.SafeRelDir("aux/x.txt"), "_aux", "SafeRelDir reserved"); Is(!Net.SafeRelDir("C:/x/y.txt").Contains(':'), "SafeRelDir drive");
+    foreach (var x in new[] { "a/b.txt", "사진/여름 1.jpg", ".config/x", "a.b.c" }) Is(SafePath.Ok(x), "path ok " + x);
+    foreach (var x in new[] { "", "/a", "a//b", "../a", "a/../b", "a/..", "C:/a", "C:a", "a\\b", "\\\\srv\\x", "a/con", "NUL", "nul.txt", "a/COM1.log", "a.", "a ", " a", "a/b.txt:stream", "a\nb", "a?b", "a/" + SafePath.Bin + "/x", ".PassOver-Bin/x", new string('a', 300) }) Is(!SafePath.Ok(x), "path refused " + x);
+    string pr = D("paths"); Eq(SafePath.In(pr, "a/b"), Path.Combine(pr, "a", "b"), "SafePath.In");
+
+    // ───── 받을 자리 규칙 ─────
+    var t0 = new DateTime(2026, 3, 9, 14, 5, 7);
+    Eq(SaveRule.Fill("{년}/{월}/{날짜} {이름}", "IMG_1.jpg", "Phone", t0), ($"2026{s}03", "2026-03-09 IMG_1.jpg"), "pattern ko");
+    Eq(SaveRule.Fill("{from}_{name}", "a.tar.gz", "My/Pc", t0), ("", "Pc_a.tar.gz"), "pattern from");
+    Eq(SaveRule.Fill("../../{name}", "a.txt", "x", t0), ("", "a.txt"), "pattern can't climb");
+    Eq(SaveRule.Fill("{name}", "{date}.txt", "x", t0), ("", "{date}.txt"), "file name with braces is not a pattern");
+    Eq(SaveRule.Fill("in/", "a.txt", "x", t0), ("in", "a.txt"), "pattern folder only"); Eq(SaveRule.Fill("", "a.txt", "x", t0), ("", "a.txt"), "empty pattern");
+    Is(new SaveRule { Kind = "image" }.Matches(null, "x.HEIC", false) && !new SaveRule { Kind = "image" }.Matches(null, "x.txt", false) && !new SaveRule { Kind = "image" }.Matches(null, "x.jpg", true) && new SaveRule().Matches(null, "x.jpg", true), "rule kinds and folders");
+    Is(new SaveRule { From = "p", Has = "청구" }.Matches("p", "3월 청구서.pdf", false) && !new SaveRule { From = "p" }.Matches(null, "a", false) && !new SaveRule { On = false }.Matches("p", "a", false), "rule from, text, off");
+    var rj = SaveRule.FromJson(new SaveRule { Kind = "doc", From = "x", Dir = "/d", Pattern = "p", On = false }.ToJson()); Is(rj.Kind == "doc" && rj.From == "x" && rj.Dir == "/d" && rj.Pattern == "p" && !rj.On, "rule json");
+
+    var (A, ua) = Make("Alpha"); var (B, ub) = Make("Bravo"); Pair(A, B); string src = D("src");
+
+    // ───── 열쇠 확인 ─────
+    var (inf, proven) = await Client.Check(A.S, ub, B.S.Id, TimeSpan.FromSeconds(5)); Is(proven && Client.CanDo(inf, "recall") && (string)inf["app"] == "ShareNow", "proof");
+    Eq(Proof.Make("test-key", "nonce-0123456789", "abc"), "e4a7cc9683fc9bec4bbf696cc0e44ed12281196d1c537fa196b4caf078d7b683", "same answer as the phone");
+    var liar = new Settings { Id = "liar-id-0001" }; liar.Trusted.Add(new(B.S.Id, "Bravo", "wrong-key", null)); Is(!(await Client.Check(liar, ub, B.S.Id, TimeSpan.FromSeconds(5))).proven, "wrong key is not proven");
+
+    // ───── 묶음 이름 · 메모 · 규칙 · 거두기 ─────
+    string pics = D("rule-pics"); B.S.Rules.Add(new SaveRule { Kind = "image", Dir = pics, Pattern = "{from}/{name}" });
+    var i1 = new SendInfo { Title = "여름\n여행", Note = "둘째 날\n사진" }; string f1 = F(Path.Combine(src, "a.jpg"), Rnd(5000)), f2 = F(Path.Combine(src, "b.txt"), Rnd(3000)), f3 = F(Path.Combine(src, "c.txt"), Rnd(20)), f4 = F(Path.Combine(src, "d.txt"), Rnd(20));
+    Incoming last = null; B.InChanged += x => last = x;
+    await Give(A, ub, B.S.Id, i1, new[] { f1, f2, f3, f4 });
+    Is(last.State == XferState.Done && last.Bundle == "여름 여행" && last.Note == "둘째 날\n사진" && last.Title == "여름 여행", "title and note arrive");
+    string g1 = Path.Combine(pics, "Alpha", "a.jpg"), g2 = Path.Combine(B.S.SaveDir, "b.txt"); Is(File.Exists(g1) && H(g1) == H(f1) && File.Exists(g2), "rule put the picture in its folder");
+    File.AppendAllText(Path.Combine(B.S.SaveDir, "c.txt"), "x"); B.Ledger.Opened(new[] { g2 });
+    var look = await Client.Recall(A.S, ub, B.S.Id, i1.Xid, i1.Token, false); Eq(look, new RecallResult(2, 1, 1, 0, false, false), "recall look"); Is(File.Exists(g1), "look takes nothing");
+    await Fails(() => Client.Recall(A.S, ub, B.S.Id, i1.Xid, "nope", true), "recall with a wrong token");
+    await Fails(() => Client.Recall(liar, ub, B.S.Id, i1.Xid, i1.Token, true), "recall by another device");
+    var stolen = new Settings { Id = A.S.Id }; await Fails(() => Client.Recall(stolen, ub, B.S.Id, i1.Xid, i1.Token, true), "recall without the pairing key");
+    int told = 0; B.Recalled += (_, n) => told += n;
+    Eq(await Client.Recall(A.S, ub, B.S.Id, i1.Xid, i1.Token, true), new RecallResult(2, 1, 1, 0, false, false), "recall take"); Is(!File.Exists(g1) && File.Exists(g2) && File.Exists(Path.Combine(B.S.SaveDir, "c.txt")) && told == 2, "recall removed only untouched files");
+    Eq((await Client.Recall(A.S, ub, B.S.Id, i1.Xid, i1.Token, true)).Taken, 0, "recall twice");
+    B.S.AllowRecall = false; Is((await Client.Recall(A.S, ub, B.S.Id, i1.Xid, i1.Token, true)).Off && !Client.CanDo(await Client.Info(ub, TimeSpan.FromSeconds(3)), "recall"), "recall can be switched off"); B.S.AllowRecall = true;
+    var again = new Ledger(D("Bravo", "data")).Find(i1.Xid, A.S.Id); Is(again != null && again.Files.Count == 4 && again.Files.Count(x => x.Taken) == 2 && again.Files.Any(x => x.Opened), "ledger survives a restart");
+    B.S.Rules[0].Dir = OperatingSystem.IsWindows() ? "Q:\\none\\here" : "/proc/none"; await Give(A, ub, B.S.Id, new(), new[] { f1 }); Is(last.RuleMissed && File.Exists(Path.Combine(B.S.SaveDir, "a.jpg")), "missing rule folder falls back"); B.S.Rules.Clear();
+    // 폴더째 · 거두면 빈 폴더도
+    var i2 = new SendInfo(); await Give(A, ub, B.S.Id, i2, new[] { f2, f3 }, new[] { "짐/안/b.txt", "짐/c.txt" }); Is(File.Exists(Path.Combine(B.S.SaveDir, "짐", "안", "b.txt")), "folder structure");
+    await Client.Recall(A.S, ub, B.S.Id, i2.Xid, i2.Token, true); Is(!Directory.Exists(Path.Combine(B.S.SaveDir, "짐")) && Directory.Exists(B.S.SaveDir), "empty folder is tidied, save folder stays");
+
+    // ───── 끊긴 뒤 이어 보내기 (다른 길로) ─────
+    string big = F(Path.Combine(src, "big.bin"), Rnd(12_000_000)); var cut = new CutProxy(B.Port, 5_000_000); var msgs = new List<string>(); var i3 = new SendInfo();
+    await Give(A, cut.Url, B.S.Id, i3, new[] { f2, big, f3 }, new[] { "묶음/b.txt", "묶음/big.bin", "묶음/c.txt" }, st: m => msgs.Add(m));
+    string got = Path.Combine(B.S.SaveDir, "묶음", "big.bin"); Is(H(got) == H(big) && last.State == XferState.Done && msgs.Count >= 2, "continued over another address");
+    Is(last.Files.First(x => x.Name == "big.bin").Size == 12_000_000 && cut.Passed < 7_000_000, "first way was cut"); Is(!Directory.Exists(Path.Combine(B.S.SaveDir, "묶음 (2)")) && Directory.GetFiles(Path.Combine(B.S.SaveDir, "묶음")).Length == 3, "same folder, no leftovers");
+    // 앱을 껐다 켠 뒤 (새 묶음 정보, 같은 번호)
+    var cut2 = new CutProxy(B.Port, 6_000_000); var i4 = new SendInfo(); A.S.Trusted[0] = A.S.Trusted[0] with { Addr = "127.0.0.1:9" }; int before = cut2.Passed;
+    using (var stop = new CancellationTokenSource()) { try { await Client.SendFiles(A.S, cut2.Url, B.S.Id, new[] { f2, big }, info: i4); Is(false, "cut send should fail"); } catch (Exception e) { Is(Client.IsNetError(e), "cut is a network error: " + e.GetType().Name); } }
+    await Task.Delay(300); Is(Directory.GetFiles(B.S.SaveDir, "*.part").Length == 1, "part kept"); long partLen = new FileInfo(Directory.GetFiles(B.S.SaveDir, "*.part")[0]).Length;
+    long firstSeen = -1; await Client.Deliver(A.S, ub, B.S.Id, new[] { f2, big }, null, new SendInfo { Xid = i4.Xid }, (d, t, _) => { if (firstSeen < 0 && d > 3000) firstSeen = d; }, null, default, resume: true);
+    Is(H(Path.Combine(B.S.SaveDir, "big.bin")) == H(big) && firstSeen >= partLen && !File.Exists(Path.Combine(B.S.SaveDir, "b (3).txt")), $"continued after a restart from {partLen}, first progress {firstSeen}"); Is(Directory.GetFiles(B.S.SaveDir, "*.part").Length == 0, "no part left");
+    // 원본이 바뀌면 이어 붙이지 않음
+    var cut3 = new CutProxy(B.Port, 6_000_000); var i5 = new SendInfo(); string big2 = F(Path.Combine(src, "big2.bin"), Rnd(12_000_000)); try { await Client.SendFiles(A.S, cut3.Url, B.S.Id, new[] { big2 }, info: i5); } catch { }
+    await Task.Delay(300); File.WriteAllBytes(big2, Rnd(12_000_000)); File.SetLastWriteTimeUtc(big2, DateTime.UtcNow.AddMinutes(1)); await Give(A, ub, B.S.Id, new SendInfo { Xid = i5.Xid }, new[] { big2 }, resume: true); Is(Directory.GetFiles(B.S.SaveDir, "big2*").Where(x => !x.EndsWith(".part")).Any(x => H(x) == H(big2)), "changed source is sent whole");
+    B.Ledger.DropParts(A.S.Id, i5.Xid);
+    // 취소하면 조각을 치움
+    using (var stop = new CancellationTokenSource()) { var i6 = new SendInfo(); string big3 = F(Path.Combine(src, "big3.bin"), Rnd(60_000_000)); A.S.Labs["lab.speedLimit"] = true; try { await Client.Deliver(A.S, ub, B.S.Id, new[] { big3 }, null, i6, (d, t, _) => { if (d > 3_000_000) stop.Cancel(); }, null, stop.Token); Is(false, "cancel"); } catch (Exception) { } A.S.Labs.Clear(); await Task.Delay(1500); Is(Directory.GetFiles(B.S.SaveDir, "big3*").Length == 0, "cancel leaves nothing: " + string.Join(",", Directory.GetFiles(B.S.SaveDir, "big3*").Select(Path.GetFileName))); }
+    // 짝짓지 않은 기기는 조각을 남기지 않음
+    var (C, uc) = Make("Charlie"); B.S.AutoAccept = true; var cut4 = new CutProxy(B.Port, 6_000_000); try { await Client.SendFiles(C.S, cut4.Url, B.S.Id, new[] { big }, info: new()); } catch { } await Task.Delay(300); Is(Directory.GetFiles(B.S.SaveDir, "*.part").Length == 0, "no part for strangers"); B.S.AutoAccept = false;
+    await Fails(() => Client.SendFiles(C.S, ub, B.S.Id, new[] { f1 }, info: new()), "stranger is refused without an answer");
+
+    // ───── 달라진 곳만 ─────
+    for (int k = 0; k < 60; k++)
+    {
+        var o = Rnd(Random.Shared.Next(1, 400_000)); var l = o.ToList();
+        for (int e = Random.Shared.Next(4); e > 0; e--) { int at = Random.Shared.Next(l.Count + 1); if (Random.Shared.Next(2) == 0) l.InsertRange(at, Rnd(Random.Shared.Next(1, 300))); else l.RemoveRange(at, Math.Min(l.Count - at, Random.Shared.Next(1, 300))); }
+        string of = F(Path.Combine(Root, "d", "old"), o), nf = F(Path.Combine(Root, "d", "new"), l.ToArray()), df = Path.Combine(Root, "d", "delta"), rf = Path.Combine(Root, "d", "out");
+        var r = Delta.Make(nf, Delta.Sign(of), df, default); if (r == null) { ok++; continue; }
+        using var ds = File.OpenRead(df); string h = await Delta.Apply(of, ds, rf, l.Count); Is(h == r.Value.hash && H(rf) == H(nf), "delta round " + k);
+    }
+    A.S.Labs["lab.delta"] = B.S.Labs["lab.delta"] = true; long saved = 0; Client.DeltaSaved += n => saved = n;
+    var v1 = Rnd(20_000_000); string pf = F(Path.Combine(src, "project.dat"), v1); await Give(A, ub, B.S.Id, new(), new[] { pf }); Eq(saved, 0L, "first time nothing to reuse");
+    var v2 = v1.Take(7_000_000).Concat(Rnd(1234)).Concat(v1.Skip(7_000_000)).ToArray(); File.WriteAllBytes(pf, v2); await Give(A, ub, B.S.Id, new(), new[] { pf });
+    Is(saved > 19_900_000 && H(Path.Combine(B.S.SaveDir, "project (2).dat")) == H(pf) && new FileInfo(Path.Combine(B.S.SaveDir, "project.dat")).Length == 20_000_000, $"only the change was sent (saved {saved}), old copy kept");
+    saved = 0; File.WriteAllBytes(pf, Rnd(20_000_000)); await Give(A, ub, B.S.Id, new(), new[] { pf }); Is(saved == 0 && H(Path.Combine(B.S.SaveDir, "project (3).dat")) == H(pf), "completely different file goes the normal way"); A.S.Labs.Clear(); B.S.Labs.Clear();
+
+    // ───── 폴더 짝 ─────
+    Dictionary<string, (long, string)> b0(params (string, string)[] x) => x.ToDictionary(k => k.Item1, k => (1L, k.Item2)); Dictionary<string, (long, long, string)> m0(params (string, string)[] x) => x.ToDictionary(k => k.Item1, k => (1L, 1L, k.Item2));
+    var cp = FolderPairs.Compare(b0(("same", "1"), ("mineCh", "1"), ("theirCh", "1"), ("both", "1"), ("goneHere", "1"), ("goneThere", "1"), ("goneHereCh", "1"), ("goneThereCh", "1"), ("goneBoth", "1"), ("locked", "1")),
+        m0(("same", "1"), ("mineCh", "2"), ("theirCh", "1"), ("both", "2"), ("goneThere", "1"), ("goneThereCh", "2"), ("newMine", "9"), ("newSame", "5"), ("newDiff", "6")), m0(("same", "1"), ("mineCh", "1"), ("theirCh", "2"), ("both", "3"), ("goneHere", "1"), ("goneHereCh", "2"), ("newTheirs", "9"), ("newSame", "5"), ("newDiff", "7"), ("locked", "1")), x => x == "locked");
+    string plan0 = string.Join(" ", cp.Items.OrderBy(x => x.Path, StringComparer.Ordinal).Select(x => $"{x.Path}:{x.Act}{(x.On ? "" : "?")}")); Eq(plan0, "both:Both goneHere:DelThere? goneHereCh:Get goneThere:DelHere? goneThereCh:Send mineCh:Send newDiff:Both newMine:Send newTheirs:Get theirCh:Get", "three way compare"); Is(cp.Same == 2 && cp.Base.ContainsKey("locked"), "same and locked");
+    Is(FolderPairs.Compare(new(), m0(("A.txt", "1")), m0(("a.txt", "1")), _ => false) is { Items.Count: 0, Skipped.Count: 1 }, "names differing in case are skipped");
+
+    string pa = D("pairA"), pb = D("pairB"); F(Path.Combine(pa, "one.txt"), Encoding.UTF8.GetBytes("one")); F(Path.Combine(pa, "sub", "two.txt"), Encoding.UTF8.GetBytes("two")); F(Path.Combine(pb, "three.txt"), Encoding.UTF8.GetBytes("three")); F(Path.Combine(pa, "clash.txt"), Encoding.UTF8.GetBytes("from A")); F(Path.Combine(pb, "clash.txt"), Encoding.UTF8.GetBytes("from B"));
+    FolderPair askd = null; B.Pairs.Asked += x => askd = x; var pp = await A.Pairs.Invite(pa, "Work", B.S.Id, "Bravo", ub); Is(askd != null && askd.State == "asked" && pp.State == "wait", "invite");
+    await Fails(() => A.Pairs.Preview(pp, ub), "preview before the other side chose a folder"); B.Pairs.Accept(askd.Id, pb); await Fails(() => A.Pairs.Invite(Path.Combine(pa, "sub"), "x", B.S.Id, "Bravo", ub), "folder inside another pair");
+    string Tree(string d) => string.Join(" ", Directory.GetFiles(d, "*", SearchOption.AllDirectories).Where(x => !x.Contains(SafePath.Bin)).Select(x => Path.GetRelativePath(d, x).Replace('\\', '/') + "=" + File.ReadAllText(x)).OrderBy(x => x, StringComparer.Ordinal));
+    string ta = Tree(pa), tb = Tree(pb); var pl = await A.Pairs.Preview(pp, ub); Is(Tree(pa) == ta && Tree(pb) == tb && pl.Items.Count == 4, "preview changes nothing"); Eq(await A.Pairs.Apply(pp, pl), (4, 0), "first match: " + string.Join("; ", pl.Items.Select(x => x.Error)));
+    Eq(Tree(pa), "clash (Bravo).txt=from B clash.txt=from A one.txt=one sub/two.txt=two three.txt=three", "A after first"); Eq(Tree(pb), Tree(pa), "B equals A"); Is(Directory.GetFiles(Path.Combine(pb, SafePath.Bin), "clash.txt", SearchOption.AllDirectories).Length == 1, "replaced file is in the bin");
+    Is((await A.Pairs.Preview(pp, ub)).Items.Count == 0 && (await B.Pairs.Preview(B.Pairs.List[0], ua)).Items.Count == 0, "nothing left to do, from either side");
+    File.Delete(Path.Combine(pa, "one.txt")); File.WriteAllText(Path.Combine(pb, "three.txt"), "three!"); File.WriteAllText(Path.Combine(pa, "sub", "two.txt"), "TWO"); pl = await A.Pairs.Preview(pp, ub); Is(pl.Items.Single(x => x.Path == "one.txt") is { Act: PairAct.DelThere, On: false }, "delete is offered, not ticked");
+    Eq(await A.Pairs.Apply(pp, pl), (2, 0), "without deletes" + string.Join(";", pl.Items.Select(x => x.Path + x.Act + x.Error))); Is(File.Exists(Path.Combine(pb, "one.txt")), "nothing deleted unasked"); pl = await A.Pairs.Preview(pp, ub); Is(pl.Items.Count == 1 && pl.Items[0].Act == PairAct.DelThere, "still offered next time"); pl.Items[0].On = true;
+    File.WriteAllText(Path.Combine(pb, "one.txt"), "edited meanwhile"); Eq(await A.Pairs.Apply(pp, pl), (0, 1), "changed meanwhile is left alone"); Is(File.ReadAllText(Path.Combine(pb, "one.txt")) == "edited meanwhile", "still there");
+    File.WriteAllText(Path.Combine(pb, "one.txt"), "one"); pl = await A.Pairs.Preview(pp, ub); foreach (var x in pl.Items) x.On = true; await A.Pairs.Apply(pp, pl); Is(!File.Exists(Path.Combine(pb, "one.txt")) && Directory.GetFiles(Path.Combine(pb, SafePath.Bin), "one.txt", SearchOption.AllDirectories).Any(x => File.ReadAllText(x) == "one"), "deleted file is in the bin"); Eq(Tree(pa), Tree(pb), "equal again");
+    using (var hold = new FileStream(Path.Combine(pb, "three.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { File.SetLastWriteTimeUtc(hold.SafeFileHandle, DateTime.UtcNow); pl = await A.Pairs.Preview(pp, ub); Is(!OperatingSystem.IsWindows() || pl.Items.Count == 0 && pl.Skipped.Any(x => x.path == "three.txt"), "a file in use is skipped, not taken for deleted"); }
+    string moved = pb + "-moved"; Directory.Move(pb, moved); await Fails(() => A.Pairs.Preview(pp, ub), "missing folder is an error, not a mass delete"); Directory.Move(moved, pb); await A.Pairs.Apply(pp, await A.Pairs.Preview(pp, ub));
+    // 짝지은 기기가 못된 경로를 보냄
+    string who = "who=" + A.S.Id + "&pid=" + pp.Id; var body = Encoding.UTF8.GetBytes("evil"); string eh = Convert.ToHexStringLower(SHA256.HashData(body)); string outside = F(Path.Combine(Root, "outside.txt"), Encoding.UTF8.GetBytes("safe"));
+    async Task<int> Raw(HttpMethod m, string q, HttpContent c, bool key = true) { using var h = new HttpClient(); var r = new HttpRequestMessage(m, ub + q) { Content = c }; if (key) r.Headers.Add("X-ShareNow-Key", B.S.Trusted.First(x => x.Id == A.S.Id).Key); return (int)(await h.SendAsync(r)).StatusCode; }
+    foreach (var p in new[] { "../outside.txt", "..\\outside.txt", outside, "sub/../../outside.txt", "C:evil.txt", "NUL", "a:b", SafePath.Bin + "/x" })
+    { string e = Uri.EscapeDataString(p); Is(await Raw(HttpMethod.Put, $"/api/pf/put?{who}&p={e}&h={eh}&was=", new ByteArrayContent(body)) >= 400, "put refused " + p); Is(await Raw(HttpMethod.Get, $"/api/pf/get?{who}&p={e}", null) >= 400, "get refused " + p); Is(await Raw(HttpMethod.Post, "/api/pf/del", new StringContent(new JsonObject { ["from"] = new JsonObject { ["id"] = A.S.Id }, ["pid"] = pp.Id, ["p"] = p, ["was"] = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("safe"))) }.ToJsonString())) >= 400, "del refused " + p); }
+    Is(File.ReadAllText(outside) == "safe", "outside file untouched"); Is(await Raw(HttpMethod.Get, $"/api/pf/get?{who}&p=clash.txt", null, false) == 403, "no key, no files"); Is(await Raw(HttpMethod.Put, $"/api/pf/put?{who}&p=ok.txt&h={eh}&was=", new ByteArrayContent(body)) == 200, "good put works"); Is(await Raw(HttpMethod.Put, $"/api/pf/put?{who}&p=ok.txt&h={eh}&was=", new ByteArrayContent(body)) == 409, "put never overwrites unexpectedly"); Is(await Raw(HttpMethod.Put, $"/api/pf/put?{who}&p=ok2.txt&h={new string('0', 64)}&was=", new ByteArrayContent(body)) == 400 && !File.Exists(Path.Combine(pb, "ok2.txt")), "broken content is not stored");
+    if (OperatingSystem.IsWindows())
+    {
+        string far = D("far"); F(Path.Combine(far, "x.txt"), body); var j = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd", $"/c mklink /J \"{Path.Combine(pb, "link")}\" \"{far}\"") { CreateNoWindow = true, RedirectStandardOutput = true }); j.WaitForExit();
+        Is(await Raw(HttpMethod.Put, $"/api/pf/put?{who}&p=link/y.txt&h={eh}&was=", new ByteArrayContent(body)) == 409 && !File.Exists(Path.Combine(far, "y.txt")), "junctions are not followed"); pl = await A.Pairs.Preview(pp, ub); Is(pl.Items.All(x => !x.Path.StartsWith("link")) && pl.Skipped.Any(x => x.path == "link"), "junction is skipped and reported"); Directory.Delete(Path.Combine(pb, "link"));
+    }
+    // 처음부터 똑같던 폴더: 한 번 살펴보기만 해도 다음에 누가 지우고 고쳤는지 앎 (양쪽 다)
+    string qa = D("sameA"), qb = D("sameB"); foreach (var x in new[] { "a.txt", "b.txt", "c.txt" }) { F(Path.Combine(qa, x), Encoding.UTF8.GetBytes(x)); F(Path.Combine(qb, x), Encoding.UTF8.GetBytes(x)); }
+    var q1 = await A.Pairs.Invite(qa, "Same", B.S.Id, "Bravo", ub); B.Pairs.Accept(q1.Id, qb); Is((await A.Pairs.Preview(q1, ub)).Items.Count == 0, "equal from the start");
+    File.Delete(Path.Combine(qb, "a.txt")); File.WriteAllText(Path.Combine(qa, "b.txt"), "edited"); string Acts(PairPlan x) => string.Join(" ", x.Items.Select(i => i.Path + ":" + i.Act)); Eq(Acts(await A.Pairs.Preview(q1, ub)), "a.txt:DelHere b.txt:Send", "who changed what, seen from A"); Eq(Acts(await B.Pairs.Preview(B.Pairs.List.First(x => x.Id == q1.Id), ua)), "a.txt:DelThere b.txt:Get", "seen from B"); A.Pairs.Remove(q1.Id); B.Pairs.Remove(q1.Id);
+    A.Pairs.Remove(pp.Id); Is(File.Exists(Path.Combine(pa, "clash.txt")) && A.Pairs.List.Count == 0, "unpairing keeps files");
+    var again2 = new FolderPairs(B, D("Bravo", "data")); Is(again2.List.Count == 1 && again2.List[0].Dir == pb, "pairs survive a restart");
+    foreach (var n in new[] { A, B, C }) n.Dispose();
+}
+catch (Exception e) { bad++; Console.WriteLine("CRASH " + e); }
+finally { try { Directory.Delete(Root, true); } catch { } }
+Console.WriteLine($"{ok} ok, {bad} failed");
+return bad == 0 ? 0 : 1;
+
+/// <summary>앞쪽에서 limit 바이트를 넘기면 모든 연결을 끊고 더 받지 않음 (길 하나가 사라진 것처럼)</summary>
+sealed class CutProxy
+{
+    readonly TcpListener _l = new(IPAddress.Loopback, 0); readonly int _limit; int _n; readonly List<TcpClient> _all = new(); public int Passed => _n; public string Url;
+    public CutProxy(int to, int limit)
+    {
+        _limit = limit; _l.Start(); Url = "http://127.0.0.1:" + ((IPEndPoint)_l.LocalEndpoint).Port;
+        _ = Task.Run(async () => { while (true) { TcpClient c; try { c = await _l.AcceptTcpClientAsync(); } catch { return; } var u = new TcpClient(); await u.ConnectAsync(IPAddress.Loopback, to); lock (_all) { _all.Add(c); _all.Add(u); } _ = Pump(c, u, true); _ = Pump(u, c, false); } });
+    }
+    async Task Pump(TcpClient a, TcpClient b, bool count)
+    {
+        var buf = new byte[65536];
+        try { while (true) { int n = await a.GetStream().ReadAsync(buf); if (n <= 0) { b.Client.Shutdown(SocketShutdown.Send); return; } await b.GetStream().WriteAsync(buf.AsMemory(0, n)); if (count && Interlocked.Add(ref _n, n) > _limit) { _l.Stop(); lock (_all) foreach (var x in _all) x.Client.Close(0); return; } } } catch { }
+    }
+}

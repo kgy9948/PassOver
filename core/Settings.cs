@@ -31,6 +31,10 @@ public sealed class Settings
     public bool AskSaveDir;
     /// <summary>보낸 기기 이름 폴더에 나눠 받기 (옛 실험실 lab.senderFolders 와 같은 값)</summary>
     public bool SenderFolders { get => Lab("lab.senderFolders"); set => SetLab("lab.senderFolders", value); }
+    /// <summary>받을 자리 규칙 (위에서부터 처음 맞는 것)</summary>
+    public List<SaveRule> Rules = new();
+    /// <summary>보낸 기기가 아직 열지 않은 파일을 하루 안에 거둘 수 있게 함</summary>
+    public bool AllowRecall = true;
     public string GistToken = "";
     public string Theme = "auto";
     public string Lang = "auto";
@@ -94,6 +98,7 @@ public sealed class Settings
                 s.ClipSync = (bool?)o["clipSync"] ?? false;
                 if (o["peerAddrs"] is JsonObject pa) foreach (var kv in pa) if (kv.Value is JsonArray a) s.PeerAddrs[kv.Key] = a.Select(x => (string)x).Where(x => !string.IsNullOrEmpty(x)).ToList();
                 s.Upnp = (bool?)o["upnp"] ?? false; s.UpnpPort = (int?)o["upnpPort"] ?? 0; s.SetupDone = (bool?)o["setupDone"] ?? false; s.AskSaveDir = (bool?)o["askSaveDir"] ?? false;
+                s.AllowRecall = (bool?)o["allowRecall"] ?? true; s.Rules = (o["rules"] as JsonArray)?.OfType<JsonObject>().Select(SaveRule.FromJson).ToList() ?? new();
                 s.GistToken = Secret.Unprotect((string)o["gistToken"] ?? "");
                 s.Theme = (string)o["theme"] ?? "auto";
                 s.Lang = (string)o["lang"] ?? "auto"; s.Relaunch = (bool?)o["update.relaunch"] ?? true;
@@ -116,7 +121,7 @@ public sealed class Settings
                 ["id"] = Id, ["name"] = Name, ["port"] = Port, ["saveDir"] = SaveDir, ["autoAccept"] = AutoAccept, ["noBootAnim"] = NoBootAnim,
                 ["trusted"] = new JsonArray(Trusted.Select(x => (JsonNode)new JsonObject { ["id"] = x.Id, ["name"] = x.Name, ["key"] = x.Key, ["addr"] = x.Addr }).ToArray()),
                 ["manualPeers"] = new JsonArray(ManualPeers.Select(x => (JsonNode)x).ToArray()),
-                ["clipSync"] = ClipSync, ["update.relaunch"] = Relaunch, ["upnp"] = Upnp, ["upnpPort"] = UpnpPort, ["setupDone"] = SetupDone, ["askSaveDir"] = AskSaveDir,
+                ["clipSync"] = ClipSync, ["update.relaunch"] = Relaunch, ["upnp"] = Upnp, ["upnpPort"] = UpnpPort, ["setupDone"] = SetupDone, ["askSaveDir"] = AskSaveDir, ["allowRecall"] = AllowRecall, ["rules"] = new JsonArray(Rules.Select(x => (JsonNode)x.ToJson()).ToArray()),
                 ["peerAddrs"] = new JsonObject(PeerAddrs.Select(x => KeyValuePair.Create(x.Key, (JsonNode)new JsonArray(x.Value.Select(v => (JsonNode)v).ToArray())))), ["gistToken"] = Secret.Protect(GistToken), ["theme"] = Theme, ["lang"] = Lang,
                 ["labs"] = new JsonObject(Labs.Where(x => x.Value).Select(x => KeyValuePair.Create(x.Key, (JsonNode)true)))
             };

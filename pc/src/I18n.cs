@@ -7,7 +7,7 @@ namespace ShareNow.App;
 public static class I18n
 {
     public static bool En { get; private set; } = Pick("auto");
-    public static void Set(string lang) => En = Pick(lang);
+    public static void Set(string lang) => Net.En = En = Pick(lang);
     static bool Pick(string lang) => lang switch { "en" => true, "ko" => false, _ => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName != "ko" };
     public static string L(string ko, string en) => En ? en : ko;
 }

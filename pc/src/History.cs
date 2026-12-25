@@ -17,6 +17,15 @@ public sealed class HistItem
     public List<string> Paths { get; set; } = new();
     public List<string> Names { get; set; }
     public string Text { get; set; }
+    /// <summary>묶음 이름 · 메모 · 묶음 번호 · 받는 쪽이 준 표 · 보낸 주소 (1.11.0~)</summary>
+    public string Bundle { get; set; }
+    public string Note { get; set; }
+    public string Xid { get; set; }
+    public string Token { get; set; }
+    public string Base { get; set; }
+    /// <summary>받는 쪽이 거두기를 할 줄 앎 · 끊긴 데부터 이어 보낼 수 있음</summary>
+    public bool CanTake { get; set; }
+    public bool CanGoOn { get; set; }
 }
 
 public static class History
@@ -42,6 +51,13 @@ public static class History
             if (_items.Count > 200) _items.RemoveRange(200, _items.Count - 200);
             Save();
         }
+        Changed?.Invoke();
+    }
+
+    /// <summary>묶음 번호가 같은 기록을 고침</summary>
+    public static void Update(string xid, bool sent, Action<HistItem> f)
+    {
+        lock (Lock) { _items ??= Load(); foreach (var h in _items.Where(h => h.Xid == xid && h.Out == sent)) f(h); Save(); }
         Changed?.Invoke();
     }
 

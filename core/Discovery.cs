@@ -38,7 +38,7 @@ public sealed class Discovery : IDisposable
         {
             lock (_peers)
             {
-                foreach (var k in _peers.Where(p => !p.Value.Manual && (DateTime.Now - p.Value.Seen).TotalSeconds > 95).Select(p => p.Key).ToList()) _peers.Remove(k);
+                foreach (var k in _peers.Where(p => (!p.Value.Manual || _s.Trusted.Any(t => t.Id == p.Key)) /* 짝지은 기기는 주소를 직접 넣었어도 꺼지면 빼서 '켜지면 보내기' 로 */ && (DateTime.Now - p.Value.Seen).TotalSeconds > 95).Select(p => p.Key).ToList()) _peers.Remove(k);
                 return _peers.Values.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
             }
         }
@@ -50,8 +50,7 @@ public sealed class Discovery : IDisposable
     public void Start(int httpPort)
     {
         _port = httpPort;
-        if (MiniHttp.LocalOnly) return;
-        try
+        if (!MiniHttp.LocalOnly) try
         {
             _u = new UdpClient(AddressFamily.InterNetwork);
             _u.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
@@ -63,6 +62,7 @@ public sealed class Discovery : IDisposable
             try { _u.JoinMulticastGroup(Group); } catch { }
         }
         catch { _u = null; }
+        // 시험용(SHARENOW_LOCAL): 망에 알리지 않고, 직접 넣은 주소만 확인
         if (_u != null) _ = Task.Run(RecvLoop);
         _ = Task.Run(async () =>
         {
@@ -96,6 +96,7 @@ public sealed class Discovery : IDisposable
 
     void Announce(string t)
     {
+        if (MiniHttp.LocalOnly) return;
         var data = Packet(t);
         // 인터페이스마다 (여러 랜카드 · VPN 이 있어도 원하는 망으로 나가게)
         foreach (var ip in Net.LocalAddresses().Where(a => !Net.IsTailscale(a)))
@@ -212,7 +213,7 @@ public sealed class Discovery : IDisposable
         }));
     }
     /// <summary>먼저 시도할 길: 같은 망 → Tailscale → VPN → 인터넷 (UPnP)</summary>
-    static int Rank(string a) { var h = new Uri(Net.ToBaseUrl(a)).Host; return Net.Via(h) switch { "" => 0, "Tailscale" => 1, "VPN" => 2, _ => 3 }; }
+    internal static int Rank(string a) { var h = new Uri(Net.ToBaseUrl(a)).Host; return Net.Via(h) switch { "" => 0, "Tailscale" => 1, "VPN" => 2, _ => 3 }; }
 
     public void Dispose() { _cts.Cancel(); try { _u?.Dispose(); } catch { } }
 }

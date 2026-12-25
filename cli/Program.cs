@@ -8,6 +8,7 @@ Console.OutputEncoding = Encoding.UTF8;
 var S = Settings.Load();
 bool KO = S.Lang == "ko" || (S.Lang != "en" && ((Environment.GetEnvironmentVariable("LANG") ?? "").StartsWith("ko") || System.Globalization.CultureInfo.CurrentUICulture.Name.StartsWith("ko") || OperatingSystem.IsWindows() && System.Globalization.CultureInfo.InstalledUICulture.Name.StartsWith("ko")));
 string L(string ko, string en) => KO ? ko : en;
+Net.En = !KO;
 void Err(string m) { Console.Error.WriteLine("✗ " + m); }
 
 var argv = args.ToList();
@@ -33,6 +34,9 @@ try
         case "untrust": return Untrust();
         case "add-peer": S.ManualPeers.Add(argv.FirstOrDefault() ?? throw new ArgumentException(L("주소를 적으세요", "Give an address"))); S.Save(); await Reload(); Console.WriteLine(L("추가했습니다: ", "Added: ") + argv[0]); return 0;
         case "memo": return await Memo();
+        case "recall": return await Recall();
+        case "rule": case "rules": return await Rule();
+        case "folder": case "folders": return await Folder();
         case "config": return Config();
         case "service": return Service();
         case "web": Console.WriteLine("https://kgy9948.github.io/PassOver/app/"); return 0;
@@ -48,6 +52,9 @@ void Help()
 
     보내기
       passover send <파일...> [--to 기기]          파일 보내기 (기기: 이름 · IP · Tailscale 이름)
+          [--title "이름"] [--note "메모"]         묶음 이름 · 메모를 붙임
+          [--wait]                                 짝지은 기기가 켜질 때까지 기다렸다 보냄
+      passover recall [--yes]                      마지막에 보낸 것 거두기 (상대가 아직 열지 않은 파일만, 하루 안에)
       passover text "<글>" [--to 기기]            글 · 링크 보내기
       passover clip [--to 기기]                   내 클립보드(텍스트)를 보내기
       passover link <파일...> [--text "글"] [--minutes 60]
@@ -56,21 +63,32 @@ void Help()
       passover recv [--dir 폴더] [--yes]          켜 둔 동안 받기 (--yes: 묻지 않고)
       passover daemon [--yes] [--upnp]            계속 받기 (Taildrop 처럼, 믿는 기기는 바로 · --upnp: 공유기에 포트 열어 인터넷에서도)
       passover service install|uninstall          (Linux) 로그인하면 데몬 자동 실행 (systemd)
+      passover rule [list | add --dir 폴더 | rm <번호>]   받을 자리 규칙 (add: --kind image|video|audio|doc|zip|app
+                                                   --from 기기 --has "이름에 든 말" --name "{년}/{날짜} {이름}")
     기기
       passover list                               주변 기기
       passover pin                                이 기기의 짝짓기 PIN (recv · daemon · 앱이 켜져 있을 때)
       passover pair <기기> <PIN>                  짝짓기 → 서로 묻지 않고 받기 · 클립보드 동기화
       passover untrust <기기>                     짝 끊기
       passover add-peer <주소>                    멀티캐스트가 안 되는 망(Tailscale 등) 기기 추가
+    폴더 짝 (PC · 명령줄끼리)
+      passover folder [list]                       맞추는 폴더와 청해 온 것
+      passover folder add <폴더> --to 기기         청하기 (상대: passover folder accept <번호> <폴더>)
+      passover folder look <번호>                  무엇이 바뀌는지 보기만
+      passover folder sync <번호> [--delete] [--yes]  맞추기 (--delete: 지운 것도 따라, 보관함으로 옮김)
+      passover folder rm <번호>                    짝 끊기 (파일은 그대로)
     그 밖
       passover memo [list | add "글" | get <이름> | rm <이름> | token <GitHub 토큰>]
-      passover config [name|dir|port|auto-accept|lang <값>]
+      passover config [name|dir|port|auto-accept|recall|delta|lang <값>]
       passover web                                인터넷 너머로 보내는 웹 주소
     """ : $$"""
     PassOver {{Settings.Version}} — send and receive anywhere (Windows · Linux · macOS)
 
     Send
       passover send <files...> [--to device]      send files (device: name, IP or Tailscale name)
+          [--title "name"] [--note "note"]         give the bundle a name and a note
+          [--wait]                                 wait until a paired device comes on, then send
+      passover recall [--yes]                      take back what you sent last (only files not opened yet, within a day)
       passover text "<text>" [--to device]        send text or a link
       passover clip [--to device]                 send your clipboard text
       passover link <files...> [--text "t"] [--minutes 60]
@@ -79,15 +97,23 @@ void Help()
       passover recv [--dir folder] [--yes]        receive while running (--yes: don't ask)
       passover daemon [--yes] [--upnp]            keep receiving (like Taildrop; paired devices go straight in; --upnp: open the port on the router)
       passover service install|uninstall          (Linux) run the daemon at login (systemd)
+      passover rule [list | add --dir folder | rm <number>]   where things go (add: --kind image|video|audio|doc|zip|app
+                                                   --from device --has "text in the name" --name "{year}/{date} {name}")
     Devices
       passover list                               nearby devices
       passover pin                                this device's pairing PIN (needs recv / daemon / app running)
       passover pair <device> <PIN>                pair: receive without asking, clipboard sync
       passover untrust <device>                   unpair
       passover add-peer <address>                 add a device on a network without multicast (Tailscale etc.)
+    Folder pairs (between PCs and the command line)
+      passover folder [list]                       paired folders and requests
+      passover folder add <folder> --to device     ask (there: passover folder accept <number> <folder>)
+      passover folder look <number>                only show what would change
+      passover folder sync <number> [--delete] [--yes]  match (--delete: follow deletions too, into the bin)
+      passover folder rm <number>                  unpair (files stay)
     Other
       passover memo [list | add "text" | get <name> | rm <name> | token <GitHub token>]
-      passover config [name|dir|port|auto-accept|lang <value>]
+      passover config [name|dir|port|auto-accept|recall|delta|lang <value>]
       passover web                                web address for sending over the internet
     """);
 }
@@ -145,7 +171,7 @@ async Task<(string url, string id, string name)> Target(string to)
 
 async Task<int> Send()
 {
-    string to = Opt("--to");
+    string to = Opt("--to"), title = Net.OneLine(Opt("--title"), 80), note = Net.Clip(Opt("--note"), 1000); bool wait = Flag("--wait");
     var files = new List<string>(); var names = new List<string>();
     foreach (var a in argv)
     {
@@ -159,13 +185,114 @@ async Task<int> Send()
         else throw new FileNotFoundException(L("파일이 없습니다: ", "No such file: ") + a);
     }
     if (files.Count == 0) throw new ArgumentException(L("보낼 파일을 적으세요", "Give files to send"));
-    var (url, id, name) = await Target(to);
+    var (url, id, name) = wait ? await WaitFor(to, files) : await Target(to);
     Console.WriteLine(L($"→ {name} 로 {files.Count}개 ({Net.NiceSize(files.Sum(f => new FileInfo(f).Length))})", $"→ {name}: {files.Count} file(s) ({Net.NiceSize(files.Sum(f => new FileInfo(f).Length))})"));
     var sw = Stopwatch.StartNew();
-    await Client.SendFiles(S, url, id, files, (d, t, what) => Bar(d, t, what, sw), names: names);
+    var info = new SendInfo { Title = title, Note = note };
+    using var stop = new CancellationTokenSource(); ConsoleCancelEventHandler onStop = (_, e) => { e.Cancel = true; stop.Cancel(); }; Console.CancelKeyPress += onStop;
+    try { await Client.Deliver(S, url, id, files, names, info, (d, t, what) => Bar(d, t, what, sw), m => Console.Error.WriteLine("\n" + m), stop.Token); }
+    catch (Exception) when (stop.IsCancellationRequested) { throw new OperationCanceledException(L("취소했습니다", "Cancelled")); }
+    finally { Console.CancelKeyPress -= onStop; }
+    if (info.Token == null || !info.Can.Contains("recall")) try { File.Delete(LastPath()); } catch { }   // 옛 버전 · 거두기를 끈 기기로 보냄: 그 전에 보낸 것을 잘못 거두지 않게
+    else SaveLast(new JsonObject { ["xid"] = info.Xid, ["t"] = info.Token, ["peer"] = id, ["name"] = name, ["url"] = url, ["title"] = title ?? (files.Count == 1 ? Path.GetFileName(files[0]) : L($"{files.Count}개 파일", $"{files.Count} files")) });
     Console.WriteLine();
     Console.WriteLine(L($"✓ 보냈습니다 ({sw.Elapsed.TotalSeconds:0.0}초)", $"✓ Sent ({sw.Elapsed.TotalSeconds:0.0}s)"));
     return 0;
+}
+
+// 마지막에 보낸 것 (passover recall 용)
+string LastPath() => Path.Combine(Settings.Dir, "last-sent.json");
+void SaveLast(JsonObject o) { try { File.WriteAllText(LastPath(), o.ToJsonString()); if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(LastPath(), UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { } }
+
+/// 짝지은 기기가 켜질 때까지 기다림. 원본이 바뀌거나 없어지면 멈춤
+async Task<(string url, string id, string name)> WaitFor(string to, List<string> files)
+{
+    var t = S.Trusted.FirstOrDefault(x => x.Id == to || x.Name.Equals(to ?? "", StringComparison.OrdinalIgnoreCase)) ?? (to == null && S.Trusted.Count == 1 ? S.Trusted[0] : null)
+        ?? throw new ArgumentException(L("--wait 는 짝지은 기기에만 됩니다. --to 에 기기 이름을 적으세요: ", "--wait works with paired devices only. Name one with --to: ") + string.Join(", ", S.Trusted.Select(x => x.Name)));
+    var w = new WaitItem { PeerId = t.Id, PeerName = t.Name, Files = files.Select(f => { var i = new FileInfo(f); return new WaitItem.F { Path = f, Size = i.Length, M = Ledger.Ms(i.LastWriteTimeUtc) }; }).ToList() };
+    using var d = new Discovery(S); d.Start(S.Port); Console.WriteLine(L($"{t.Name} 가 켜지기를 기다립니다. 그만두려면 Ctrl+C", $"Waiting for {t.Name} to come on. Ctrl+C to stop")); bool told = false;
+    while (true)
+    {
+        var (changed, gone) = w.Look();
+        if (gone.Count > 0) throw new FileNotFoundException(L("기다리는 사이 원본이 없어졌습니다: ", "The original went away while waiting: ") + gone[0].Path);
+        if (changed.Count > 0) throw new InvalidOperationException(L("기다리는 사이 원본이 바뀌었습니다: ", "The original changed while waiting: ") + changed[0].Path);
+        if (await Client.FindRoute(S, t.Id, d.Peers.Where(p => p.Id == t.Id).Select(p => p.BaseUrl)) is { } way)
+        {
+            if (way.proven) return (way.url, t.Id, t.Name);
+            if (!told) { told = true; Console.WriteLine(L("그 기기는 1.11.0 보다 옛 버전이라 혼자 보내지 않습니다. --wait 없이 보내세요.", "That device has a version before 1.11.0, so nothing is sent on its own. Send without --wait.")); }
+        }
+        await Task.Delay(5000);
+    }
+}
+
+async Task<int> Recall()
+{
+    bool yes = Flag("--yes", "-y"); JsonObject o = null; try { o = JsonNode.Parse(File.ReadAllText(LastPath())) as JsonObject; } catch { }
+    if (o == null) throw new InvalidOperationException(L("거둘 것이 없습니다. 이 명령줄로 보낸 마지막 묶음만 거둘 수 있습니다.", "Nothing to take back. Only the last bundle sent from this command line can be taken back."));
+    string id = (string)o["peer"], url = (await Client.FindRoute(S, id, new[] { (string)o["url"] }))?.url ?? (S.Trusted.Any(t => t.Id == id) ? null : (string)o["url"]);
+    if (url == null) throw new InvalidOperationException(L("상대 기기에 닿지 않습니다. 켜져 있어야 거둘 수 있습니다.", "The other device can't be reached. It has to be on to take files back."));
+    var r = await Client.Recall(S, url, id, (string)o["xid"], (string)o["t"], false); Console.WriteLine($"{o["title"]} → {o["name"]}");
+    if (r.Off) { Console.WriteLine(L("상대 기기에서 거두기를 꺼 두었습니다", "Taking back is switched off on the other device")); return 1; }
+    if (r.Late) { Console.WriteLine(L("보낸 지 하루가 지나 거둘 수 없습니다", "More than a day has passed")); return 1; }
+    Console.WriteLine(L($"  거둘 수 있음 {r.Taken} · 이미 엶 {r.Opened} · 고침 {r.Changed} · 그 자리에 없음 {r.Gone}", $"  can be taken back {r.Taken} · opened {r.Opened} · edited {r.Changed} · not there {r.Gone}"));
+    Console.WriteLine(L("  다른 프로그램에서 보았거나 복사해 둔 것은 알 수도, 거둘 수도 없습니다.", "  If it was viewed in another program or copied elsewhere, that can't be known or undone."));
+    if (r.Taken == 0) return 1;
+    if (!yes) { if (Console.IsInputRedirected) return 1; Console.Write(L("거둘까요? [y/N] ", "Take back? [y/N] ")); if (Console.ReadLine()?.Trim().ToLowerInvariant() is not ("y" or "yes" or "ㅇ" or "네" or "예")) return 1; }
+    r = await Client.Recall(S, url, id, (string)o["xid"], (string)o["t"], true); Console.WriteLine(L($"✓ {r.Taken}개를 거두었습니다", $"✓ Took back {r.Taken}")); return 0;
+}
+
+async Task<int> Rule()
+{
+    string sub = argv.FirstOrDefault() ?? "list";
+    if (sub == "add")
+    {
+        string kind = Opt("--kind") ?? "any", from = Opt("--from"), has = Opt("--has") ?? "", dir = Opt("--dir"), pat = Opt("--name") ?? ""; var t = from == null ? null : S.Trusted.FirstOrDefault(x => x.Id == from || x.Name.Equals(from, StringComparison.OrdinalIgnoreCase)) ?? throw new ArgumentException(L("짝지은 기기만 됩니다: ", "Paired devices only: ") + from);
+        if (!SaveRule.Kinds.Contains(kind)) throw new ArgumentException("--kind " + string.Join("|", SaveRule.Kinds)); if (dir == null && pat.Length == 0) throw new ArgumentException(L("--dir 나 --name 을 적으세요", "Give --dir or --name"));
+        S.Rules.Add(new SaveRule { Kind = kind, From = t?.Id ?? "", FromName = t?.Name ?? "", Has = has, Dir = dir == null ? "" : Path.GetFullPath(dir), Pattern = pat }); S.Save(); await Reload();
+    }
+    else if (sub == "rm") { if (!int.TryParse(argv.ElementAtOrDefault(1), out int n) || n < 1 || n > S.Rules.Count) throw new ArgumentException(L("규칙 번호를 적으세요", "Give the rule number")); S.Rules.RemoveAt(n - 1); S.Save(); await Reload(); }
+    else if (sub != "list") throw new ArgumentException("rule list | add | rm");
+    if (S.Rules.Count == 0) Console.WriteLine(L("규칙이 없습니다", "No rules"));
+    for (int i = 0; i < S.Rules.Count; i++) { var r = S.Rules[i]; Console.WriteLine($"  {i + 1}) {r.Kind}{(r.From.Length > 0 ? " · " + r.FromName : "")}{(r.Has.Length > 0 ? $" · '{r.Has}'" : "")} → {(r.Dir.Length > 0 ? r.Dir : S.SaveDir)}{(r.Pattern.Length > 0 ? " · " + r.Pattern : "")}{(r.On ? "" : L(" (꺼짐)", " (off)"))}"); }
+    return 0;
+}
+
+async Task<int> Folder()
+{
+    using var node = new Node(S); var P = node.Pairs; string sub = argv.FirstOrDefault() ?? "list"; var list = P.List;
+    FolderPair Pick() => int.TryParse(argv.ElementAtOrDefault(1), out int n) && n >= 1 && n <= list.Count ? list[n - 1] : throw new ArgumentException(L("번호를 적으세요 (passover folder list)", "Give the number (passover folder list)"));
+    async Task<string> Url(string id)
+    {
+        var near = (await Local("/api/local/peers") as JsonArray)?.OfType<JsonObject>().Where(o => (string)o["id"] == id).Select(o => $"http://{o["addr"]}:{o["port"]}").ToList() ?? new(); var way = await Client.FindRoute(S, id, near);
+        if (way == null) { using var d = new Discovery(S); d.Start(S.Port); await Task.Delay(2500); way = await Client.FindRoute(S, id, d.Peers.Where(p => p.Id == id).Select(p => p.BaseUrl)); }
+        if (way == null) throw new InvalidOperationException(L("상대 기기에 닿지 않습니다", "The other device can't be reached"));
+        return Client.CanDo(way.Value.info, "pair") ? way.Value.url : throw new InvalidOperationException(L("상대 기기는 폴더 짝을 할 수 없습니다 (PC · 명령줄 1.11.0 이상)", "The other device can't pair folders (PC or command line, 1.11.0 or newer)"));
+    }
+    switch (sub)
+    {
+        case "list":
+            if (list.Count == 0) Console.WriteLine(L("맞추는 폴더가 없습니다", "No folder pairs"));
+            for (int i = 0; i < list.Count; i++) { var p = list[i]; Console.WriteLine($"  {i + 1}) {p.Name} ⇄ {p.PeerName}  " + (p.State == "asked" ? L($"상대가 청함 → passover folder accept {i + 1} <폴더>", $"asked → passover folder accept {i + 1} <folder>") : p.State == "wait" ? L("상대가 폴더를 고르기를 기다림", "waiting for the other side") : p.Dir + (p.Last == default ? "" : "  " + p.Last.ToLocalTime().ToString("yyyy-MM-dd HH:mm")))); }
+            return 0;
+        case "add":
+            string to = Opt("--to"), nm = Opt("--name"), dir = argv.ElementAtOrDefault(1) ?? throw new ArgumentException(L("폴더를 적으세요", "Give a folder")); if (!Directory.Exists(dir)) throw new DirectoryNotFoundException(dir);
+            var t = S.Trusted.FirstOrDefault(x => x.Id == to || x.Name.Equals(to ?? "", StringComparison.OrdinalIgnoreCase)) ?? (to == null && S.Trusted.Count == 1 ? S.Trusted[0] : throw new ArgumentException(L("짝지은 기기를 --to 로 고르세요: ", "Pick a paired device with --to: ") + string.Join(", ", S.Trusted.Select(x => x.Name))));
+            await P.Invite(dir, nm, t.Id, t.Name, await Url(t.Id)); await Reload(); Console.WriteLine(L($"✓ {t.Name} 에 청했습니다. 그쪽에서 폴더를 고르면 'folder look' 으로 볼 수 있습니다.", $"✓ Asked {t.Name}. Once a folder is chosen there, use 'folder look'.")); return 0;
+        case "accept":
+            var a = Pick(); if (a.State != "asked") throw new InvalidOperationException(L("이미 시작한 짝입니다", "Already started")); P.Accept(a.Id, argv.ElementAtOrDefault(2) ?? throw new ArgumentException(L("이 기기의 폴더를 적으세요", "Give this device's folder"))); await Reload(); Console.WriteLine(L("✓ 시작했습니다. 아직 아무것도 옮기지 않았습니다.", "✓ Started. Nothing has been moved yet.")); return 0;
+        case "rm": P.Remove(Pick().Id); await Reload(); Console.WriteLine(L("✓ 짝을 끊었습니다 (파일은 그대로)", "✓ Unpaired (files stay)")); return 0;
+        case "look": case "sync":
+        {
+            bool del = Flag("--delete"), yes = Flag("--yes", "-y"); var p = Pick(); if (p.Dir == null) throw new InvalidOperationException("folder accept"); var plan = await P.Preview(p, await Url(p.PeerId));
+            foreach (var i in plan.Items) { bool d = i.Act is PairAct.DelHere or PairAct.DelThere; if (d) i.On = del; Console.WriteLine($"  {i.Act switch { PairAct.Send => "→", PairAct.Get => "←", PairAct.Both => L("⇄ 둘 다 남김", "⇄ keep both"), PairAct.DelHere => L("✕ 여기서도 지움", "✕ delete here"), _ => L("✕ 저쪽도 지움", "✕ delete there") }} {i.Path}  {Net.NiceSize(i.Size)}{(i.On ? "" : L("  (안 함 · --delete)", "  (not done · --delete)"))}"); }
+            foreach (var (sp, why) in plan.Skipped) Console.WriteLine($"  – {sp}  ({why})");
+            int n = plan.Items.Count(i => i.On); Console.WriteLine(L($"같은 것 {plan.Same} · 맞출 것 {n}", $"{plan.Same} the same · {n} to match")); if (sub == "look" || n == 0) return 0;
+            if (!yes) { if (Console.IsInputRedirected) { Err(L("맞추려면 --yes 를 붙이세요", "Add --yes to go ahead")); return 1; } Console.Write(L("맞출까요? [y/N] ", "Match? [y/N] ")); if (Console.ReadLine()?.Trim().ToLowerInvariant() is not ("y" or "yes" or "ㅇ" or "네" or "예")) return 1; }
+            var (done, failed) = await P.Apply(p, plan); foreach (var i in plan.Items.Where(i => i.Error != null)) Err($"{i.Path}: {i.Error}"); await Reload();
+            Console.WriteLine(L($"✓ {done}개를 맞췄습니다", $"✓ {done} matched") + (failed > 0 ? L($" · {failed}개는 못 했습니다", $" · {failed} not done") : "")); return failed > 0 ? 1 : 0;
+        }
+    }
+    throw new ArgumentException("folder list | add | accept | look | sync | rm");
 }
 
 void Bar(long d, long t, string what, Stopwatch sw)
@@ -206,6 +333,7 @@ async Task<int> Recv(bool daemon)
         {
             Console.WriteLine();
             Console.WriteLine(L($"? {inc.FromName} 가 {inc.Files.Count}개 ({Net.NiceSize(inc.Total)})를 보내려 합니다:", $"? {inc.FromName} wants to send {inc.Files.Count} file(s) ({Net.NiceSize(inc.Total)}):"));
+            if (inc.Bundle != null) Console.WriteLine("  " + inc.Bundle); if (inc.Note != null) Console.WriteLine("  “" + inc.Note.Replace("\n", "\n   ") + "”");
             foreach (var f in inc.Files.Take(8)) Console.WriteLine($"    {f.Name}  {Net.NiceSize(f.Size)}");
             if (inc.Files.Count > 8) Console.WriteLine($"    … +{inc.Files.Count - 8}");
             Console.Write(L("  받을까요? [y/N] ", "  Accept? [y/N] "));
@@ -220,7 +348,7 @@ async Task<int> Recv(bool daemon)
     {
         if (inc.State == XferState.Done && seen.Add(inc.Token))
         {
-            Console.WriteLine(L($"✓ {inc.FromName} 에서 받음: ", $"✓ From {inc.FromName}: ") + string.Join(", ", inc.Files.Select(f => f.SavedPath)));
+            Console.WriteLine(L($"✓ {inc.FromName} 에서 받음: ", $"✓ From {inc.FromName}: ") + (inc.Bundle != null ? $"[{inc.Bundle}] " : "") + (inc.Note != null ? $"“{inc.Note.Replace('\n', ' ')}” " : "") + string.Join(", ", inc.Files.Select(f => f.SavedPath)));
             node.Forget(inc);
         }
         else if (inc.State == XferState.Rejected && seen.Add(inc.Token)) Console.WriteLine(L($"✗ {inc.FromName} 의 파일을 거절했습니다", $"✗ Declined files from {inc.FromName}"));
@@ -231,6 +359,9 @@ async Task<int> Recv(bool daemon)
         if (m.Clip && Clipboard.Set(m.Text)) Console.WriteLine(L("  (클립보드에 넣었습니다)", "  (copied to clipboard)"));
     };
     node.Paired += t => Console.WriteLine(L($"🔗 {t.Name} 와 짝지었습니다", $"🔗 Paired with {t.Name}"));
+    node.Recalled += (g, n) => Console.WriteLine(L($"↩ {g.FromName} 가 보낸 것 {n}개를 거두어 갔습니다", $"↩ {g.FromName} took back {n} file(s)"));
+    node.Pairs.Asked += p => Console.WriteLine(L($"⇄ {p.PeerName} 가 폴더 '{p.Name}' 을 짝짓자고 합니다: passover folder list", $"⇄ {p.PeerName} wants to pair the folder '{p.Name}': passover folder list"));
+    node.Pairs.Synced += (p, n) => Console.WriteLine(L($"⇄ {p.Name}: {p.PeerName} 에서 {n}개를 맞췄습니다", $"⇄ {p.Name}: {n} changes made from {p.PeerName}"));
     node.Log += m => { if (daemon) Console.WriteLine(m); };
     node.Start();
     Console.WriteLine(L($"받는 중 · {S.Name} · 저장: {S.SaveDir}", $"Receiving · {S.Name} · saving to {S.SaveDir}"));
@@ -367,7 +498,7 @@ int Config()
 {
     if (argv.Count == 0)
     {
-        Console.WriteLine($"name         {S.Name}\nid           {S.Id}\ndir          {S.SaveDir}\nport         {S.Port}\nauto-accept  {S.AutoAccept}\nclip-sync    {S.ClipSync}\nlang         {S.Lang}\npaired       {string.Join(", ", S.Trusted.Select(t => t.Name))}\npeers        {string.Join(", ", S.ManualPeers)}\nconfig       {Settings.Dir}");
+        Console.WriteLine($"name         {S.Name}\nid           {S.Id}\ndir          {S.SaveDir}\nport         {S.Port}\nauto-accept  {S.AutoAccept}\nclip-sync    {S.ClipSync}\nrecall       {S.AllowRecall}\ndelta (labs) {S.Lab("lab.delta")}\nlang         {S.Lang}\npaired       {string.Join(", ", S.Trusted.Select(t => t.Name))}\npeers        {string.Join(", ", S.ManualPeers)}\nconfig       {Settings.Dir}");
         return 0;
     }
     string k = argv[0], v = argv.ElementAtOrDefault(1) ?? throw new ArgumentException(L("값을 적으세요", "Give a value"));
@@ -378,6 +509,8 @@ int Config()
         case "port": S.Port = int.Parse(v); break;
         case "upnp": S.Upnp = v is "true" or "on" or "1" or "yes"; if (!S.Upnp) Upnp.RemoveAsync(S, CancellationToken.None).Wait(TimeSpan.FromSeconds(10)); break;
         case "auto-accept": S.AutoAccept = v is "true" or "on" or "1" or "yes"; break;
+        case "recall": S.AllowRecall = v is "true" or "on" or "1" or "yes"; break;
+        case "delta": S.SetLab("lab.delta", v is "true" or "on" or "1" or "yes"); break;
         case "clip-sync": S.ClipSync = v is "true" or "on" or "1" or "yes"; break;
         case "lang": S.Lang = v; break;
         default: throw new ArgumentException(L("모르는 설정: ", "Unknown setting: ") + k);

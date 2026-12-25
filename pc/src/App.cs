@@ -8,15 +8,18 @@ namespace ShareNow.App;
 
 public sealed class OutXfer
 {
+    /// <summary>묶음 번호 · 메모 등 (글 보내기는 null) · 연결이 끊겨 실패함 (이어 보낼 수 있음)</summary>
+    public SendInfo Info; public bool NetLost;
     public string To, Title; public long Sent, Total; public string State = L("보내는 중", "Sending"); public bool Done, Failed; public DateTime Time = DateTime.Now;
     public readonly CancellationTokenSource Cts = new();
+    public long SentAtStart;        // 이어 보낼 때: 이미 가 있던 만큼은 속도에서 뺌
     public DateTime SendStarted;     // 수락 받고 실제로 보내기 시작한 때
     public bool Active => !Done && !Failed;
-    public double Speed => SendStarted != default && (DateTime.Now - SendStarted).TotalSeconds > 0.5 ? Sent / (DateTime.Now - SendStarted).TotalSeconds : 0;
+    public double Speed => SendStarted != default && (DateTime.Now - SendStarted).TotalSeconds > 0.5 ? (Sent - SentAtStart) / (DateTime.Now - SendStarted).TotalSeconds : 0;
     public double EtaSec => Speed > 0 ? (Total - Sent) / Speed : -1;
 }
 
-public sealed class App : ApplicationContext
+public sealed partial class App : ApplicationContext
 {
     public readonly Settings S;
     public readonly Node Node;
@@ -27,6 +30,8 @@ public sealed class App : ApplicationContext
     public readonly Dictionary<string, string> StagedName = new();   // 폴더째 올린 파일 → "폴더/하위/파일" (받는 쪽이 같은 구조로 저장)
     public readonly List<OutXfer> Outgoing = new();
     public event Action Changed;            // 기기 · 기록 · 올려 둔 파일이 바뀜
+    /// <summary>상대가 켜지면 보낼 묶음들</summary>
+    public readonly WaitList Wait = new(Settings.Dir);
     readonly ClipWatcher _clip;
     string _lastClipSet;
     readonly bool _shot;
@@ -44,7 +49,14 @@ public sealed class App : ApplicationContext
         Node.InChanged += inc => Post(() => OnIncoming(inc));
         Node.TextReceived += m => Post(() => OnText(m));
         Node.Paired += t => Post(() => { SyncSendToDevices(); Notify(L("짝지었습니다", "Paired"), t.Name + L(" 와 이제 묻지 않고 주고받습니다", " will now send and receive without asking")); Changed?.Invoke(); });
-        Node.Disc.Changed += () => Post(() => Changed?.Invoke());
+        Node.Disc.Changed += () => Post(() => { Changed?.Invoke(); WaitTick(); });
+        Node.Recalled += (g, n) => Post(() =>
+        {
+            History.Update(g.Xid, false, h => { h.State = L($"보낸 쪽이 {n}개를 거두어 감", $"Sender took back {n}"); h.Paths.RemoveAll(p => !File.Exists(p)); });
+            Notify(L($"{g.FromName} 가 보낸 것을 거두어 갔습니다", $"{g.FromName} took files back"), L($"아직 열지 않은 파일 {n}개가 저장 폴더에서 빠졌습니다", $"{n} unopened file(s) were removed from the save folder")); Changed?.Invoke();
+        });
+        Node.Pairs.Asked += p => Post(() => { Notify(L($"{p.PeerName} 가 폴더 짝을 청했습니다", $"{p.PeerName} wants to pair a folder"), L($"'{p.Name}' · 누르면 이 PC 의 폴더를 고릅니다", $"'{p.Name}' · click to choose this PC's folder"), () => ShowMain("devices")); Changed?.Invoke(); });
+        Node.Pairs.Synced += (p, n) => Post(() => { Notify(L("폴더 짝을 맞췄습니다 · ", "Folder pair matched · ") + p.Name, L($"{p.PeerName} 에서 {n}개를 맞췄습니다", $"{n} changes made from {p.PeerName}")); Changed?.Invoke(); });
         Node.Upnp.Changed += () => Post(() => Changed?.Invoke());
         if (!_shot)
         {
@@ -67,6 +79,9 @@ public sealed class App : ApplicationContext
             _labTimer = new System.Windows.Forms.Timer { Interval = 2000 };
             _labTimer.Tick += (_, _) => { try { SysLabs.Tick(S, Busy); } catch { } };
             _labTimer.Start();
+            _waitTimer = new System.Windows.Forms.Timer { Interval = 20_000 }; _waitTimer.Tick += (_, _) => WaitTick(); if (Wait.Items.Count > 0) _waitTimer.Start();
+            Wait.Changed += () => Post(() => { if (Wait.Items.Count > 0) _waitTimer.Start(); else _waitTimer.Stop(); Changed?.Invoke(); });
+            StartPairLab();
         }
         if (!_shot) { SyncSendToDevices(); HandleArgs(args, false); Commands.Start(this); }
         SystemEvents.UserPreferenceChanged += OnSystemTheme;
@@ -234,14 +249,14 @@ public sealed class App : ApplicationContext
     void OnIncoming(Incoming inc)
     {
         if (inc.State is XferState.Done or XferState.Failed or XferState.Rejected && _logged.Add(inc.Token))
-            History.Add(new HistItem { Out = false, Peer = inc.FromName ?? "", PeerId = inc.FromId, Title = inc.Title, Ok = inc.State == XferState.Done, Bytes = inc.Total,
-                State = inc.State switch { XferState.Done => L("받음", "Received"), XferState.Rejected => L("거절함", "Declined"), _ => L("실패 ", "Failed ") + inc.Error },
+            History.Add(new HistItem { Out = false, Bundle = inc.Bundle, Note = inc.Note, Xid = inc.Xid, Peer = inc.FromName ?? "", PeerId = inc.FromId, Title = inc.Title, Ok = inc.State == XferState.Done, Bytes = inc.Total,
+                State = inc.State switch { XferState.Done => inc.RuleMissed ? L("받음 · 규칙 폴더를 쓸 수 없어 원래 폴더에", "Received · rule folder unavailable, saved to the usual one") : L("받음", "Received"), XferState.Rejected => L("거절함", "Declined"), _ => L("실패 ", "Failed ") + inc.Error },
                 Paths = inc.Files.Where(f => f.SavedPath != null).Select(f => f.SavedPath).ToList() });
         if (inc.State == XferState.Done && _notified.Add(inc.Token))
         {
             string dir = Path.GetDirectoryName(inc.Files[0].SavedPath);
-            Notify(L($"{inc.FromName} 에서 받음", $"Received from {inc.FromName}"), inc.Files.Count == 1 ? inc.Files[0].Name : L($"{inc.Files.Count}개 파일 · {Net.NiceSize(inc.Total)}", $"{inc.Files.Count} files · {Net.NiceSize(inc.Total)}"),
-                () => { if (inc.Files.Count == 1) Process.Start("explorer.exe", $"/select,\"{inc.Files[0].SavedPath}\""); else OpenFolder(dir); });
+            Notify(L($"{inc.FromName} 에서 받음", $"Received from {inc.FromName}"), inc.Bundle != null ? inc.Bundle + (inc.Note != null ? "\n" + inc.Note : "") : inc.Files.Count == 1 ? inc.Files[0].Name : L($"{inc.Files.Count}개 파일 · {Net.NiceSize(inc.Total)}", $"{inc.Files.Count} files · {Net.NiceSize(inc.Total)}"),
+                () => { if (inc.Files.Count == 1) { Node.Ledger.Opened(new[] { inc.Files[0].SavedPath }); Process.Start("explorer.exe", $"/select,\"{inc.Files[0].SavedPath}\""); } else OpenFolder(dir); });
         }
         Changed?.Invoke();
     }
@@ -281,11 +296,12 @@ public sealed class App : ApplicationContext
     }
 
     /// <summary>파일 보내기 (진행은 Outgoing 에). names: 받는 쪽에 알릴 이름 (폴더 구조). 기록의 '취소'로 멈춤</summary>
-    public async Task SendTo(string baseUrl, string peerId, string name, List<string> files, List<string> names = null)
+    public async Task<OutXfer> SendTo(string baseUrl, string peerId, string name, List<string> files, List<string> names = null, SendInfo info = null, bool resume = false)
     {
-        if (files.Count == 0) return;
+        if (files.Count == 0) return null;
+        info ??= new SendInfo();
         var origFiles = files.ToList(); var origNames = names?.ToList();
-        var x = new OutXfer { To = name, Title = files.Count == 1 ? Path.GetFileName(files[0]) : L($"{files.Count}개 파일", $"{files.Count} files"), Total = files.Sum(f => new FileInfo(f).Length), State = L("수락 기다리는 중", "Waiting for them to accept") };
+        var x = new OutXfer { Info = info, To = name, Title = info.Title ?? (files.Count == 1 ? Path.GetFileName(files[0]) : L($"{files.Count}개 파일", $"{files.Count} files")), Total = files.Sum(f => new FileInfo(f).Length), State = L("수락 기다리는 중", "Waiting for them to accept") };
         Outgoing.Insert(0, x); Changed?.Invoke();
         string zip = null;
         try
@@ -300,34 +316,20 @@ public sealed class App : ApplicationContext
                 x.Title = zipName + L($" ({x.Title})", $" ({x.Title})"); x.Total = new FileInfo(zip).Length;
                 x.State = L("수락 기다리는 중", "Waiting for them to accept"); Changed?.Invoke();
             }
-            // 실험실 '끊기면 다시 보내기': 망 오류면 3번까지, 이미 다 간 파일은 빼고 이어서 (짝지은 기기는 묻지 않고 · 아니면 다시 수락을 받아야 함)
-            int doneFiles = 0, tries = 0; long doneBytes = 0;
-            while (true)
-            {
-                var part = files.Skip(doneFiles).ToList(); var partNames = names?.Skip(doneFiles).ToList();
-                int start = doneFiles; long baseBytes = doneBytes;
-                try
-                {
-                    await Client.SendFiles(S, baseUrl, peerId, part, (d, t, what) => Post(() => { if (x.SendStarted == default) x.SendStarted = DateTime.Now; x.Sent = baseBytes + d; x.State = L("보내는 중", "Sending"); Changed?.Invoke(); }), x.Cts.Token, partNames,
-                        k => { doneFiles = start + k + 1; doneBytes += new FileInfo(files[start + k]).Length; }, resume: tries > 0);
-                    break;
-                }
-                catch (Exception ex) when (!x.Cts.IsCancellationRequested && S.Lab("lab.autoRetry") && tries < 3 && IsNetError(ex))
-                {
-                    tries++;
-                    Post(() => { x.State = L($"끊겨서 다시 보내는 중 ({tries}/3)", $"Connection lost, retrying ({tries}/3)"); Changed?.Invoke(); });
-                    await Task.Delay(2000 * tries, x.Cts.Token);
-                }
-            }
+            // 끊기면: 짝지은 1.11.0 이상 기기와는 길을 다시 찾아 받은 데부터 이어서, 그 밖에는 실험실 '끊기면 다시 보내기' 를 켰을 때만 (Client.Deliver)
+            await Client.Deliver(S, baseUrl, peerId, files, names, info, (d, t, what) => Post(() => { if (!x.Active) return; if (d > 0 && x.SendStarted == default) { x.SendStarted = DateTime.Now; x.SentAtStart = d; } x.Sent = d; x.State = d > 0 || info.Token != null ? L("보내는 중", "Sending") : L("수락 기다리는 중", "Waiting for them to accept"); Changed?.Invoke(); }),
+                m => Post(() => { if (x.Active) { x.State = m; Changed?.Invoke(); } }), x.Cts.Token, resume, () => Node.Disc.Peers.FirstOrDefault(p => p.Id == peerId)?.BaseUrl);
             x.Done = true; x.State = L("보냄", "Sent"); x.Sent = x.Total;
         }
         catch (Exception) when (x.Cts.IsCancellationRequested) { x.Failed = true; x.State = L("취소함", "Cancelled"); }
-        catch (Exception ex) { x.Failed = true; x.State = L("실패: ", "Failed: ") + ex.Message; }
+        catch (Exception ex) { x.Failed = true; x.NetLost = Client.IsNetError(ex); x.State = L("실패: ", "Failed: ") + ex.Message; }
         finally { if (zip != null) try { File.Delete(zip); } catch { } }
-        History.Add(new HistItem { Out = true, Peer = name, PeerId = peerId, Title = x.Title, Ok = x.Done, State = x.State, Bytes = x.Total, Paths = origFiles, Names = origNames });
+        History.Add(new HistItem { Out = true, Peer = name, PeerId = peerId, Title = x.Title, Ok = x.Done, State = x.State, Bytes = x.Total, Paths = origFiles, Names = origNames, Bundle = info.Title, Note = info.Note, Xid = info.Xid, Token = info.Token, Base = baseUrl,
+            CanTake = info.Token != null && info.Can.Contains("recall"), CanGoOn = x.NetLost && zip == null && info.Can.Contains("part") && S.Trusted.Any(t => t.Id == peerId) });
         if (Form == null || !Form.Visible || Form.WindowState == FormWindowState.Minimized || !Form.ContainsFocus)
             Notify(x.Done ? L($"{name} 에게 보냈습니다", $"Sent to {name}") : L($"{name} 에게 보내지 못했습니다", $"Could not send to {name}"), x.Title + (x.Done ? "" : " · " + x.State), () => ShowMain("home"));
         Changed?.Invoke();
+        return x;
     }
 
     public static string Short(string t) => (t.Length > 40 ? t[..40] + "…" : t).Replace("\r", "").Replace('\n', ' ');
@@ -344,16 +346,12 @@ public sealed class App : ApplicationContext
     }
 
     /// <summary>여러 기기에 한 번에: 기기마다 따로 (하나가 실패해도 나머지는 계속)</summary>
-    public Task SendMany(IEnumerable<Peer> peers, List<string> files, List<string> names, string text) =>
+    public Task SendMany(IEnumerable<Peer> peers, List<string> files, List<string> names, string text, string title = null, string note = null) =>
         Task.WhenAll(peers.Select(async p =>
         {
             if (!string.IsNullOrEmpty(text)) await SendText(p.BaseUrl, p.Id, p.Name, text);
-            if (files.Count > 0) await SendTo(p.BaseUrl, p.Id, p.Name, files.ToList(), names?.ToList());
+            if (files.Count > 0) await SendTo(p.BaseUrl, p.Id, p.Name, files.ToList(), names?.ToList(), new SendInfo { Title = title, Note = note });
         }));
-
-    /// <summary>다시 보내 볼 만한 오류 (연결 끊김 · 시간 초과). 받는 쪽의 거절 · 공간 부족 같은 답은 아님</summary>
-    static bool IsNetError(Exception ex) => ex is HttpRequestException or IOException or System.Net.Sockets.SocketException or TimeoutException
-        || (ex is TaskCanceledException tc && tc.InnerException is TimeoutException) || (ex.InnerException != null && IsNetError(ex.InnerException));
 
     /// <summary>파일들을 임시 zip 하나로 (같은 폴더 구조, 이미 압축된 사진 · 동영상은 저장만)</summary>
     static (string path, string name) MakeZip(List<string> files, List<string> names, CancellationToken ct)
@@ -417,7 +415,7 @@ public sealed class App : ApplicationContext
     public void Shutdown()
     {
         if (!_shot) Commands.Stop();
-        _labTimer?.Dispose();
+        _labTimer?.Dispose(); _waitTimer?.Dispose(); _pairTimer?.Dispose();
         try { Hotspot.Stop().Wait(3000); } catch { }
         SysLabs.RestoreAll();
         SystemEvents.UserPreferenceChanged -= OnSystemTheme;

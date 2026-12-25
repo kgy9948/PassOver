@@ -48,7 +48,7 @@ class NodeService : Service() {
                     fun act(yes: Boolean) = PendingIntent.getBroadcast(ac, code * 2 + (if (yes) 1 else 0), Intent(ac, AskReceiver::class.java).putExtra("t", inc.token).putExtra("yes", yes).putExtra("n", code), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                     nm.notify(code, Notification.Builder(ac, "ask").setSmallIcon(R.drawable.ic_stat)
                         .setContentTitle(L("${inc.fromName} 이(가) 보내려고 합니다", "${inc.fromName} wants to send"))
-                        .setContentText(L("${inc.files.size}개 · ${niceSize(inc.total)}", "${inc.files.size} files · ${niceSize(inc.total)}") + " · " + inc.files.first().name)
+                        .setContentText(L("${inc.files.size}개 · ${niceSize(inc.total)}", "${inc.files.size} files · ${niceSize(inc.total)}") + " · " + (inc.bundle ?: inc.files.first().name) + (inc.note?.let { "\n" + it } ?: ""))
                         .setTimeoutAfter(88_000).setAutoCancel(true)
                         .setContentIntent(PendingIntent.getActivity(ac, code, Intent(ac, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
                         .addAction(Notification.Action.Builder(null, L("받기", "Accept"), act(true)).build())
@@ -59,7 +59,7 @@ class NodeService : Service() {
             Node.onReceived = { inc ->
                 if (!MainActivity.visible) nm.notify(inc.token.hashCode() + 7, Notification.Builder(ac, "got").setSmallIcon(R.drawable.ic_stat)
                     .setContentTitle(L("${inc.fromName} 에게서 받았습니다", "Received from ${inc.fromName}"))
-                    .setContentText(L("${inc.files.size}개 · ", "${inc.files.size} files · ") + (if (SaveTo.lost) L("⚠ 고른 폴더를 못 써서 다운로드/PassOver", "⚠ chosen folder unavailable, saved to Download/PassOver") else SaveTo.label(ac))).setAutoCancel(true)
+                    .setContentText((inc.bundle?.let { "$it · " } ?: "") + L("${inc.files.size}개 · ", "${inc.files.size} files · ") + (if (SaveTo.lost) L("⚠ 고른 폴더를 못 써서 다운로드/PassOver", "⚠ chosen folder unavailable, saved to Download/PassOver") else SaveTo.label(ac))).setAutoCancel(true)
                     .setContentIntent(PendingIntent.getActivity(ac, 3, Intent(DownloadManager.ACTION_VIEW_DOWNLOADS), PendingIntent.FLAG_IMMUTABLE)).build())
             }
             Node.onText = { m, clip ->

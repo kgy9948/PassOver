@@ -19,6 +19,9 @@
 - 폴더째 보내면 받는 쪽에 같은 폴더 구조로 · 보내는 중 취소 · 속도 · 남은 시간 · Send whole folders (same structure on the other side), cancel, speed and time left
 - 폰도 PC 처럼: 뒤에서 끝까지 보내기 (알림에 진행률) · 여러 기기에 한 번에 · 공유 메뉴에서 기기 바로 고르기 · 주고받은 기록 · Phone sends like the PC: keeps going in the background, several devices at once, pick a device right in the Share menu, saved history
 - 받는 쪽에 Wi-Fi 가 없어도: 폰 · PC 핫스팟 한 번에, 인터넷 너머 P2P (앱 안), 짝지은 기기는 같은 망 → Tailscale → VPN → 인터넷 순으로 알아서, UPnP 포트 자동 열기 (선택) · No Wi-Fi on the other side? Phone or PC hotspot in one tap, P2P over the internet inside the app, paired devices find the way (LAN → Tailscale → VPN → internet), optional UPnP port opening
+- 보낸 것 거두기 (상대가 아직 열지 않은 파일만, 하루 안에) · 묶음 이름과 메모 · 꺼져 있는 기기에는 켜지면 보내기 · 끊기면 다른 길로 받은 데부터 이어서 · Take back files the other side has not opened yet (within a day), a name and note for a bundle, send when a device comes on, continue over another way after a drop
+- 받을 자리 규칙: 종류 · 보낸 기기에 따라 폴더와 이름을 정함 · Save rules: folder and name by kind of file or sender
+- 폴더 짝 (PC · 명령줄): 두 PC 의 폴더를 똑같이, 미리 보고 맞춤 · 지운 것은 보관함에 · Folder pairs (PC, command line): keep a folder the same on two PCs, preview first, removed files stay in a bin
 - Android 빠른 설정 타일로 받기 켜기 · 끄기 · Android Quick Settings tile to turn receiving on or off
 - 실험실 (Labs): 시험 중인 기능, 기본 꺼짐 · experimental features, off by default
 - 모르는 기기는 먼저 묻고, PIN 으로 짝지은 기기만 바로 받기 · Unknown devices must be accepted; only PIN-paired devices skip the question
@@ -37,6 +40,11 @@
 passover send 사진.jpg --to 내PC        # 주변 기기 · 주소 · 짝지은 기기
 passover text "안녕" --to 폰
 passover link 문서.pdf                   # QR · 링크 (앱 없는 기기)
+passover send 사진.jpg --to 폰 --title "여름 여행" --note "바다만 골랐어요"   # 묶음 이름 · 메모
+passover send 큰파일.zip --to 노트북 --wait   # 켜질 때까지 기다렸다 보내기
+passover recall                          # 마지막에 보낸 것 거두기
+passover rule add --kind image --dir ~/Pictures --name "{년}/{이름}"   # 받을 자리 규칙
+passover folder add ~/work --to 노트북   # 폴더 짝 (folder look | sync)
 passover recv | daemon                   # 받기 (한 번 / 계속)
 passover pin | pair <주소>               # 짝짓기
 passover service install                 # Linux: systemd 사용자 서비스로 늘 받기

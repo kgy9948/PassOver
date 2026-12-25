@@ -1,5 +1,27 @@
 # 변경 기록 · Changelog
 
+## 1.11.0 (2026-12-25) — 거두기 · 켜지면 보내기 · 폴더 짝 · Take back, send when it's on, folder pairs
+- **보낸 것 거두기** (Windows · Android · 명령줄): 잘못 보냈다면 하루 안에 기록의 '거두기' 를 누르세요. 상대가 아직 열지 않은 파일만 지우고, 몇 개를 거둘 수 있는지 먼저 보여 줍니다. PassOver 로 열었는지만 알 수 있어서, 다른 프로그램에서 보았거나 복사해 둔 것은 거둘 수 없습니다. 받는 쪽은 거두어 갔다는 알림을 받고, 이 기능을 끌 수도 있습니다.
+- **받을 자리 규칙** (Windows · Android · 명령줄): 사진은 사진 폴더에 달마다 나눠서, 회사 노트북에서 온 것은 따로 — 종류 · 보낸 기기 · 이름에 든 말에 따라 폴더와 이름을 정합니다. 정한 폴더를 쓸 수 없으면 원래 폴더에 받고 알려 줍니다.
+- **묶음 이름과 메모**: 여러 파일에 이름과 한마디를 붙여 보냅니다. 받는 창과 기록에 함께 보이고, 그 이름의 폴더에 담을 수도 있습니다.
+- **켜지면 보내기**: 꺼져 있는 짝지은 기기를 누르면 기다렸다가 켜질 때 보냅니다. 앱을 껐다 켜도 남습니다. 파일은 복사해 두지 않으므로, 그사이 원본이 바뀌거나 없어지면 보내지 않고 먼저 묻습니다.
+- **끊겨도 이어 보내기**: 짝지은 기기와 끊기면 길을 다시 찾아 (Wi-Fi 에서 Tailscale 로 바뀌어도) 받은 데부터 이어집니다. 2분 안에 못 찾으면 기록에서 '켜지면 이어 보내기' 를 고를 수 있습니다.
+- **폴더 짝** (Windows · 명령줄): 두 PC 의 폴더를 똑같이 맞춥니다. 무엇이 바뀌는지 먼저 보여 주고, 지우기는 따로 고른 것만 합니다. 지우거나 바꿔 낀 옛 파일은 그 폴더의 보관함(.passover-bin)에 남고, 둘 다 고친 파일은 둘 다 남깁니다.
+- **실험실** (Windows, 기본 꺼짐): 달라진 곳만 보내기, 폴더 짝 알아서 맞추기.
+- 새 기능은 양쪽이 1.11.0 이상일 때만 보입니다. 1.9.0 · 1.10.0 기기와는 지금처럼 주고받고, 메모는 글로 따로 전합니다.
+- 창이 더 빨리 뜹니다 (Windows). 설정의 긴 설명이 잘리지 않고, 다른 기기가 보낸 파일 이름이 Windows 의 장치 이름(CON, NUL 등)이면 바꿔서 저장합니다.
+
+---
+- **Take back what you sent** (Windows, Android, command line): sent the wrong thing? Press 'Take back' in the history within a day. Only files the other side has not opened yet are deleted, and you see first how many that is. PassOver only knows about files opened through PassOver; anything viewed in another program or copied elsewhere stays. The receiver is told, and can switch this off.
+- **Where things go** (Windows, Android, command line): pictures into the photo folder by month, everything from the work laptop somewhere else. Pick the folder and the name by kind, sender or words in the name. If that folder can't be used, files go to the usual one and you are told.
+- **A name and a note for a bundle**: they show in the incoming window and the history, and the files can go into a folder of that name.
+- **Send when it's on**: click a paired device that is off and PassOver sends when it comes on. The list survives a restart. Files are not copied, so if an original changes or disappears meanwhile, PassOver asks instead of sending.
+- **Continues after a drop**: with a paired device, PassOver looks for another way (even from Wi-Fi to Tailscale) and goes on from what already arrived. If none is found within 2 minutes, choose 'Continue when it's back' in the history.
+- **Folder pairs** (Windows, command line): keep a folder the same on two PCs. You see what would change first, and deletions happen only if you tick them. Removed and replaced files stay in that folder's bin (.passover-bin); files edited on both sides are both kept.
+- **Labs** (Windows, off by default): send only what changed, match folder pairs by itself.
+- New features appear only when both sides have 1.11.0 or newer. Devices with 1.9.0 or 1.10.0 keep sending and receiving as before; notes reach them as a separate text.
+- The window opens faster (Windows). Long descriptions in settings are no longer cut off, and incoming files named like Windows devices (CON, NUL and so on) are saved under a safe name.
+
 ## 1.10.0 (2026-12-25) — 새 이름 PassOver · New name: PassOver
 - **이름이 PassOver 로 바뀌었습니다** (옛 이름 ShareNow). 설정과 기록은 그대로 이어집니다. 짝지은 기기, 받는 폴더, 메모장도 그대로이고, 아직 옛 이름을 쓰는 기기와도 계속 주고받습니다.
 - **새 아이콘 · 시작 화면 · 색**: 아이콘과 시작 애니메이션을 새로 그리고, 버튼과 강조 색을 맞췄습니다 (Windows · Android · 웹 화면).

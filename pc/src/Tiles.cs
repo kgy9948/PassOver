@@ -39,13 +39,13 @@ sealed class DropZone : Control
 /// <summary>보낼 곳 하나 (주변 기기 · QR · 웹 · 블루투스). 눌러서 보내거나 파일을 바로 끌어다 놓음</summary>
 sealed class TargetTile : Control
 {
-    public string Glyph, Title, Desc; public bool Badge;
+    public string Glyph, Title, Desc; public bool Badge, Dim;
     bool _hover, _over;
     public event Action<string[]> Dropped;
-    public TargetTile(string glyph, string title, string desc, bool badge = false)
+    public TargetTile(string glyph, string title, string desc, bool badge = false, bool dim = false)
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        Glyph = glyph; Title = title; Desc = desc; Badge = badge;
+        Glyph = glyph; Title = title; Desc = desc; Badge = badge; Dim = dim; Text = title; AccessibleName = title + " · " + desc;
         Size = new Size(200, 84); Margin = new Padding(0, 4, 10, 6); Cursor = Cursors.Hand; AllowDrop = true;
     }
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
@@ -63,9 +63,9 @@ sealed class TargetTile : Control
             using var pen = new Pen(_over || _hover ? p.Accent : p.Border, _over ? 2 : 1); g.DrawPath(pen, path);
         }
         var circle = new Rectangle(14, (Height - 40) / 2, 40, 40);
-        using (var b = new SolidBrush(Color.FromArgb(p.Dark ? 60 : 30, p.Accent))) g.FillEllipse(b, circle);
-        TextRenderer.DrawText(g, Glyph, Pal.Icon, circle, p.Accent, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-        TextRenderer.DrawText(g, Title, Pal.Bold, new Rectangle(64, 18, Width - 70, 22), p.Text, TextFormatFlags.EndEllipsis);
+        using (var b = new SolidBrush(Color.FromArgb(p.Dark ? 60 : 30, Dim ? p.SubText : p.Accent))) g.FillEllipse(b, circle);
+        TextRenderer.DrawText(g, Glyph, Pal.Icon, circle, Dim ? p.SubText : p.Accent, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        TextRenderer.DrawText(g, Title, Pal.Bold, new Rectangle(64, 18, Width - 70, 22), Dim ? p.SubText : p.Text, TextFormatFlags.EndEllipsis);
         TextRenderer.DrawText(g, Desc, Pal.Small, new Rectangle(64, 42, Width - 70, 20), p.SubText, TextFormatFlags.EndEllipsis);
         if (Badge) using (var b = new SolidBrush(p.Good)) g.FillEllipse(b, Width - 18, 10, 8, 8);
     }

@@ -46,14 +46,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Now 앱 공통 '심플 라이트 · 심플 다크' — 포인트 색만 ShareNow 파랑 */
-private class Pal(val dark: Boolean, val window: Color, val surface: Color, val surface2: Color, val border: Color, val text: Color, val sub: Color, val accent: Color, val selBg: Color, val danger: Color, val good: Color)
+internal class Pal(val dark: Boolean, val window: Color, val surface: Color, val surface2: Color, val border: Color, val text: Color, val sub: Color, val accent: Color, val selBg: Color, val danger: Color, val good: Color)
 private fun c(rgb: Long) = Color(0xFF000000 or rgb)
 private val Light = Pal(false, c(0xF5F6FA), c(0xFFFFFF), c(0xF0F1F6), c(0xE3E5EC), c(0x15171C), c(0x6A6F7E), c(0x3647C9), c(0xEBEDFA), c(0xDC3545), c(0x2EA043))
 private val Dark = Pal(true, c(0x111215), c(0x1B1C21), c(0x24262D), c(0x2E3038), c(0xECECF1), c(0x9A9CAA), c(0x8691DF), c(0x232538), c(0xFF5D6C), c(0x46D17E))
-private val LP = staticCompositionLocalOf { Dark }
+internal val LP = staticCompositionLocalOf { Dark }
 
 @Composable
-private fun NowCard(title: String? = null, sub: String? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun NowCard(title: String? = null, sub: String? = null, content: @Composable ColumnScope.() -> Unit) {
     val p = LP.current
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = p.surface, border = if (p.dark) null else BorderStroke(1.dp, p.border)) {
         Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -63,9 +63,9 @@ private fun NowCard(title: String? = null, sub: String? = null, content: @Compos
         }
     }
 }
-@Composable private fun Sub(t: String) = Text(t, fontSize = 13.sp, color = LP.current.sub)
+@Composable internal fun Sub(t: String) = Text(t, fontSize = 13.sp, color = LP.current.sub)
 @Composable
-private fun Btn(t: String, icon: ImageVector? = null, primary: Boolean = false, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun Btn(t: String, icon: ImageVector? = null, primary: Boolean = false, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     val content: @Composable RowScope.() -> Unit = { icon?.let { Icon(it, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)) }; Text(t, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     if (primary) Button(onClick, modifier, enabled, shape = RoundedCornerShape(11.dp), content = content)
     else OutlinedButton(onClick, modifier, enabled, shape = RoundedCornerShape(11.dp), border = BorderStroke(1.dp, LP.current.border), content = content)
@@ -79,7 +79,7 @@ private fun QrImage(text: String, size: Int = 220) {
     }
 }
 @Composable
-private fun Toggle(title: String, sub: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun Toggle(title: String, sub: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Text(title, color = LP.current.text); sub?.let { Sub(it) } }
         val p = LP.current
@@ -95,7 +95,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        enableEdgeToEdge(); Store.init(this); NodeService.channels(this); History.load(this); Known.publish(this)
+        enableEdgeToEdge(); Store.init(this); NodeService.channels(this); History.load(this); Waits.load(this); Known.publish(this)
         // 공유 메뉴에서 기기를 바로 고름: 창을 띄우지 않고 뒤에서 보냄
         if (directShare(intent)) { finish(); return }
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
@@ -106,8 +106,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             val sys = isSystemInDarkTheme(); var theme by remember { mutableStateOf(Store.theme) }
             val p = when (theme) { "dark" -> Dark; "light" -> Light; else -> if (sys) Dark else Light }
-            val scheme = if (p.dark) darkColorScheme(primary = p.accent, onPrimary = c(0x101114), background = p.window, surface = p.window, onSurface = p.text, onBackground = p.text, surfaceVariant = p.surface2, outline = p.border, secondaryContainer = p.selBg)
-                else lightColorScheme(primary = p.accent, onPrimary = Color.White, background = p.window, surface = p.window, onSurface = p.text, onBackground = p.text, surfaceVariant = p.surface2, outline = p.border, secondaryContainer = p.selBg)
+            val scheme = if (p.dark) darkColorScheme(primary = p.accent, onPrimary = c(0x101114), background = p.window, surface = p.window, onSurface = p.text, onBackground = p.text, surfaceVariant = p.surface2, outline = p.border, secondaryContainer = p.selBg, surfaceContainerHigh = p.surface, surfaceContainerLow = p.surface, surfaceTint = p.surface)
+                else lightColorScheme(primary = p.accent, onPrimary = Color.White, background = p.window, surface = p.window, onSurface = p.text, onBackground = p.text, surfaceVariant = p.surface2, outline = p.border, secondaryContainer = p.selBg, surfaceContainerHigh = p.surface, surfaceContainerLow = p.surface, surfaceTint = p.surface)
             CompositionLocalProvider(LP provides p) { MaterialTheme(scheme) { App { theme = it; Store.theme = it; Store.save() } } }
         }
         NowBoot.play(this, b, when (Store.theme) { "dark" -> true; "light" -> false; else -> NowBoot.systemDark(this) })
@@ -240,7 +240,7 @@ private fun AskDialog() {
     if (inc.state.value != XState.Asking) { MainActivity.asking.value = null; return }
     fun done(y: Boolean) { inc.decision.complete(y); MainActivity.asking.value = null }
     AlertDialog(onDismissRequest = {}, title = { Text(L("${inc.fromName} 이(가) 보내려고 합니다", "${inc.fromName} wants to send")) },
-        text = { Column { inc.files.take(6).forEach { Text("• ${it.name}  ${niceSize(it.size)}", maxLines = 1, overflow = TextOverflow.Ellipsis) }; if (inc.files.size > 6) Text("… +${inc.files.size - 6}"); Spacer(Modifier.height(6.dp)); Sub(L("모두 ${niceSize(inc.total)} · 저장: ", "${niceSize(inc.total)} in all · saved to ") + SaveTo.label(LocalContext.current)) } },
+        text = { Column { inc.bundle?.let { Text(it, fontWeight = FontWeight.SemiBold) }; inc.note?.let { Text("“$it”"); Spacer(Modifier.height(4.dp)) }; inc.files.take(6).forEach { Text("• ${it.name}  ${niceSize(it.size)}", maxLines = 1, overflow = TextOverflow.Ellipsis) }; if (inc.files.size > 6) Text("… +${inc.files.size - 6}"); Spacer(Modifier.height(6.dp)); Sub(L("모두 ${niceSize(inc.total)} · 저장: ", "${niceSize(inc.total)} in all · saved to ") + SaveTo.label(LocalContext.current)) } },
         confirmButton = { Button({ done(true) }) { Text(L("받기", "Accept")) } }, dismissButton = { TextButton({ done(false) }) { Text(L("거절", "Decline")) } })
 }
 
@@ -259,14 +259,24 @@ private fun SendPage() {
         l.mapNotNull { describe(ctx, it) }.let { MainActivity.staged.addAll(it) } }
     // 폴더째: 받는 쪽이 같은 폴더 구조로 저장
     val pickDir = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> u ?: return@rememberLauncherForActivityResult
+        runCatching { ctx.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }   // 켜지면 보내기 · 다시 보내기가 나중에도 읽을 수 있게
         scope.launch { val l = withContext(Dispatchers.IO) { describeTree(ctx, u) }; if (l.isEmpty()) status = L("폴더가 비어 있거나 읽을 수 없습니다", "The folder is empty or unreadable") else MainActivity.staged.addAll(l) } }
     fun items(): List<SharedItem> = MainActivity.staged.toList().ifEmpty { MainActivity.stagedText.value.takeIf { it.isNotBlank() }?.let { emptyList() } ?: emptyList() }
     /** 기기마다 따로 · 동시에 보냄 (SendService 가 앱 밖에서도 끝까지). 진행은 아래 '보내는 중' 과 알림에 */
     fun sendTo(targets: List<Target>) {
         val its = items(); val txt = MainActivity.stagedText.value
         if (its.isEmpty() && txt.isBlank()) { pick.launch(arrayOf("*/*")); return }
-        Sends.start(ctx, targets, its, txt); status = ""
+        val (named, title, note) = Bundle1.take(its)
+        Sends.start(ctx, targets, named, txt, title, note); status = ""
         MainActivity.staged.clear(); MainActivity.stagedText.value = ""; sel.clear()
+    }
+    /** 지금 꺼져 있는 짝지은 기기: 켜지면 보내기 목록에 */
+    fun later(t: Trusted) {
+        val its = items(); val txt = MainActivity.stagedText.value
+        if (its.isEmpty() && txt.isBlank()) { pick.launch(arrayOf("*/*")); return }
+        val why = Waits.blocked(ctx, its); if (why != null) { status = why; return }
+        val (named, title, note) = Bundle1.take(its); Waits.add(ctx, t.id, t.name, named, txt, title, note)
+        status = ""; MainActivity.staged.clear(); MainActivity.stagedText.value = ""; sel.clear()
     }
     fun sendTo(base: String, id: String?, name: String) = sendTo(listOf(Target(id, name, base)))
     fun scan() = GmsBarcodeScanning.getClient(ctx, GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()).startScan()
@@ -294,6 +304,7 @@ private fun SendPage() {
             Btn(L("폴더", "Folder"), Icons.Outlined.Folder) { try { pickDir.launch(null) } catch (_: Exception) {} }
             Btn(L("클립보드", "Clipboard"), Icons.Outlined.ContentPaste) { ctx.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(ctx)?.let { MainActivity.stagedText.value = it.toString() } }
         }
+        BundleFields()
     }
     if (status.isNotEmpty()) NowCard { Text(status, color = p.text) }
     if (Sends.jobs.isNotEmpty()) NowCard(L("보내는 중 · 보낸 것", "Sending")) {
@@ -303,6 +314,8 @@ private fun SendPage() {
         else Btn(L("목록 비우기", "Clear list"), Icons.Outlined.Close) { Sends.jobs.clear() }
     }
 
+    WaitCard()
+
     NowCard(L("주변 기기", "Nearby devices"), L("같은 Wi-Fi 의 PassOver (PC · 폰 · Linux). 누르면 보냅니다.", "PassOver on this Wi-Fi (PC, phone, Linux). Tap to send.")) {
         if (Node.peers.isEmpty()) Sub(L("아직 없습니다. 상대 기기에서 PassOver 를 켜거나, 그 기기의 QR 을 찍으세요.", "None yet. Open PassOver on the other device, or scan its QR."))
         Node.peers.forEach { pe -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { sendTo(pe.base, pe.id, pe.name) }.background(p.surface2).padding(start = 2.dp, top = 6.dp, end = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -310,6 +323,8 @@ private fun SendPage() {
             Icon(when (pe.os) { "android", "ios" -> Icons.Outlined.PhoneAndroid; "linux", "macos" -> Icons.Outlined.Terminal; else -> Icons.Outlined.Computer }, null, tint = p.accent)
             Spacer(Modifier.width(10.dp)); Column(Modifier.weight(1f)) { Text(pe.name, color = p.text, fontWeight = FontWeight.SemiBold); Sub(pe.os + " · " + pe.addr + (if (pe.via.isNotEmpty()) " · " + pe.via else "") + if (Store.trusted.any { it.id == pe.id }) L(" · 짝지음", " · paired") else "") }
             Icon(Icons.Outlined.Send, null, tint = p.sub) } }
+        Store.trusted.filter { t -> Node.peers.none { it.id == t.id } }.forEach { t -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { later(t) }.background(p.surface2.copy(alpha = 0.55f)).padding(start = 16.dp, top = 10.dp, end = 12.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Schedule, null, tint = p.sub); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(t.name, color = p.sub, fontWeight = FontWeight.SemiBold); Sub(L("지금 안 보임 · 누르면 켜지면 보냅니다", "Not visible now · tap to send when it's on")) } } }
         val chosen = Node.peers.filter { it.id in sel }
         if (chosen.isNotEmpty()) Btn(L("고른 ${chosen.size}대에 한 번에 보내기", "Send to ${chosen.size} at once"), Icons.Outlined.Send, primary = true) { sendTo(chosen.map { Target(it.id, it.name, it.base) }) }
         else if (Node.peers.size >= 2) Sub(L("왼쪽 칸을 여러 개 고르면 한 번에 보냅니다.", "Tick several to send to all of them at once."))
@@ -394,12 +409,23 @@ private fun SaveCard() {
 private fun HistoryCard() {
     val ctx = LocalContext.current; val p = LP.current
     val fmt = remember { java.text.SimpleDateFormat("M/d HH:mm", java.util.Locale.getDefault()) }
+    var take by remember { mutableStateOf<Hist?>(null) }; take?.let { RecallDialog(it) { take = null } }
     NowCard(L("주고받은 기록", "History")) {
         if (History.items.isEmpty()) Sub(L("아직 주고받은 것이 없습니다", "Nothing sent or received yet"))
         History.items.take(15).forEach { h -> Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(if (h.out) "↑ ${h.title} → ${h.peer}" else "↓ ${h.title} ← ${h.peer}", color = if (h.ok) p.text else p.danger, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Sub(fmt.format(java.util.Date(h.at)) + " · " + h.state + if (h.ok && h.bytes > 0) " · " + niceSize(h.bytes) else "")
+                h.note?.let { Text("“${shortText(it)}”", fontSize = 13.sp, color = p.text) }
+                val day = System.currentTimeMillis() - h.at < RECALL_MS
+                if (h.out && ((h.canTake && day) || h.canGoOn)) Row {
+                    if (h.canTake && day) TextButton({ take = h }, contentPadding = PaddingValues(end = 12.dp)) { Text(L("거두기…", "Take back…")) }
+                    if (h.canGoOn) TextButton({
+                        val its = h.uris.mapIndexedNotNull { k, u -> describe(ctx, Uri.parse(u))?.let { s -> SharedItem(s.uri, h.names.getOrNull(k) ?: s.name, s.size, s.mime) } }
+                        val why = if (its.size != h.uris.size) L("원본 파일을 더 이상 열 수 없습니다", "The original files can't be opened anymore") else Waits.add(ctx, h.peerId!!, h.peer, its, null, h.bundle, h.note, h.xid)
+                        if (why == null) History.update(ctx, h.xid!!, true) { it.with(canGoOn = false) } else Toast.makeText(ctx, why, Toast.LENGTH_LONG).show()
+                    }, contentPadding = PaddingValues(end = 12.dp)) { Text(L("켜지면 이어 보내기", "Continue when it's back")) }
+                }
             }
             when {
                 h.out && h.uris.isNotEmpty() -> TextButton({
@@ -409,6 +435,7 @@ private fun HistoryCard() {
                 }) { Text(L("다시", "Again")) }
                 h.out && h.text != null -> TextButton({ MainActivity.stagedText.value = h.text }) { Text(L("다시", "Again")) }
                 !h.out && h.ok && h.uris.isNotEmpty() -> TextButton({
+                    Ledger.opened(ctx, h.uris)
                     val v = if (h.uris.size == 1) Intent(Intent.ACTION_VIEW, Uri.parse(h.uris[0])).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) else Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)
                     try { ctx.startActivity(v) } catch (_: Exception) { try { ctx.startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)) } catch (_: Exception) {} }
                 }) { Text(L("열기", "Open")) }
@@ -458,6 +485,7 @@ private fun ssidOf(r: WifiManager.LocalOnlyHotspotReservation): Pair<String, Str
 private fun ReceivePage() {
     val ctx = LocalContext.current; val p = LP.current; val scope = rememberCoroutineScope()
     SaveCard()
+    RulesCard()
     val on = Node.running.value
     var auto by remember { mutableStateOf(Store.autoAccept) }
     NowCard(L("이 폰으로 받기", "Receive on this phone"), L("같은 Wi-Fi 의 PC · 폰 · 브라우저가 이 QR 을 찍으면 앱 없이도 이 폰으로 보낼 수 있습니다.", "Devices and browsers on this Wi-Fi can scan this QR to send here, no app needed.")) {
@@ -466,6 +494,7 @@ private fun ReceivePage() {
         if (on && url != null) { QrImage(url); Text(url, fontFamily = FontFamily.Monospace, color = p.text); Btn(L("주소 복사", "Copy address"), Icons.Outlined.ContentCopy) { copy(ctx, url) } }
         else if (on) Sub(L("Wi-Fi 에 연결되어 있지 않습니다", "Not connected to Wi-Fi"))
         Toggle(L("모든 기기에서 묻지 않고 받기", "Accept from everyone without asking"), L("끄면 짝지은 기기만 바로 받고, 나머지는 받을지 묻습니다 (권장)", "Off: only paired devices skip the question (recommended)"), auto) { auto = it; Store.autoAccept = it; Store.save() }
+        Toggle(L("보낸 기기가 거둘 수 있게 하기", "Let the sender take files back"), L("받은 지 하루 안에, 아직 열지 않은 파일만 · 거두면 알려 드립니다", "Within a day, only files you haven't opened · you are told"), Store.allowRecall.value) { Store.allowRecall.value = it; Store.save() }
         var name by remember { mutableStateOf(Store.name) }
         OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(L("이 기기 이름", "Device name")) }, singleLine = true, shape = RoundedCornerShape(11.dp),
             trailingIcon = { TextButton({ Store.name = name.trim().ifEmpty { Build.MODEL }; Store.save(); Node.refresh() }) { Text(L("바꾸기", "Save")) } })

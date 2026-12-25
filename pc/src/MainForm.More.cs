@@ -136,8 +136,12 @@ public sealed partial class MainForm
         LabSwitch(c, "lab.autoOpenLinks", L("🧪 짝지은 기기가 보낸 링크 바로 열기", "🧪 Open links from paired devices right away"),
             L("짝지은 기기가 링크(주소 하나)만 보내면 묻지 않고 브라우저로 엽니다.", "When a paired device sends just a link, it opens in the browser without asking."),
             L("짝지은 기기가 보낸 링크를 묻지 않고 바로 엽니다. 그 기기를 다른 사람이 쓰면 원하지 않는 페이지가 열릴 수 있습니다. 켤까요?", "Links from paired devices will open without asking. If someone else uses that device, unwanted pages may open. Turn this on?"));
+        LabSwitch(c, "lab.delta", L("🧪 달라진 곳만 보내기", "🧪 Send only what changed"),
+            L("전에 받은 같은 이름의 파일이 저장 폴더에 있으면 달라진 곳만 옵니다. 두 PC 에서 모두 켜야 하고, 압축된 파일은 별로 줄지 않습니다.", "If the save folder already has an earlier file of that name, only the changes travel. Both PCs need it on; compressed files gain little."));
+        LabSwitch(c, "lab.pairAuto", L("🧪 폴더 짝 알아서 맞추기", "🧪 Match folder pairs by itself"),
+            L("상대가 켜져 있으면 10분마다 새 파일과 한쪽만 바뀐 파일을 맞춥니다. 지우기와 둘 다 바뀐 파일은 하지 않고 알려만 줍니다.", "While the other device is on, new files and one-sided changes are matched every 10 minutes. Deletes and clashes are only reported."), changed: _app.StartPairLab);
         LabSwitch(c, "lab.autoRetry", L("🧪 끊기면 다시 보내기 (3번까지)", "🧪 Retry when the connection drops (up to 3 times)"),
-            L("Wi-Fi 가 끊기면 못 간 파일부터 다시 보냅니다. 짝짓지 않은 기기는 다시 수락해야 합니다.", "Resends the files that didn't arrive when Wi-Fi drops. Unpaired devices must accept again."));
+            L("짝짓지 않았거나 1.11.0 보다 옛 기기에 보낼 때 못 간 파일부터 다시 보냅니다. 짝지은 새 기기와는 이 스위치 없이도 이어 보냅니다.", "For unpaired devices and versions before 1.11.0: resends what didn't arrive. Paired newer devices continue without this switch."));
 
         var sys = Card(page, L("🧪 시스템 튜닝 (Windows 설정을 건드림)", "🧪 System tuning (touches Windows settings)"),
             L("주고받는 동안에만 켜지고, 끝나고 15초 뒤 · 끌 때 · 앱을 끌 때 · 제거할 때 원래 값으로 돌아갑니다. 켤 때 무엇을 바꾸는지 보여 줍니다.", "Active only while sending or receiving; restored 15 s after, when turned off, when PassOver quits and on uninstall. You'll see exactly what changes before turning one on."));
@@ -176,7 +180,7 @@ public sealed partial class MainForm
     }
 
     /// <summary>실험실 스위치. confirm: 켤 때 한 번 더 묻기, warn: 시스템을 건드리는 것 — 경고 창에서 '이해했고 켭니다' 를 눌러야 켜짐</summary>
-    void LabSwitch(Card c, string key, string title, string desc, string confirm = null, Func<bool> warn = null)
+    void LabSwitch(Card c, string key, string title, string desc, string confirm = null, Func<bool> warn = null, Action changed = null)
     {
         var sw = c.Add(new Switch(title, desc)); sw.Checked = S.Lab(key);
         bool busy = false;
@@ -185,7 +189,7 @@ public sealed partial class MainForm
             if (busy) return;
             if (sw.Checked && ((confirm != null && MessageBox.Show(this, confirm, L("실험실", "Labs"), MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) || (warn != null && !warn())))
             { busy = true; sw.Checked = false; busy = false; return; }
-            S.SetLab(key, sw.Checked);
+            S.SetLab(key, sw.Checked); changed?.Invoke();
         };
     }
 
