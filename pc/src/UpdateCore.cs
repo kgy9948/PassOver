@@ -101,7 +101,25 @@ namespace NamuLabs
             return path;
         }
 
-        static bool ForAll(string exe) => new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }.Any(f => exe.StartsWith(Environment.GetFolderPath(f) + "\\", StringComparison.OrdinalIgnoreCase));
+        /// <summary>모든 사용자용으로 설치돼 있나. 설치 기록(uninstall.dat)의 범위를 보고, 기록이 없으면 Program Files 아래인지로 앎
+        /// (폴더를 직접 고른 모든 사용자용 설치를 '나만'으로 잘못 보면 업데이트가 사용자 폴더에 하나 더 깔리고, 쓰던 것은 옛 버전으로 남음)</summary>
+        internal static bool ForAll(string exe)
+        {
+            string scope = Recorded(Path.GetDirectoryName(exe), "scope"); if (!string.IsNullOrEmpty(scope)) return scope == "all";
+            return new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }.Select(Environment.GetFolderPath).Any(d => d.Length > 0 && exe.StartsWith(d.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
+        }
+        /// <summary>그 폴더의 설치 기록에서 값 하나 (기록이 없으면 null)</summary>
+        static string Recorded(string dir, string key)
+        {
+            try { string f = Path.Combine(dir ?? "", "uninstall.dat"); return File.Exists(f) ? File.ReadAllLines(f, System.Text.Encoding.UTF8).FirstOrDefault(l => l.StartsWith(key + "=", StringComparison.Ordinal))?.Substring(key.Length + 1).Trim() : null; }
+            catch (Exception) { return null; }
+        }
+        /// <summary>업데이트할 때 설치 프로그램에 줄 인자: 지금 범위 · 지금 폴더 그대로 (폴더는 설치 기록이 있을 때만)</summary>
+        internal static string SetupArgs(string exe, bool run)
+        {
+            string dir = (Path.GetDirectoryName(exe) ?? "").TrimEnd('\\');
+            return "/S" + (ForAll(exe) ? " /allusers" : " /me") + (Recorded(dir, "name") != null && dir.Length > 3 ? " \"/D=" + dir + "\"" : "") + (run ? " /run" : "");
+        }
 
         /// <summary>설치를 시작 (뒤이어 앱을 끝낼 것). 권한 요청을 취소하면 OperationCanceledException</summary>
         public static void Install(UpdateInfo i, string file)
@@ -110,7 +128,7 @@ namespace NamuLabs
             string exe = Path.GetFullPath(Environment.ProcessPath ?? Application.ExecutablePath);
             if (file.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) { SwapPortable(file, exe, i.Relaunch); return; }
             bool all = ForAll(exe);
-            var psi = new ProcessStartInfo(file, "/S" + (all ? " /allusers" : " /me") + (i.Relaunch ? " /run" : "")) { UseShellExecute = true, WorkingDirectory = Path.GetTempPath() };
+            var psi = new ProcessStartInfo(file, SetupArgs(exe, i.Relaunch)) { UseShellExecute = true, WorkingDirectory = Path.GetTempPath() };
             if (all && !Environment.IsPrivilegedProcess) psi.Verb = "runas";
             try { Process.Start(psi); }
             catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { throw new OperationCanceledException(); }

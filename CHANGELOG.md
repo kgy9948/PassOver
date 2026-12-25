@@ -1,5 +1,11 @@
 # 변경 기록 · Changelog
 
+## 1.11.1 (2026-12-25) — 업데이트 고침 · Update fix
+- 앱 안에서 업데이트하면 지금 쓰는 PassOver 가 그 자리에서 바뀝니다. 모든 사용자용으로 폴더를 직접 골라 설치했을 때 사용자 폴더에 하나 더 깔리고 쓰던 것은 옛 버전으로 남던 문제를 고쳤습니다 (Windows).
+
+---
+- Updating from inside the app now replaces the PassOver you use. If it was installed for all users in a folder of your choice, a second copy went into your user folder and the one in use stayed old (Windows).
+
 ## 1.11.0 (2026-12-25) — 거두기 · 켜지면 보내기 · 폴더 짝 · Take back, send when it's on, folder pairs
 - **보낸 것 거두기** (Windows · Android · 명령줄): 잘못 보냈다면 하루 안에 기록의 '거두기' 를 누르세요. 상대가 아직 열지 않은 파일만 지우고, 몇 개를 거둘 수 있는지 먼저 보여 줍니다. PassOver 로 열었는지만 알 수 있어서, 다른 프로그램에서 보았거나 복사해 둔 것은 거둘 수 없습니다. 받는 쪽은 거두어 갔다는 알림을 받고, 이 기능을 끌 수도 있습니다.
 - **받을 자리 규칙** (Windows · Android · 명령줄): 사진은 사진 폴더에 달마다 나눠서, 회사 노트북에서 온 것은 따로 — 종류 · 보낸 기기 · 이름에 든 말에 따라 폴더와 이름을 정합니다. 정한 폴더를 쓸 수 없으면 원래 폴더에 받고 알려 줍니다.
