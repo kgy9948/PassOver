@@ -9,7 +9,7 @@ string Root = Path.Combine(Path.GetTempPath(), "passover-tests-" + Guid.NewGuid(
 Environment.SetEnvironmentVariable("SHARENOW_HOME", Path.Combine(Root, "home")); Environment.SetEnvironmentVariable("SHARENOW_LOCAL", "1");
 Directory.CreateDirectory(Root); Console.OutputEncoding = Encoding.UTF8; Net.En = true;
 int ok = 0, bad = 0; int nextPort = 48500 + Random.Shared.Next(200) * 4;
-void Is(bool c, string what) { if (c) ok++; else { bad++; Console.WriteLine("FAIL " + what); } }
+void Is(bool c, string what) { if (Environment.GetEnvironmentVariable("TESTS_SAY") == "1") Console.Error.WriteLine((c ? "ok " : "NO ") + what); if (c) ok++; else { bad++; Console.WriteLine("FAIL " + what); } }
 void Eq<T>(T got, T want, string what) => Is(Equals(got, want), $"{what}: got {got}, want {want}");
 async Task Fails(Func<Task> f, string what) { try { await f(); Is(false, what + " should fail"); } catch (Exception e) when (e is not NullReferenceException) { ok++; } }
 string D(params string[] p) { string d = Path.Combine(new[] { Root }.Concat(p).ToArray()); Directory.CreateDirectory(d); return d; }
@@ -52,6 +52,48 @@ try
     var (inf, proven) = await Client.Check(A.S, ub, B.S.Id, TimeSpan.FromSeconds(5)); Is(proven && Client.CanDo(inf, "recall") && (string)inf["app"] == "ShareNow", "proof");
     Eq(Proof.Make("test-key", "nonce-0123456789", "abc"), "e4a7cc9683fc9bec4bbf696cc0e44ed12281196d1c537fa196b4caf078d7b683", "same answer as the phone");
     var liar = new Settings { Id = "liar-id-0001" }; liar.Trusted.Add(new(B.S.Id, "Bravo", "wrong-key", null)); Is(!(await Client.Check(liar, ub, B.S.Id, TimeSpan.FromSeconds(5))).proven, "wrong key is not proven");
+
+    // ───── 웹 페이지 · 다른 프로그램이 말을 걸 때 ─────
+    async Task<(int code, string body, HttpResponseMessage res)> Ask(HttpMethod m, string q, string json = null, params string[] head)
+    { using var h = new HttpClient(); var r = new HttpRequestMessage(m, ub + q); if (json != null) r.Content = new StringContent(json, Encoding.UTF8, "application/json"); for (int k = 0; k < head.Length; k += 2) r.Headers.TryAddWithoutValidation(head[k], head[k + 1]); var x = await h.SendAsync(r); return ((int)x.StatusCode, await x.Content.ReadAsStringAsync(), x); }
+    string hello = "{\"from\":{\"id\":\"w\",\"name\":\"w\"},\"text\":\"hi\"}", lk = Guard.LocalKey(D("Bravo", "data")); int texts = 0; B.TextReceived += _ => texts++;
+    foreach (var o in new[] { "https://evil.example", "null", "http://127.0.0.1:1" }) { Eq((await Ask(HttpMethod.Post, "/api/text", hello, "Origin", o)).code, 403, "text from a page of " + o); Eq((await Ask(HttpMethod.Get, "/api/info", null, "Origin", o)).code, 403, "info for a page of " + o); }
+    Eq((await Ask(HttpMethod.Get, "/api/local/pin", null, "Sec-Fetch-Site", "cross-site", Guard.LocalHeader, lk)).code, 403, "hidden request of a page"); Eq(texts, 0, "nothing arrived");
+    Eq((await Ask(HttpMethod.Post, "/api/text", hello, "Origin", ub)).code, 200, "own page"); Eq((await Ask(HttpMethod.Get, "/", null, "Sec-Fetch-Site", "cross-site")).code, 200, "a link to the page"); Is(!(await Ask(HttpMethod.Get, "/api/info")).res.Headers.Contains("Access-Control-Allow-Origin"), "no answer readable by other pages");
+    foreach (var path in new[] { "/", "/api/info", "/s/x", "/s/x/info", "/api/local/pin", "/api/local/peers", "/api/local/reload", "/api/blocks", "/api/pf/get" })
+    { string home = "127.0.0.1:" + B.Port; foreach (var o in new[] { "Origin=https://evil.example", $"Host=evil.example:{B.Port}|Origin=http://evil.example:{B.Port}", $"Host=evil.example:{B.Port}|User-Agent=Mozilla/5.0", "Origin=https://evil.example|Upgrade=websocket|Sec-WebSocket-Version=13|Sec-WebSocket-Key=dGhlIHNhbXBsZSBub25jZQ==", $"Origin=http://user@{home}" })
+        Eq((await Ask(HttpMethod.Get, path, null, o.Split('|').SelectMany(x => x.Split('=', 2)).ToArray())).code, 403, "GET " + path + " " + o); }
+    foreach (var path in new[] { "/api/ask", "/api/text", "/api/pair", "/api/recall", "/api/drop", "/api/pf/list", "/api/upload", "/api/patch", "/api/local/pin" })
+    {
+        foreach (var m in new[] { HttpMethod.Post, HttpMethod.Put, HttpMethod.Options, HttpMethod.Delete }) { var x = await Ask(m, path, "{}", "Origin", "https://evil.example", "Access-Control-Request-Method", "PUT", "Access-Control-Request-Private-Network", "true"); Is(x.code == 403 && !x.res.Headers.Any(z => z.Key.StartsWith("Access-Control")), $"{m} {path} from another site: {x.code}"); }
+        if (path.Contains("upload") || path.Contains("patch")) continue;
+        using var h = new HttpClient(); foreach (var ct in new[] { "text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x" }) { var r = new HttpRequestMessage(HttpMethod.Post, ub + path) { Content = new StringContent(hello) }; r.Content.Headers.Remove("Content-Type"); r.Content.Headers.TryAddWithoutValidation("Content-Type", ct); Eq((int)(await h.SendAsync(r)).StatusCode, 415, path + " as " + ct); }
+    }
+    foreach (var x in new[] { "127.0.0.1:47290", "[fe80::1]:47290", "localhost", "my-pc:47290", "pc.local", "my-pc.tail1.ts.net:47290", "192.168.0.5" }) Is(Guard.HomeName(x), "home name " + x); foreach (var x in new[] { "evil.example", "evil.example:47290", "127.0.0.1.evil.example", "a@evil.example", "", null, "xn--local.com" }) Is(!Guard.HomeName(x), "not a home name " + x);
+    Eq(texts, 1, "nothing more arrived");
+    Eq((await Ask(HttpMethod.Get, "/api/local/pin")).code, 403, "PIN without the key of this user"); Is((await Ask(HttpMethod.Get, "/api/local/pin", null, Guard.LocalHeader, lk)).body.Contains(B.CurrentPin()), "own command line gets the PIN");
+
+    // ───── 아이디만 베낀 기기 · 열쇠를 보내지 않기 ─────
+    {
+        var (P, up) = Make("Papa"); var (Q, uq) = Make("Quebec"); Pair(P, Q); TextMsg txt = null; Q.TextReceived += x => txt = x;
+        // mode: 0 새 버전이라고 함 · 1 옛 버전인 척 · 2 진짜에게 물어 답을 옮김(증명은 되지만 표만 얻음)
+        async Task<(bool threw, List<string> heads, int posts)> Try(int mode, Settings me)
+        {
+            var l = new HttpListener(); var free = new TcpListener(IPAddress.Loopback, 0); free.Start(); int port = ((IPEndPoint)free.LocalEndpoint).Port; free.Stop(); l.Prefixes.Add($"http://127.0.0.1:{port}/"); l.Start(); var heads = new List<string>(); int posts = 0;
+            _ = Task.Run(async () => { using var h = new HttpClient(); while (true) { HttpListenerContext c; try { c = await l.GetContextAsync(); } catch { return; }
+                foreach (string k in c.Request.Headers) if (k.StartsWith("X-")) heads.Add(k + "=" + c.Request.Headers[k]); if (c.Request.HttpMethod == "POST") posts++;
+                var b = Encoding.UTF8.GetBytes(mode == 2 && c.Request.HttpMethod == "GET" ? await h.GetStringAsync(uq + c.Request.RawUrl) : new JsonObject { ["app"] = "ShareNow", ["id"] = Q.S.Id, ["name"] = "Quebec", ["ver"] = mode == 0 ? "1.11.2" : "1.10.0", ["can"] = mode == 0 ? new JsonArray("proof") : null, ["ok"] = true }.ToJsonString()); c.Response.OutputStream.Write(b); c.Response.Close(); } });
+            bool threw = false; try { await Client.SendText(me, $"http://127.0.0.1:{port}", Q.S.Id, "secret", true); } catch (Client.NotThem) { threw = true; } l.Close(); return (threw, heads, posts);
+        }
+        var r0 = await Try(0, P.S); Is(r0.threw && r0.heads.Count == 0 && r0.posts == 0, "copied id: nothing is sent"); string pk = P.S.Trusted[0].Key;
+        await Client.SendText(P.S, uq, Q.S.Id, "hello"); Is(txt is { Trusted: true, Text: "hello" } && P.S.Trusted[0].Proves, "the real one gets it, and is remembered as able to prove itself");
+        var r1 = await Try(1, P.S); Is(r1.threw && r1.heads.Count == 0 && r1.posts == 0, "copied id posing as an old version"); var r2 = await Try(2, P.S); Is(!r2.heads.Any(x => x.Contains(pk)), "the pairing key itself never travels");
+        using var h2 = new HttpClient(); async Task<int> With(string head, string val) { var r = new HttpRequestMessage(HttpMethod.Post, uq + "/api/text") { Content = new StringContent(new JsonObject { ["from"] = new JsonObject { ["id"] = P.S.Id }, ["text"] = "x" }.ToJsonString(), Encoding.UTF8, "application/json") }; r.Headers.Add(head, val); return (int)(await h2.SendAsync(r)).StatusCode; }
+        string chal = Guard.Chal(IPAddress.Loopback); Eq(await With(Guard.AuthHeader, Guard.Ticket(pk, P.S.Id, chal)), 200, "ticket"); Is(txt.Trusted, "ticket is trusted"); Eq(await With(Guard.AuthHeader, Guard.Ticket("wrong", P.S.Id, chal)), 401, "ticket with another key"); Eq(await With(Guard.AuthHeader, Guard.Ticket(pk, P.S.Id, Guard.Chal(IPAddress.Parse("10.0.0.9")))), 401, "ticket for another address"); Eq(await With(Guard.AuthHeader, Guard.Ticket(pk, P.S.Id, "1-" + chal.Split('-')[1])), 401, "made up time");
+        Eq(await With("X-ShareNow-Key", pk), 200, "older versions still send the key"); Is(txt.Trusted, "and are trusted"); Eq(await With("X-ShareNow-Key", "no"), 200, "wrong key"); Is(!txt.Trusted, "is a stranger");
+        Q.S.Trust(l => l.Where(x => x.Id != P.S.Id)); await Fails(() => Client.SendText(P.S, uq, Q.S.Id, "x"), "unpaired over there"); Is(Settings.PairedFromHere(P.S.Trusted[0]) && !Settings.PairedFromHere(new("a", "b", "c", "8.8.8.8:1")) && !Settings.PairedFromHere(new("a", "b", "c", null)), "paired from this device itself is seen");
+        P.Dispose(); Q.Dispose();
+    }
 
     // ───── 묶음 이름 · 메모 · 규칙 · 거두기 ─────
     string pics = D("rule-pics"); B.S.Rules.Add(new SaveRule { Kind = "image", Dir = pics, Pattern = "{from}/{name}" });

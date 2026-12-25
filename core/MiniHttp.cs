@@ -46,7 +46,6 @@ public sealed class Res
         sb.Append("Content-Type: ").Append(type).Append("\r\n");
         if (length >= 0) sb.Append("Content-Length: ").Append(length).Append("\r\n");
         sb.Append("Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n");
-        sb.Append("Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, OPTIONS\r\n");
         foreach (var (k, v) in headers) sb.Append(k).Append(": ").Append(v).Append("\r\n");
         sb.Append("\r\n");
         await _s.WriteAsync(Encoding.UTF8.GetBytes(sb.ToString()));
@@ -67,7 +66,7 @@ public sealed class Res
         ".mp4" => "video/mp4", ".mp3" => "audio/mpeg", ".pdf" => "application/pdf", ".txt" => "text/plain; charset=utf-8",
         ".zip" => "application/zip", _ => "application/octet-stream"
     };
-    static string Reason(int s) => s switch { 200 => "OK", 204 => "No Content", 400 => "Bad Request", 403 => "Forbidden", 404 => "Not Found", 409 => "Conflict", 410 => "Gone", 413 => "Payload Too Large", 500 => "Internal Server Error", _ => "OK" };
+    static string Reason(int s) => s switch { 200 => "OK", 204 => "No Content", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 415 => "Unsupported Media Type", 404 => "Not Found", 409 => "Conflict", 410 => "Gone", 413 => "Payload Too Large", 500 => "Internal Server Error", _ => "OK" };
 }
 
 /// <summary>아주 작은 HTTP/1.1 서버 (TcpListener, IPv4 + IPv6). 외부 라이브러리 · 관리자 권한 없이 Windows · Linux 에서 동작</summary>
@@ -124,10 +123,12 @@ public sealed class MiniHttp : IDisposable
                 var req = await ReadHead(ns);
                 if (req == null) return;
                 req.Remote = (c.Client.RemoteEndPoint as IPEndPoint)?.Address is { } a && a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : (c.Client.RemoteEndPoint as IPEndPoint)?.Address;
-                req.Body = new Limited(ns, Math.Max(0, req.Length));
-                if (req.Method == "OPTIONS") { await res.Send(204, "text/plain", Array.Empty<byte>()); return; }
+                var body = new Limited(ns, Math.Max(0, req.Length)); req.Body = body;
+                if (req.Method == "OPTIONS") await res.Text(403, "no"); else   // 다른 사이트의 웹 페이지가 미리 물어보는 것: 허락하지 않음
                 await _handler(req, res);
                 if (!res.Sent) await res.Text(404, "not found");
+                // 본문을 다 읽지 않고 답함(거절): 바로 끊으면 상대가 까닭을 못 읽고 '연결 끊김' 으로 앎 → 조금 더 읽어 버림
+                if (body.Left > 0) { using var t = new CancellationTokenSource(3000); var sink = new byte[1 << 16]; for (long n = 0; n < 64 << 20;) { int k = await body.ReadAsync(sink, t.Token); if (k <= 0) break; n += k; } }
             }
             catch (Exception ex)
             {
@@ -184,7 +185,7 @@ public sealed class MiniHttp : IDisposable
     /// <summary>본문 길이만큼만 읽는 스트림</summary>
     sealed class Limited : Stream
     {
-        readonly Stream _s; long _left;
+        readonly Stream _s; long _left; public long Left => _left;
         public Limited(Stream s, long len) { _s = s; _left = len; }
         public override int Read(byte[] b, int o, int c) => ReadAsync(b, o, c).GetAwaiter().GetResult();
         public override async ValueTask<int> ReadAsync(Memory<byte> m, CancellationToken ct = default)

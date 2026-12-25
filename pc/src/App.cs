@@ -84,6 +84,7 @@ public sealed partial class App : ApplicationContext
             StartPairLab();
         }
         if (!_shot) { SyncSendToDevices(); HandleArgs(args, false); Commands.Start(this); }
+        if (!_shot && Form == null && !S.PairsLooked && S.Trusted.Count > 0) Notify(L("보안 업데이트 · 짝지은 기기를 확인해 주세요", "Security update · please check your paired devices"), L("누르면 목록을 봅니다. 모르는 기기가 있으면 짝을 끊으세요.", "Click to see the list. Unpair any you don't recognise."), () => ShowMain("home"));
         SystemEvents.UserPreferenceChanged += OnSystemTheme;
     }
 

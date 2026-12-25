@@ -18,6 +18,7 @@ bool Flag(params string[] names) { bool f = false; foreach (var n in names) whil
 if (argv.Count == 0 || Flag("-h", "--help", "help")) { Help(); return 0; }
 if (Flag("-v", "--version", "version")) { Console.WriteLine("passover " + Settings.Version); return 0; }
 string cmd = argv[0]; argv.RemoveAt(0);
+LookAtPairs();
 try
 {
     switch (cmd)
@@ -44,6 +45,15 @@ try
     }
 }
 catch (Exception ex) { Err(ex.Message); return 1; }
+
+// 1.11.2 보안 고침 뒤 한 번: 짝지은 기기를 살펴보라고 알림
+void LookAtPairs()
+{
+    string f = Path.Combine(Settings.Dir, "pairs-checked"); if (S.PairsLooked || S.Trusted.Count == 0 || File.Exists(f)) return;
+    Console.Error.WriteLine(L("! 보안 업데이트: 짝지은 기기를 한 번 확인하세요. 모르는 것은 끊으세요 (passover untrust <이름>).", "! Security update: please look through your paired devices once. Unpair any you don't know (passover untrust <name>)."));
+    foreach (var t in S.Trusted) Console.Error.WriteLine($"    {t.Name}  ({t.Id}){(Settings.PairedFromHere(t) ? L("  ← 이 기기 안에서 짝지은 것입니다. 직접 하지 않았다면 끊으세요", "  ← paired from inside this device; unpair it unless you did that yourself") : "")}");
+    try { File.WriteAllText(f, Settings.Version); } catch { }
+}
 
 void Help()
 {
@@ -121,7 +131,7 @@ void Help()
 // ── 이 기기에서 이미 켜진 노드(데몬 · PC 앱) ──
 async Task<JsonNode> Local(string path)
 {
-    using var h = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+    using var h = new HttpClient { Timeout = TimeSpan.FromSeconds(2) }; if (Guard.LocalKey(Settings.Dir) is { } key) h.DefaultRequestHeaders.Add(Guard.LocalHeader, key);
     for (int p = S.Port; p < S.Port + 3; p++)
         try { return JsonNode.Parse(await h.GetStringAsync($"http://127.0.0.1:{p}{path}")); } catch { }
     return null;
@@ -454,8 +464,8 @@ async Task<int> Pair()
 int Untrust()
 {
     string who = argv.FirstOrDefault() ?? throw new ArgumentException(L("기기 이름을 적으세요", "Give a device name"));
-    int n = S.Trusted.RemoveAll(t => t.Id == who || t.Name.Equals(who, StringComparison.OrdinalIgnoreCase));
-    S.Save(); _ = Reload();
+    int had = S.Trusted.Count; S.Trust(l => l.Where(t => t.Id != who && !t.Name.Equals(who, StringComparison.OrdinalIgnoreCase))); int n = had - S.Trusted.Count;
+    Reload().Wait(5000);   // 켜져 있는 앱 · 데몬에도 바로 (기다리지 않으면 알리기 전에 끝나, 끊은 짝이 계속 통했음)
     Console.WriteLine(n > 0 ? L("짝을 끊었습니다", "Unpaired") : L("그런 짝이 없습니다", "No such paired device"));
     return n > 0 ? 0 : 1;
 }
@@ -515,7 +525,7 @@ int Config()
         case "lang": S.Lang = v; break;
         default: throw new ArgumentException(L("모르는 설정: ", "Unknown setting: ") + k);
     }
-    S.Save(); _ = Reload();
+    S.Save(); Reload().Wait(5000);
     Console.WriteLine("✓ " + k + " = " + v);
     return 0;
 }

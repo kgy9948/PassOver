@@ -195,7 +195,7 @@ public sealed class FolderPairs
     public bool Busy { get { lock (_busy) return _busy.Count > 0; } }
 
     JsonObject Body(string pid) => new() { ["from"] = Client.From(_n.S), ["pid"] = pid };
-    async Task<JsonObject> Post(string url, string peer, string what, JsonObject o, CancellationToken ct) => await Client.Call(Client.Req(_n.S, HttpMethod.Post, url + "/api/pf/" + what, peer, Client.Json(o)), ct);
+    async Task<JsonObject> Post(string url, string peer, string what, JsonObject o, CancellationToken ct) => await Client.Post(_n.S, url, "/api/pf/" + what, peer, o, ct);
 
     /// <summary>폴더 짝 청하기: 상대가 자기 폴더를 고르면 시작됨</summary>
     public async Task<FolderPair> Invite(string dir, string name, string peerId, string peerName, string url, CancellationToken ct = default)
@@ -255,7 +255,7 @@ public sealed class FolderPairs
             string f = SafePath.In(p.Dir, path);
             await using var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, true);
             string h = Convert.ToHexStringLower(await SHA256.HashDataAsync(fs, ct)); if (h != mine) throw new IOException(Changed0);
-            fs.Position = 0; var c = new StreamContent(fs, 1 << 16);
+            fs.Position = 0; var c = new StreamContent(fs, 1 << 16); await Client.Meet(_n.S, plan.Url, p.PeerId, ct);
             await Client.Call(Client.Req(_n.S, HttpMethod.Put, $"{plan.Url}/api/pf/put?who={who}&pid={pid}&p={Uri.EscapeDataString(path)}&h={h}&m={m}&was={was ?? ""}", p.PeerId, c), ct);
             plan.Base[path] = (fs.Length, h);
         }
@@ -264,7 +264,7 @@ public sealed class FolderPairs
             string tmp = TempIn(p.Dir);
             try
             {
-                using var res = await Client.Open(Client.Req(_n.S, HttpMethod.Get, $"{plan.Url}/api/pf/get?who={who}&pid={pid}&p={Uri.EscapeDataString(path)}", p.PeerId, null), ct);
+                await Client.Meet(_n.S, plan.Url, p.PeerId, ct); using var res = await Client.Open(Client.Req(_n.S, HttpMethod.Get, $"{plan.Url}/api/pf/get?who={who}&pid={pid}&p={Uri.EscapeDataString(path)}", p.PeerId, null), ct);
                 await using (var s = await res.Content.ReadAsStreamAsync(ct)) if (await Take(s, tmp, ct) != theirs) throw new IOException(Changed0);
                 long size = new FileInfo(tmp).Length; Touch(p.Id, path); Place(p.Dir, path, tmp, m, mine, stamp); plan.Base[path] = (size, theirs);
             }
@@ -299,7 +299,7 @@ public sealed class FolderPairs
             string tmp = TempIn(p.Dir);
             try
             {
-                using var res = await Client.Open(Client.Req(_n.S, HttpMethod.Get, $"{plan.Url}/api/pf/get?who={who}&pid={pid}&p={Uri.EscapeDataString(path)}", p.PeerId, null), ct);
+                await Client.Meet(_n.S, plan.Url, p.PeerId, ct); using var res = await Client.Open(Client.Req(_n.S, HttpMethod.Get, $"{plan.Url}/api/pf/get?who={who}&pid={pid}&p={Uri.EscapeDataString(path)}", p.PeerId, null), ct);
                 await using (var s = await res.Content.ReadAsStreamAsync(ct)) if (await Take(s, tmp, ct) != theirs) throw new IOException(Changed0);
                 Place(p.Dir, alt, tmp, m, null, stamp);
             }

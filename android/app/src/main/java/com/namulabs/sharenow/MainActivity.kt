@@ -114,7 +114,9 @@ class MainActivity : ComponentActivity() {
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (directShare(i)) moveTaskToBack(true) else handleShare(i) }
 
-    private fun shareUris(i: Intent): List<Uri> = when (i.action) {
+    /** 다른 앱이 공유로 준 것. 이 앱 자신의 파일(설정 · 짝 열쇠)을 가리키는 주소는 받지 않음: 다른 앱이 그것을 밖으로 보내게 할 수 있었음 */
+    private fun shareUris(i: Intent): List<Uri> = rawUris(i).filter { it.scheme == "content" && it.authority?.substringAfterLast('@') != "$packageName.files" && it.authority?.substringAfterLast('@') != "com.namulabs.sharenow.files" }
+    private fun rawUris(i: Intent): List<Uri> = when (i.action) {
         Intent.ACTION_SEND -> listOfNotNull(if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") i.getParcelableExtra(Intent.EXTRA_STREAM))
         Intent.ACTION_SEND_MULTIPLE -> (if (Build.VERSION.SDK_INT >= 33) i.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") i.getParcelableArrayListExtra(Intent.EXTRA_STREAM)) ?: emptyList()
         else -> emptyList()
@@ -292,6 +294,7 @@ private fun SendPage() {
             } }
         .addOnFailureListener { status = L("QR 스캐너를 열 수 없습니다 (Google Play 서비스 필요)", "Cannot open the QR scanner (needs Google Play services)") }
 
+    LookCard()
     NowCard(L("보낼 것", "What to send")) {
         if (MainActivity.staged.isEmpty()) Sub(L("다른 앱의 '공유 → PassOver' 로 오거나, 아래에서 고르세요.", "Come here from another app's Share → PassOver, or pick below."))
         if (MainActivity.staged.size > 1) Sub(L("${MainActivity.staged.size}개 · ${niceSize(MainActivity.staged.sumOf { it.size })}", "${MainActivity.staged.size} files · ${niceSize(MainActivity.staged.sumOf { it.size })}"))

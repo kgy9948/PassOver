@@ -138,6 +138,7 @@ public sealed partial class MainForm : Form
 
     void BuildHome(FlowLayoutPanel page)
     {
+        BuildLook(page);
         var c = Card(page, L("보낼 것", "What to send"));
         _drop = c.Add(new DropZone { Tag = "fill" });
         _drop.Click += (_, _) => PickFiles();
@@ -412,7 +413,7 @@ public sealed partial class MainForm : Form
         {
             bool online = peers.Any(p => p.Id == t.Id);
             _paired.Controls.Add(new Row(Ui.Text((online ? "● " : "○ ") + t.Name, Pal.Body, online ? P.Good : P.SubText, new Padding(0, 10, 12, 0)),
-                Btn(L("짝 끊기", "Unpair"), (_, _) => { S.Trusted.RemoveAll(x => x.Id == t.Id); S.Save(); _app.SyncSendToDevices(); MarkDirty(); }, glyph: Ui.GDelete)));
+                Btn(L("짝 끊기", "Unpair"), (_, _) => { S.Trust(l => l.Where(x => x.Id != t.Id)); _app.SyncSendToDevices(); MarkDirty(); }, glyph: Ui.GDelete)));
         }
         if (S.Trusted.Count == 0) _paired.Controls.Add(Ui.Sub(L("짝지은 기기가 없습니다", "No paired devices")));
         _paired.ResumeLayout();

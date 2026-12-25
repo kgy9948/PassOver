@@ -84,7 +84,8 @@ public sealed partial class Node : IDisposable
     public event Action<TrustedPeer> Paired;
     public event Action<string> Log;
 
-    public Node(Settings s, string dataDir = null) { S = s; Disc = new Discovery(s); Upnp = new Upnp(s); Ledger = new Ledger(dataDir ?? Settings.Dir); Pairs = new FolderPairs(this, dataDir ?? Settings.Dir); }
+    readonly string _dir; string LocalKey;
+    public Node(Settings s, string dataDir = null) { S = s; _dir = dataDir ?? Settings.Dir; Disc = new Discovery(s); Upnp = new Upnp(s); Ledger = new Ledger(dataDir ?? Settings.Dir); Pairs = new FolderPairs(this, dataDir ?? Settings.Dir); }
     /// <summary>UPnP 켜기 · 끄기 (설정 저장)</summary>
     /// <summary>받을 폴더: 저장 폴더 (보낸 기기별 폴더면 그 아래 기기 이름)</summary>
     public string SaveDirFor(string root, string from) => S.SenderFolders ? Path.Combine(root, Net.SafeName(from ?? "device")) : root;
@@ -92,6 +93,7 @@ public sealed partial class Node : IDisposable
 
     public void Start()
     {
+        LocalKey = Guard.LocalKey(_dir, true);
         _http = new MiniHttp(Handle);
         _http.Log += m => Log?.Invoke(m);
         int p = _http.Start(S.Port);
@@ -147,6 +149,7 @@ public sealed partial class Node : IDisposable
 
     TrustedPeer TrustedFrom(Req r, string id)
     {
+        if (r.H(Guard.AuthHeader) != null) return Guard.Who(r, S.Trusted) is { } who && who.Id == id ? who : null;
         string key = r.H("X-ShareNow-Key");
         if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(key)) return null;
         var t = S.Trusted.FirstOrDefault(x => x.Id == id);
@@ -164,12 +167,16 @@ public sealed partial class Node : IDisposable
     async Task Handle(Req r, Res w)
     {
         string p = r.Path;
+        if (!Guard.OwnPage(r)) { await w.Json(new JsonObject { ["ok"] = false, ["error"] = Net.T("다른 웹 사이트에서 온 요청은 받지 않습니다", "Requests from other web sites are refused") }, 403); return; }
+        if (r.Method == "POST" && p.StartsWith("/api/") && !Guard.IsJson(r)) { await w.Json(new JsonObject { ["ok"] = false, ["error"] = "application/json" }, 415); return; }
+        // 표가 있는데 맞지 않음 (이쪽이 다시 켜져 옛 말이 됨 · 짝이 끊김): 모르는 기기로 다루지 않고, 다시 확인하게 함
+        if (r.H(Guard.AuthHeader) != null && Guard.Who(r, S.Trusted) == null) { await w.Json(new JsonObject { ["ok"] = false, ["stale"] = true, ["error"] = Net.T("짝지은 기기인지 다시 확인해야 합니다", "Pairing has to be checked again") }, 401); return; }
         if (r.Method == "GET" && (p == "/" || p == "/index.html"))
         { await w.Html((_nodeHtml ??= Web("node.html")).Replace("{{NAME}}", WebUtility.HtmlEncode(S.Name))); return; }
         if (r.Method == "GET" && p == "/api/info")
         {
             var info = new JsonObject { ["app"] = "ShareNow" /* 옛 이름 그대로: 옛 버전을 쓰는 기기와 주고받는 이름표 */, ["id"] = S.Id, ["name"] = S.Name, ["os"] = Net.OsName, ["ver"] = Settings.Version, ["port"] = Port, ["addrs"] = Net.MyAddrs(Port), ["can"] = Can() };
-            if (r.Q("n") is { Length: >= 16 and <= 64 } nonce && S.Trusted.FirstOrDefault(x => x.Id == r.Q("who")) is { } asker) info["proof"] = Proof.Make(asker.Key, nonce, S.Id);
+            if (r.Q("n") is { Length: >= 16 and <= 64 } nonce && S.Trusted.FirstOrDefault(x => x.Id == r.Q("who")) is { } asker) { info["proof"] = Proof.Make(asker.Key, nonce, S.Id); if (r.Remote != null) info["chal"] = Guard.Chal(r.Remote); }
             await w.Json(info); return;
         }
 
@@ -223,14 +230,14 @@ public sealed partial class Node : IDisposable
             string key = NewToken(24);
             int back = (int?)o["from"]?["port"] ?? Settings.DefaultPort;
             var tp = new TrustedPeer(id, name ?? id, key, r.Remote == null ? null : back is > 0 and < 65536 && back != Settings.DefaultPort ? Net.HostPort(r.Remote, back) : r.Remote.ToString());
-            S.Trusted.RemoveAll(x => x.Id == id); S.Trusted.Add(tp); S.Save();
+            S.Trust(l => l.Where(x => x.Id != id).Append(tp));
             Paired?.Invoke(tp);
             await w.Json(new JsonObject { ["ok"] = true, ["key"] = key, ["id"] = S.Id, ["name"] = S.Name }); return;
         }
         // 이 기기 안에서만 (CLI ↔ 데몬)
-        if (p.StartsWith("/api/local/"))
+        if (r.Method == "GET" && p.StartsWith("/api/local/"))
         {
-            if (r.Remote == null || !IPAddress.IsLoopback(r.Remote)) { await w.Text(403, "local only"); return; }
+            if (r.Remote == null || !IPAddress.IsLoopback(r.Remote) || !Guard.Same(r.H(Guard.LocalHeader), LocalKey)) { await w.Text(403, "local only"); return; }
             if (p == "/api/local/peers")
             {
                 await w.Json(new JsonArray(Disc.Peers.Select(x => (JsonNode)new JsonObject { ["id"] = x.Id, ["name"] = x.Name, ["os"] = x.Os, ["addr"] = x.Addr, ["port"] = x.Port, ["manual"] = x.Manual }).ToArray()));

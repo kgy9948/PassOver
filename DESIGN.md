@@ -15,6 +15,9 @@
 - UDP `{"t":"hi"|"here","id","name","os","port","ver"}` — 켜질 때 · 30초마다 알리고, `hi` 에는 `here` 로 답
 - `GET /` 브라우저용 페이지 (설치 없는 기기: 받기 · 보내기 · 텍스트)
 - `GET /api/info`
+- 짝지은 기기에 보내기 전 (1.11.2~, `Client.Meet` · Android `Auth.meet`): `/api/info?who&n` 으로 `proof` 를 확인하고, 답에 든 `chal` 을 서명해 `X-PassOver-Auth: 내 id;chal;HMAC-SHA256(짝 열쇠, "passover-auth|chal|내 id")` 로 보냄. `chal` 은 받는 쪽이 물은 주소에 묶어 만든 것으로 30~45분 통함. 맞지 않으면 401 `stale:true` → 한 번 더 확인. `chal` 이 없는 1.11.0~1 에는 확인된 뒤에만 `X-ShareNow-Key`, 증명할 줄 모르는 1.10 까지는 예전처럼 (한 번이라도 증명한 기기는 `proves` 로 적어 두고 옛 버전인 척해도 보내지 않음). 내용은 암호화하지 않으므로 사이에 끼어든 사람이 읽는 것까지 막지는 못함
+- POST 는 `application/json` 만. 브라우저가 낯선 이름(Host)으로 부르면 거절 (`Guard.HomeName`)
+- 브라우저가 보낸 요청(`Origin` · `Sec-Fetch-Site`)은 이 서버가 내준 페이지에서 온 것만 받음 (1.11.2~, `Guard.OwnPage`). `Access-Control-Allow-Origin` 은 보내지 않음. `/api/local/*` 은 이 PC 안 + 설정 폴더 `local.key` 의 값(`X-PassOver-Local`)이 맞을 때만
 - `POST /api/ask` `{from:{id,name},files:[{name,size}],text?}` → 받는 쪽이 수락(최대 60초 대기) → `{ok,token}`
   - `files[].name` 에 `폴더/하위/파일` 처럼 상대 경로를 넣으면(1.1.0~) 받는 쪽이 같은 폴더 구조로 저장 (칸마다 이름 정리, `..` 버림, 16단계까지, 맨 위 폴더가 이미 있으면 `이름 (2)`). 옛 버전은 파일 이름만 씀
 - `PUT /api/upload?t=token&i=n` 본문 = 파일. 1.7.0~: `/api/ask` 응답에 `stream:true` 가 있으면 `&n=개수` 로 files[i..i+n-1] 의 바이트를 순서대로 이어 붙여 한 요청에 보냄 (8 MB 미만 파일을 1000개 · 64 MB 까지, 응답 `done`)

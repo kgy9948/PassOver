@@ -70,6 +70,8 @@ public sealed class Discovery : IDisposable
             {
                 Announce("hi");
                 await ProbeManual();
+                // 업데이트한 뒤 처음 만나는 짝: 열쇠로 확인할 줄 아는 기기인지 미리 알아 둠
+                foreach (var p in Peers.Where(p => _s.Trusted.Any(t => t.Id == p.Id && !t.Proves))) try { await Client.Meet(_s, p.BaseUrl, p.Id, _cts.Token); } catch { }
                 try { await Task.Delay(30000, _cts.Token); } catch { break; }
             }
         });

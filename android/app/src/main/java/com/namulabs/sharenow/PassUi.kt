@@ -41,6 +41,19 @@ internal fun BundleFields() {
     TextButton({ open = false; Bundle1.title.value = ""; Bundle1.note.value = "" }) { Text(L("빼기", "Remove")) }
 }
 
+/** 보안 업데이트 뒤 한 번: 짝지은 기기 살펴보기 */
+@Composable
+internal fun LookCard() {
+    val p = LP.current
+    if (Store.pairsLooked.value || Store.trusted.isEmpty()) return
+    NowCard(L("짝지은 기기를 확인해 주세요", "Please look through your paired devices"), L("이번 업데이트는 중요한 보안 문제를 고쳤습니다. 아래 기기는 묻지 않고 이 폰으로 보낼 수 있습니다. 모르는 기기가 있으면 짝을 푸세요.", "This update fixes an important security problem. The devices below can send to this phone without asking. Forget any you don't recognise.")) {
+        Store.trusted.toList().forEach { t -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Text(t.name, color = p.text, fontWeight = FontWeight.SemiBold); t.addr?.let { Sub(L("짝지을 때 주소 ", "Address when paired ") + it) } }
+            TextButton({ Store.trusted.removeAll { it.id == t.id }; Store.save() }) { Text(L("풀기", "Forget"), color = p.danger) } } }
+        Btn(L("확인했습니다", "I've checked them"), primary = true) { Store.looked() }
+    }
+}
+
 /** 켜지면 보낼 것 */
 @Composable
 internal fun WaitCard() {

@@ -21,8 +21,9 @@ public static partial class Client
     internal static HttpRequestMessage Req(Settings s, HttpMethod m, string url, string peerId, HttpContent body)
     {
         var r = new HttpRequestMessage(m, url) { Content = body };
+        // 짝지은 기기라는 표시는 그 주소를 열쇠로 확인한 뒤(Meet)에만 붙음
         var t = s.Trusted.FirstOrDefault(x => x.Id == peerId);
-        if (t != null) r.Headers.Add("X-ShareNow-Key", t.Key);
+        if (t != null && Met.TryGetValue(MetKey(url, t), out var g) && DateTime.UtcNow < g.until) r.Headers.Add(g.header, g.value);
         return r;
     }
 
@@ -39,6 +40,7 @@ public static partial class Client
         using var res = await Http.SendAsync(r, ct);
         string txt = await res.Content.ReadAsStringAsync(ct);
         JsonObject o = null; try { o = JsonNode.Parse(txt) as JsonObject; } catch { }
+        if (res.StatusCode == System.Net.HttpStatusCode.Unauthorized && (bool?)o?["stale"] == true) throw new Stale((string)o["error"]);
         if (!res.IsSuccessStatusCode || o == null || (bool?)o["ok"] == false)
             throw new InvalidOperationException((string)o?["error"] ?? $"HTTP {(int)res.StatusCode}");
         return o;
@@ -59,7 +61,7 @@ public static partial class Client
         if (resume) ask["resume"] = true;   // 끊긴 뒤 이어 보내기: 받는 쪽(짝지은 기기)이 같은 폴더에 이어 담음
         if (info != null) { ask["xid"] = info.Xid; if (info.Title != null) ask["title"] = info.Title; if (info.Note != null) ask["note"] = info.Note; }
         progress?.Invoke(0, total, Net.T("받는 쪽의 수락을 기다리는 중…", "Waiting for them to accept…"));
-        var o = await Call(Req(s, HttpMethod.Post, baseUrl + "/api/ask", peerId, Json(ask)), ct);
+        var o = await Post(s, baseUrl, "/api/ask", peerId, ask, ct);
         string token = (string)o["token"];
         if (info != null)
         {
@@ -97,7 +99,7 @@ public static partial class Client
     static async Task<bool> Counted(SendInfo i, Task<bool> t) { i.Counting = true; try { return await t; } finally { i.Counting = false; } }
 
     public static Task SendText(Settings s, string baseUrl, string peerId, string text, bool clip = false, CancellationToken ct = default) =>
-        Call(Req(s, HttpMethod.Post, baseUrl + "/api/text", peerId, new StringContent(new JsonObject { ["from"] = From(s), ["text"] = text, ["clip"] = clip }.ToJsonString(), Encoding.UTF8, "application/json")), ct);
+        Post(s, baseUrl, "/api/text", peerId, new JsonObject { ["from"] = From(s), ["text"] = text, ["clip"] = clip }, ct);
 
     /// <summary>받는 쪽이 보여 주는 PIN 으로 짝짓기 → 서로 믿는 기기</summary>
     public static async Task<TrustedPeer> Pair(Settings s, string baseUrl, string pin, CancellationToken ct = default)
@@ -105,7 +107,7 @@ public static partial class Client
         var me = From(s); if (s.Port != Settings.DefaultPort) me["port"] = s.Port;   // 받는 포트를 바꿔 쓰는 기기: 상대가 나중에 이쪽을 찾을 수 있게
         var o = await Call(new HttpRequestMessage(HttpMethod.Post, baseUrl + "/api/pair") { Content = new StringContent(new JsonObject { ["from"] = me, ["pin"] = pin.Trim() }.ToJsonString(), Encoding.UTF8, "application/json") }, ct);
         var tp = new TrustedPeer((string)o["id"], (string)o["name"], (string)o["key"], new Uri(baseUrl).Authority);
-        s.Trusted.RemoveAll(x => x.Id == tp.Id); s.Trusted.Add(tp); s.Save();
+        s.Trust(l => l.Where(x => x.Id != tp.Id).Append(tp));
         return tp;
     }
 

@@ -34,6 +34,37 @@ object Proof {
     fun same(a: String?, b: String?) = a != null && b != null && MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
 }
 
+/** 짝 열쇠를 보내지 않고 짝지은 기기임을 보이기 · 보내기 전에 정말 그 기기인지 확인 (PC core/Guard.cs · Client.Meet 과 같음) */
+object Auth {
+    const val HEADER = "x-passover-auth"
+    class NotThem(name: String) : Client.PeerError(L("그 주소의 기기가 짝지은 '$name' 인지 확인되지 않아 보내지 않았습니다. 그쪽에서 짝을 끊었거나 다른 기기입니다. 맞는 기기라면 '받기' 에서 짝을 풀고 다시 짝지으세요.", "Not sent: the device at that address could not be confirmed as the paired '$name'. It unpaired this one, or it is another device. If it is the right one, forget it under 'Receive' and pair again."))
+    private val secret = Store.rnd(32)
+    private fun mac(key: String, t: String) = Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(key.toByteArray(), "HmacSHA256")); hex(doFinal(t.toByteArray())) }
+    private fun chalAt(slot: Long, from: String) = "$slot-" + mac(secret, "$slot|$from").take(32)
+    private fun slot() = System.currentTimeMillis() / 900_000
+    fun chal(from: String) = chalAt(slot(), from)
+    fun sign(key: String, id: String, chal: String) = mac(key, "passover-auth|$chal|$id")
+    fun who(r: Req): Trusted? {
+        val p = r.h[HEADER]?.split(';') ?: return null; if (p.size != 3) return null
+        val s = slot(); if ((0..2).none { Proof.same(p[1], chalAt(s - it, r.remote)) }) return null
+        val t = Store.trusted.toList().firstOrNull { it.id == p[0] } ?: return null
+        return if (Proof.same(p[2], sign(t.key, t.id, p[1]))) t else null
+    }
+    private class Met(val head: Pair<String, String>, val until: Long)
+    private val met = ConcurrentHashMap<String, Met>()
+    /** 짝지은 기기면 그 주소를 확인하고 붙일 머리글을 돌려줌 (1분 동안 기억). 짝이 아니면 null, 확인되지 않으면 NotThem */
+    fun meet(base: String, id: String?, again: Boolean = false): Pair<String, String>? {
+        val t = Store.trusted.toList().firstOrNull { it.id == id } ?: return null; val k = base + "|" + t.id + "|" + t.key
+        if (!again) met[k]?.let { if (System.currentTimeMillis() < it.until) return it.head }
+        met.remove(k); val nonce = Store.rndUrl(18); val o = Client.info(base, 8000, "?who=${Uri.encode(Store.id)}&n=$nonce")
+        val ok = o.optString("id") == t.id && Proof.same(o.strOrNull("proof"), Proof.make(t.key, nonce, t.id))
+        if (!ok && (t.proves || o.optString("id") != t.id || "proof" in Route.canOf(o))) throw NotThem(t.name)
+        if (ok && !t.proves) android.os.Handler(android.os.Looper.getMainLooper()).post { val i = Store.trusted.indexOfFirst { it.id == t.id && it.key == t.key }; if (i >= 0) { Store.trusted[i] = Store.trusted[i].copy(proves = true); Store.save() } }
+        val c = o.strOrNull("chal"); val h = if (ok && c != null) HEADER to t.let { "${Store.id};$c;" + sign(it.key, Store.id, c) } else "X-ShareNow-Key" to t.key
+        met[k] = Met(h, System.currentTimeMillis() + 60_000); return h
+    }
+}
+
 fun canList() = JSONArray(listOfNotNull("note", "part", "proof", if (Store.allowRecall.value) "recall" else null))
 
 /** 파일의 실제 크기 · 바뀐 때 (밀리초). 열 수 없으면 null */

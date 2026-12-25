@@ -31,13 +31,14 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** PC · CLI(core/Settings.cs) 와 같은 값 · 같은 프로토콜 (DESIGN.md) */
-const val VERSION = "1.11.0"
+const val VERSION = "1.11.2"
 const val DEFAULT_PORT = 47290
 const val UDP_PORT = 47291
 const val MCAST = "239.255.72.91"
 const val WEB_URL = "https://kgy9948.github.io/PassOver/app/"
 
-data class Trusted(val id: String, val name: String, val key: String, val addr: String?)
+/** proves: 열쇠로 자기를 증명한 적이 있음 (1.11.0~). 다음부터는 증명 없이는 보내지 않음 */
+data class Trusted(val id: String, val name: String, val key: String, val addr: String?, val proves: Boolean = false)
 
 object Store {
     private lateinit var p: android.content.SharedPreferences
@@ -51,6 +52,9 @@ object Store {
     val rules = mutableStateListOf<SaveRule>()
     val trusted = mutableStateListOf<Trusted>()
     val manual = mutableStateListOf<String>()
+    /** 1.11.2 보안 고침 뒤 짝지은 기기 목록을 한 번 살펴봄 */
+    val pairsLooked = mutableStateOf(true)
+    fun looked() { pairsLooked.value = true; p.edit().putBoolean("pairsLooked", true).apply() }
     /** 다운로드 안의 받은 파일 폴더 이름 */
     var folder = "PassOver"
     fun init(c: Context) {
@@ -64,12 +68,13 @@ object Store {
         setupDone = p.getBoolean("setupDone", false); saveTree = p.getString("saveTree", null)
         allowRecall.value = p.getBoolean("allowRecall", true)
         try { JSONArray(p.getString("rules", "[]")).let { a -> for (i in 0 until a.length()) rules += SaveRule.of(a.getJSONObject(i)) } } catch (_: Exception) {}
-        JSONArray(p.getString("trusted", "[]")).let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { trusted += Trusted(it.getString("id"), it.getString("name"), it.getString("key"), it.optString("addr").ifEmpty { null }) } }
+        JSONArray(p.getString("trusted", "[]")).let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { trusted += Trusted(it.getString("id"), it.getString("name"), it.getString("key"), it.optString("addr").ifEmpty { null }, it.optBoolean("proves")) } }
+        if (p.contains("pairsLooked")) pairsLooked.value = p.getBoolean("pairsLooked", true) else if (trusted.isEmpty()) looked() else pairsLooked.value = false
         JSONArray(p.getString("manual", "[]")).let { a -> for (i in 0 until a.length()) manual += a.getString(i) }
     }
     fun save() {
         p.edit().putString("name", name).putBoolean("autoAccept", autoAccept).putString("theme", theme).putString("gist", gistToken).putBoolean("setupDone", setupDone).putString("saveTree", saveTree).putBoolean("allowRecall", allowRecall.value).putString("rules", JSONArray(rules.map { it.json() }).toString())
-            .putString("trusted", JSONArray(trusted.map { JSONObject().put("id", it.id).put("name", it.name).put("key", it.key).put("addr", it.addr ?: "") }).toString())
+            .putString("trusted", JSONArray(trusted.map { JSONObject().put("id", it.id).put("name", it.name).put("key", it.key).put("addr", it.addr ?: "").put("proves", it.proves) }).toString())
             .putString("manual", JSONArray(manual.toList()).toString()).apply()
     }
     /** 실험실 (Labs): SharedPreferences "lab.이름", 모두 기본 꺼짐 */
@@ -117,7 +122,7 @@ class Res(private val out: OutputStream) {
     var sent = false
     fun head(code: Int, type: String, len: Long, extra: Map<String, String> = emptyMap()) {
         sent = true
-        val sb = StringBuilder("HTTP/1.1 $code ${if (code < 300) "OK" else "Error"}\r\nContent-Type: $type\r\nContent-Length: $len\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, OPTIONS\r\nCache-Control: no-store\r\n")
+        val sb = StringBuilder("HTTP/1.1 $code ${if (code < 300) "OK" else "Error"}\r\nContent-Type: $type\r\nContent-Length: $len\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n")
         extra.forEach { (k, v) -> sb.append("$k: $v\r\n") }
         out.write(sb.append("\r\n").toString().toByteArray(Charsets.UTF_8))
     }
@@ -130,6 +135,19 @@ class Res(private val out: OutputStream) {
     }
 }
 
+/** 브라우저가 보낸 요청이면 이 폰이 내준 페이지에서 온 것만. 다른 사이트의 링크로 여는 것(첫 화면 · 공유 링크)은 됨 */
+fun ownPage(method: String, path: String, h: Map<String, String>): Boolean {
+    if ((h["origin"] != null || h["user-agent"]?.contains("Mozilla", true) == true) && !homeName(h["host"])) return false   // 웹 사이트가 자기 이름을 이 폰의 주소로 바꿔치기한 것
+    h["origin"]?.let { o -> return (o.startsWith("http://") || o.startsWith("https://")) && o.substringAfter("://").equals(h["host"]?.trim(), true) }
+    val s = h["sec-fetch-site"]; return s == null || s == "same-origin" || s == "none" || method == "GET" && (path == "/" || path == "/index.html" || path.startsWith("/s/"))
+}
+/** 이 기기를 부르는 말로 볼 수 있는지: IP 주소 · localhost · 집 안에서만 통하는 이름 · Tailscale 이름 */
+fun homeName(host: String?): Boolean {
+    val t = host?.trim()?.lowercase() ?: return false; if (t.isEmpty() || t.any { it == '@' || it == '/' || it.isWhitespace() }) return false
+    if (t.startsWith("[")) return t.contains(']') && t.substring(1, t.indexOf(']')).all { it in "0123456789abcdef:.%" }
+    val h = t.substringBeforeLast(':', t).trimEnd('.')
+    return Regex("\\d{1,3}(\\.\\d{1,3}){3}").matches(h) || !h.contains('.') || listOf(".local", ".lan", ".home", ".internal", ".home.arpa", ".localhost", ".ts.net").any { h.endsWith(it) }
+}
 class MiniHttp(private val handler: suspend (Req, Res) -> Unit) {
     private var ss: ServerSocket? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -163,7 +181,8 @@ class MiniHttp(private val handler: suspend (Req, Res) -> Unit) {
                 override fun read(b: ByteArray, off: Int, n: Int): Int { if (left <= 0) return -1; val r = ins.read(b, off, minOf(n.toLong(), left).toInt()); if (r > 0) left -= r; return r }
             }
             val res = Res(out)
-            if (parts[0] == "OPTIONS") { res.bytes(204, "text/plain", ByteArray(0)); return@use }
+            // 다른 사이트의 웹 페이지가 브라우저를 시켜 보낸 요청은 받지 않음 (PC core/Guard.cs 와 같음)
+            if (parts[0] == "OPTIONS" || !ownPage(parts[0], path, h)) { res.json(JSONObject().put("ok", false).put("error", L("다른 웹 사이트에서 온 요청은 받지 않습니다", "Requests from other web sites are refused")), 403); return@use }
             try { handler(Req(parts[0], path, q, h, body, len, (c.inetAddress as? InetAddress)?.hostAddress ?: ""), res) }
             catch (e: Exception) { if (!res.sent) res.json(JSONObject().put("ok", false).put("error", e.message ?: "error"), 500) }
             out.flush()
@@ -232,7 +251,9 @@ object Node {
     }
 
     private fun trustedFrom(r: Req, id: String?): Trusted? {
-        val key = r.h["x-sharenow-key"] ?: return null; if (id.isNullOrEmpty()) return null
+        if (id.isNullOrEmpty()) return null
+        if (r.h[Auth.HEADER] != null) return Auth.who(r)?.takeIf { it.id == id }
+        val key = r.h["x-sharenow-key"] ?: return null
         val t = Store.trusted.firstOrNull { it.id == id } ?: return null
         return if (MessageDigest.isEqual(t.key.toByteArray(), key.toByteArray())) t else null
     }
@@ -240,10 +261,13 @@ object Node {
 
     private suspend fun handle(r: Req, w: Res) {
         val p = r.path
+        if (r.method == "POST" && p.startsWith("/api/") && r.h["content-type"]?.substringBefore(';')?.trim()?.equals("application/json", true) != true) return w.json(JSONObject().put("ok", false).put("error", "application/json"), 415)
+        // 표가 있는데 맞지 않음 (받기를 다시 켬 · 짝이 끊김): 다시 확인하게 함
+        if (r.h[Auth.HEADER] != null && Auth.who(r) == null) return w.json(JSONObject().put("ok", false).put("stale", true).put("error", L("짝지은 기기인지 다시 확인해야 합니다", "Pairing has to be checked again")), 401)
         if (r.method == "GET" && (p == "/" || p == "/index.html")) return w.html(asset("node.html").replace("{{NAME}}", Store.name.replace("<", "&lt;")))
         if (r.method == "GET" && p == "/api/info") return w.json(JSONObject().put("app", "ShareNow").put("id", Store.id).put("name", Store.name).put("os", "android").put("ver", VERSION).put("port", port).put("addrs", myAddrs(port)).put("can", canList()).apply {
             val n = r.q["n"]; val who = Store.trusted.toList().firstOrNull { it.id == r.q["who"] }
-            if (n != null && n.length in 16..64 && who != null) put("proof", Proof.make(who.key, n, Store.id)) })
+            if (n != null && n.length in 16..64 && who != null) put("proof", Proof.make(who.key, n, Store.id)).put("chal", Auth.chal(r.remote)) })
         if (r.method == "GET" && p.startsWith("/s/")) {
             val seg = p.removePrefix("/s/").split('/'); val sh = shares[seg[0]]
             if (sh == null || System.currentTimeMillis() > sh.expires) return w.json(JSONObject().put("ok", false).put("error", "링크가 끝났습니다"), 404)
@@ -411,7 +435,10 @@ object Node {
             udp = MulticastSocket(null).apply { reuseAddress = true; broadcast = true; bind(InetSocketAddress(UDP_PORT)); try { joinGroup(InetAddress.getByName(MCAST)) } catch (_: Exception) {} }
         } catch (e: Exception) { udp = null }
         disc = scope.launch {
-            launch { while (isActive) { announce(); probeManual(); delay(30_000) } }
+            launch { while (isActive) { announce(); probeManual()
+                // 업데이트한 뒤 처음 만나는 짝: 열쇠로 확인할 줄 아는 기기인지 미리 알아 둠
+                peers.toList().forEach { pe -> if (Store.trusted.any { it.id == pe.id && !it.proves }) try { Auth.meet(pe.base, pe.id) } catch (_: Exception) {} }
+                delay(30_000) } }
             launch { withContext(Dispatchers.Main) { Waits.load(ctx) }; while (isActive) { delay(20_000); Waits.tick(ctx) } }
             launch { while (isActive) { delay(10_000); withContext(Dispatchers.Main) { peers.removeAll { (!it.manual || Store.trusted.any { t -> t.id == it.id }) && System.currentTimeMillis() - it.seen > 95_000 } } } }
             val s = udp ?: return@launch; val buf = ByteArray(2048)
@@ -469,12 +496,16 @@ object Client {
         val c = http.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
         c.newCall(Request.Builder().url("$base/api/info$query").build()).execute().use { val o = JSONObject(it.body!!.string()); if (o.optString("app") !in listOf("ShareNow", "PassOver")) throw IOException("PassOver 가 아닙니다"); return o }
     }
-    private fun keyFor(id: String?) = Store.trusted.firstOrNull { it.id == id }?.key
     private fun from() = JSONObject().put("id", Store.id).put("name", Store.name).put("os", "android")
     private fun post(base: String, path: String, o: JSONObject, peerId: String?, timeoutS: Long = 120, s: Sender = Sender()): JSONObject {
-        val rb = Request.Builder().url(base + path).post(o.toString().toRequestBody(JSON)); keyFor(peerId)?.let { rb.header("X-ShareNow-Key", it) }
+        for (again in listOf(false, true)) {
+        val head = Auth.meet(base, peerId, again)
+        val rb = Request.Builder().url(base + path).post(o.toString().toRequestBody(JSON)); head?.let { rb.header(it.first, it.second) }
         exec(s, http.newBuilder().readTimeout(timeoutS, TimeUnit.SECONDS).build(), rb.build()).use { val t = it.body!!.string(); val r = try { JSONObject(t) } catch (e: Exception) { JSONObject().put("ok", false).put("error", "HTTP ${it.code}") }
+            if (it.code == 401 && r.optBoolean("stale") && !again) return@use   // 상대가 그사이 다시 켜짐: 한 번 더 확인하고
             if (!it.isSuccessful || !r.optBoolean("ok", true)) throw PeerError(r.optString("error").ifEmpty { "HTTP ${it.code}" }); return r }
+        }
+        throw PeerError("HTTP 401")
     }
     fun sendText(base: String, peerId: String?, text: String, clip: Boolean = false, s: Sender = Sender()) { post(base, "/api/text", JSONObject().put("from", from()).put("text", text).put("clip", clip), peerId, 15, s) }
     fun pair(base: String, pin: String): Trusted {
@@ -487,7 +518,7 @@ object Client {
     /** 취소함: 받는 쪽에 남은 조각을 치우게 함 */
     fun drop(base: String, peerId: String, xid: String) { try { post(base, "/api/drop", JSONObject().put("from", from()).put("xid", xid), peerId, 5) } catch (_: Exception) {} }
     /** 받는 쪽이 답한 오류 (거절 · 공간 부족 등) — 다시 보내도 소용없음 */
-    class PeerError(m: String) : IOException(m)
+    open class PeerError(m: String) : IOException(m)
 
     /** items 의 name 에 "폴더/하위/파일" 이 있으면 받는 쪽이 같은 구조로 저장. cancel() 로 멈춤. 실험실 '속도 제한'이면 초당 5 MB
      *  실험실 '끊기면 다시 보내기': 연결 오류면 3번까지, 다 간 파일은 빼고 이어서. status(글) 로 다시 시도 중임을 알림 */
@@ -549,7 +580,7 @@ object Client {
                             if (System.currentTimeMillis() - last > 200) { last = System.currentTimeMillis(); progress(done, total) } } }
                 }
             }
-            val rb = Request.Builder().url("$base/api/upload?t=$token&i=$i" + (if (n > 1) "&n=$n" else "") + (if (skip > 0) "&o=$skip" else "")).put(body); keyFor(peerId)?.let { k -> rb.header("X-ShareNow-Key", k) }
+            val rb = Request.Builder().url("$base/api/upload?t=$token&i=$i" + (if (n > 1) "&n=$n" else "") + (if (skip > 0) "&o=$skip" else "")).put(body)
             exec(s, net, rb.build()).use { res -> if (!res.isSuccessful) throw PeerError(try { JSONObject(res.body!!.string()).optString("error") } catch (e: Exception) { "HTTP ${res.code}" }) }
             for (k in 0 until n) onFileDone(i + k)
             i += n

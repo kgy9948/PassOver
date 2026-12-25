@@ -25,14 +25,14 @@ public static partial class Client
     /// <summary>아직 열지 않은 파일을 거둠. take=false 면 몇 개나 거둘 수 있는지 묻기만</summary>
     public static async Task<RecallResult> Recall(Settings s, string url, string peerId, string xid, string token, bool take, CancellationToken ct = default)
     {
-        var o = await Call(Req(s, HttpMethod.Post, url + "/api/recall", peerId, Json(new JsonObject { ["from"] = From(s), ["xid"] = xid, ["t"] = token, ["take"] = take })), ct);
+        var o = await Post(s, url, "/api/recall", peerId, new JsonObject { ["from"] = From(s), ["xid"] = xid, ["t"] = token, ["take"] = take }, ct);
         return new((int?)o["taken"] ?? 0, (int?)o["opened"] ?? 0, (int?)o["changed"] ?? 0, (int?)o["gone"] ?? 0, (bool?)o["off"] == true, (bool?)o["late"] == true);
     }
 
     /// <summary>취소함: 받는 쪽에 남은 조각을 치우게 함 (안 되면 사흘 뒤 스스로 치움)</summary>
     public static async Task Drop(Settings s, string url, string peerId, string xid)
     {
-        try { using var t = new CancellationTokenSource(4000); await Call(Req(s, HttpMethod.Post, url + "/api/drop", peerId, Json(new JsonObject { ["from"] = From(s), ["xid"] = xid })), t.Token); } catch { }
+        try { using var t = new CancellationTokenSource(4000); await Post(s, url, "/api/drop", peerId, new JsonObject { ["from"] = From(s), ["xid"] = xid }, t.Token); } catch { }
     }
 
     /// <summary>짝지은 기기인지 확인하며 묻기. proven: 짝지을 때 나눈 열쇠를 정말 가지고 있음 (옛 버전은 늘 false)</summary>
@@ -43,6 +43,38 @@ public static partial class Client
         var t = s.Trusted.FirstOrDefault(x => x.Id == peerId);
         return (o, t != null && (string)o["id"] == peerId && Proof.Same((string)o["proof"], Proof.Make(t.Key, nonce, peerId)));
     }
+    // ── 보내기 전에: 그 주소에 있는 것이 정말 짝지은 기기인지 ──
+    //  기기 아이디는 누구나 볼 수 있어, 아이디만 베낀 기기에 짝 열쇠와 클립보드를 넘겨줄 수 있었음
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string header, string value, DateTime until)> Met = new();
+    static string MetKey(string url, TrustedPeer t) => new Uri(url).Authority + "|" + t.Id + "|" + t.Key;
+    sealed class Stale : Exception { public Stale(string m) : base(m) { } }
+    /// <summary>짝지은 기기의 아이디를 쓰지만 열쇠로 확인되지 않음</summary>
+    public sealed class NotThem : Exception
+    { public NotThem(string name) : base(Net.T($"그 주소의 기기가 짝지은 '{name}' 인지 확인되지 않아 보내지 않았습니다. 그쪽에서 짝을 끊었거나 다른 기기입니다. 맞는 기기라면 '받기 · 기기' 에서 짝을 끊고 다시 짝지으세요.", $"Not sent: the device at that address could not be confirmed as the paired '{name}'. It unpaired this one, or it is another device. If it is the right one, unpair it under 'Receive · Devices' and pair again.")) { } }
+
+    /// <summary>
+    /// 짝지은 기기와 말하기 전에 부름 (1분 동안 기억). 1.11.2 이상: 열쇠를 보내지 않고 서명으로 · 1.11.0~1: 열쇠로 확인된 뒤에만 열쇠를 보냄.
+    /// 확인할 줄 모르는 옛 버전(1.10 까지)은 예전처럼 하되, 한 번이라도 확인된 적 있는 기기면(Proves) 옛 버전인 척해도 보내지 않음
+    /// </summary>
+    public static async Task Meet(Settings s, string url, string peerId, CancellationToken ct = default, bool again = false)
+    {
+        var t = s.Trusted.FirstOrDefault(x => x.Id == peerId); if (t == null) return;
+        string k = MetKey(url, t); if (!again && Met.TryGetValue(k, out var g) && DateTime.UtcNow < g.until) return;
+        Met.TryRemove(k, out _); JsonObject info; bool proven;
+        try { (info, proven) = await Check(s, url, peerId, TimeSpan.FromSeconds(8)).WaitAsync(ct); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TimeoutException(Net.T("상대 기기가 답하지 않습니다", "The other device does not answer")); }
+        if (!proven && (t.Proves || (string)info["id"] != peerId || CanDo(info, "proof"))) throw new NotThem(t.Name);
+        if (proven && !t.Proves) s.Trust(l => l.Select(x => x.Id == t.Id && x.Key == t.Key ? x with { Proves = true } : x));
+        Met[k] = proven && (string)info["chal"] is { Length: > 10 } c ? (Guard.AuthHeader, Guard.Ticket(t.Key, s.Id, c), DateTime.UtcNow.AddMinutes(1)) : ("X-ShareNow-Key", t.Key, DateTime.UtcNow.AddMinutes(1));
+    }
+    /// <summary>상대를 확인하고 JSON 을 보냄. 상대가 그사이 다시 켜졌으면 한 번 더 확인</summary>
+    internal static async Task<JsonObject> Post(Settings s, string url, string path, string peerId, JsonObject o, CancellationToken ct)
+    {
+        await Meet(s, url, peerId, ct);
+        try { return await Call(Req(s, HttpMethod.Post, url + path, peerId, Json(o)), ct); }
+        catch (Stale) { await Meet(s, url, peerId, ct, true); return await Call(Req(s, HttpMethod.Post, url + path, peerId, Json(o)), ct); }
+    }
+
     public static bool CanDo(JsonObject info, string what) => (info?["can"] as JsonArray)?.Any(x => (string)x == what) == true;
 
     /// <summary>

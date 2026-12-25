@@ -1,5 +1,21 @@
 # 변경 기록 · Changelog
 
+## 1.11.2 (2026-12-26) — 중요한 보안 고침 · Important security fix
+- **꼭 업데이트하세요.** PassOver 를 켜 둔 PC 에서 나쁜 웹 페이지를 열면, 그 페이지가 허락 없이 이 PC 와 짝을 맺을 수 있던 문제를 고쳤습니다 (Windows · 명령줄). 이제 다른 웹 사이트에서 온 요청은 모두 거절합니다 (Android 도).
+- **짝지은 기기를 한 번 확인해 주세요.** 업데이트한 뒤 짝지은 기기 목록을 한 번 보여 줍니다. 모르는 기기가 있으면 짝을 끊으세요. 지금 쓰는 짝은 그대로 이어집니다.
+- **짝지은 기기인지 확인한 뒤에만 보냅니다.** 같은 망의 다른 기기가 짝지은 기기인 척하면 글 · 파일 · 함께 쓰는 클립보드가 그 기기로 갈 수 있었습니다. 이제 열쇠로 확인되지 않으면 보내지 않고 알려 줍니다. 1.11.2 끼리는 짝 열쇠 자체를 보내지 않습니다.
+- 1.10 까지의 옛 버전은 이 확인을 할 줄 모릅니다. 지금처럼 주고받을 수는 있지만 안전하지 않으니, 짝지은 기기를 모두 업데이트하세요.
+- 명령줄에서 짝을 끊거나 설정을 바꾸면 켜져 있는 PassOver 에 바로 알려집니다. 전에는 알리기 전에 끝날 수 있었습니다.
+- Android: 다른 앱이 공유 메뉴를 통해 PassOver 자신의 파일을 보내게 할 수 없습니다.
+
+---
+- **Please update.** On a PC with PassOver running, a malicious web page opened in the browser could pair itself with that PC without permission (Windows, command line). Requests from other web sites are now refused, on Android too.
+- **Please look through your paired devices once.** After the update PassOver shows the list once. Unpair any device you don't recognise. Your existing pairings keep working.
+- **Paired devices are confirmed before anything is sent.** Another device on the same network could pose as a paired one and receive text, files and the shared clipboard. If a device can't be confirmed by its key, nothing is sent and you are told. Between devices with 1.11.2 the pairing key itself is never sent.
+- Versions up to 1.10 can't be confirmed this way. They keep working as before, but not safely, so please update every paired device.
+- Unpairing or changing a setting from the command line now reaches a running PassOver right away. Before, the command could end too early.
+- Android: other apps can no longer make PassOver send its own files through the share menu.
+
 ## 1.11.1 (2026-12-25) — 업데이트 고침 · Update fix
 - 앱 안에서 업데이트하면 지금 쓰는 PassOver 가 그 자리에서 바뀝니다. 모든 사용자용으로 폴더를 직접 골라 설치했을 때 사용자 폴더에 하나 더 깔리고 쓰던 것은 옛 버전으로 남던 문제를 고쳤습니다 (Windows).
 

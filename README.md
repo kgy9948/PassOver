@@ -24,7 +24,8 @@
 - 폴더 짝 (PC · 명령줄): 두 PC 의 폴더를 똑같이, 미리 보고 맞춤 · 지운 것은 보관함에 · Folder pairs (PC, command line): keep a folder the same on two PCs, preview first, removed files stay in a bin
 - Android 빠른 설정 타일로 받기 켜기 · 끄기 · Android Quick Settings tile to turn receiving on or off
 - 실험실 (Labs): 시험 중인 기능, 기본 꺼짐 · experimental features, off by default
-- 모르는 기기는 먼저 묻고, PIN 으로 짝지은 기기만 바로 받기 · Unknown devices must be accepted; only PIN-paired devices skip the question
+- 모르는 기기는 먼저 묻고, PIN 으로 짝지은 기기만 바로 받기 · 짝지은 기기는 열쇠로 확인한 뒤에만 보냄 · Unknown devices must be accepted; only PIN-paired devices skip the question, and they are confirmed by their key before anything is sent
+- 같은 망에서 주고받는 내용은 암호화하지 않습니다. 믿을 수 없는 Wi-Fi 에서는 Tailscale 같은 VPN 을 쓰세요 · What travels over the local network is not encrypted; on a network you don't trust, use a VPN such as Tailscale
 
 ## 받기 · Download
 [Releases](https://github.com/kgy9948/PassOver/releases/latest)

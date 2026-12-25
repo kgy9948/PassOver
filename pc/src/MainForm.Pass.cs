@@ -26,6 +26,24 @@ public sealed partial class MainForm
         ShowBundle(false); return (t, n);
     }
 
+    // ───────────── 보안 업데이트 뒤 한 번: 짝지은 기기 살펴보기 ─────────────
+    void BuildLook(FlowLayoutPanel page)
+    {
+        if (S.PairsLooked || S.Trusted.Count == 0) return;
+        var c = Card(page, L("짝지은 기기를 확인해 주세요", "Please look through your paired devices"), L("이번 업데이트는 중요한 보안 문제를 고쳤습니다. 아래 기기는 묻지 않고 이 PC 로 보낼 수 있습니다. 모르는 기기가 있으면 짝을 끊으세요.", "This update fixes an important security problem. The devices below can send to this PC without asking. Unpair any you don't recognise."));
+        var list = c.Add(List());
+        foreach (var t in S.Trusted.OrderByDescending(Settings.PairedFromHere))
+        {
+            bool here = Settings.PairedFromHere(t); Entry e = null;
+            var l = new Label { AutoSize = true, MaximumSize = new Size(480, 0), Margin = new Padding(0, 6, 10, 4), ForeColor = here ? P.Danger : P.Text, UseMnemonic = false,
+                Text = t.Name + (here ? "\n" + L("이 PC 안에서 짝지은 것입니다. 직접 하지 않았다면 끊으세요.", "Paired from inside this PC. Unpair it unless you did that yourself.") : string.IsNullOrEmpty(t.Addr) ? "" : "\n" + L("짝지을 때 주소 ", "Address when paired ") + t.Addr) };
+            e = new Entry(l, new Control[] { Btn(L("짝 끊기", "Unpair"), (_, _) => { S.Trust(x => x.Where(y => y.Id != t.Id)); _app.SyncSendToDevices(); e.Visible = false; if (S.Trusted.Count == 0) Seen(); MarkDirty(); }, glyph: Ui.GDelete) });
+            list.Controls.Add(e);
+        }
+        c.Add(new Row(Btn(L("확인했습니다", "I've checked them"), (_, _) => Seen(), FlatButton.Kind.Primary, Ui.GCheck)));
+        void Seen() { S.PairsLooked = true; S.Save(); c.Visible = false; MarkDirty(); }
+    }
+
     // ───────────── 켜지면 보내기 ─────────────
     Card _waitCard; FlowLayoutPanel _waits; string _waitSig;
     void BuildWait(FlowLayoutPanel page)
