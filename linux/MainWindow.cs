@@ -14,7 +14,7 @@ namespace ShareNow.Linux;
 
 sealed class MainWindow : KitWindow
 {
-    static string W(string ko, string en) => Net.T(ko, en);
+    static string W(string ko, string en) => I18n.Keep(Net.T(ko, en));
     readonly Hub H; Settings S => H.S; Node N => H.Node; ClipWatch _clip;
     // 올려 둔 것 · 쓰던 글 (페이지를 새로 그려도 남음)
     readonly FolderList _staged = new(); readonly HashSet<string> _have = new(); long _bytes; int _reading; string _text = "", _title = "", _note = "", _pairAt = "", _pairPin = "", _addr = "", _share = ""; bool _bundle, _inFolder = true;

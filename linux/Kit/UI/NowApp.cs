@@ -73,6 +73,8 @@ namespace NowKit
             string k = Pick("Pretendard Variable", "Pretendard", "Noto Sans CJK KR", "Noto Sans KR", "Source Han Sans KR", "Spoqa Han Sans Neo", "NanumBarunGothic", "NanumGothic", "Nanum Gothic", "Malgun Gothic", "UnDotum", "Baekmuk Dotum"), e = Pick("Inter", "Ubuntu", "Cantarell", "Noto Sans", "Open Sans", "DejaVu Sans", "Liberation Sans", "Segoe UI");
             Serif = F(Pick("Noto Serif CJK KR", "Noto Serif KR", "Source Han Serif KR", "Nanum Myeongjo", "NanumMyeongjo", "UnBatang", "Baekmuk Batang", "Batang")); NoKoreanFont = k == null && SkiaSharp.SKFontManager.Default.MatchCharacter('가') == null; string f = k ?? e ?? have.FirstOrDefault() ?? "sans-serif"; Font = F(f); return new FontManagerOptions { DefaultFamilyName = f, FontFallbacks = new[] { k, e }.Where(x => x != null && x != f).Select(x => new FontFallback { FontFamily = F(x) }).ToArray() };
         }
+        /// <summary>마지막으로 다시 실행된 때 데스크톱이 준 표 (다른 창을 앞으로 가져올 때 X11Help.Front 에)</summary>
+        public static string LastStart { get; private set; }
         public static bool NoKoreanFont { get; private set; }
 
         public static void ShowMain() { if (Main == null) return; Main.Show(); if (Main.WindowState == WindowState.Minimized) Main.WindowState = WindowState.Normal; Main.Activate(); }
@@ -92,7 +94,7 @@ namespace NowKit
                 try
                 {
                     if (Gate != null && !await Gate()) { d.Shutdown(); return; } Main = _make(); d.MainWindow = Main; Main.Closed += (s, e) => { Tray.Hide(); d.Shutdown(); }; bool tray = (Main as KitWindow)?.HideOnClose == true && (Minimized ? await Tray.Wait() : Tray.Available); if (Minimized && !tray) { Main.WindowState = WindowState.Minimized; X11Help.Iconic(Main); } if (!(Minimized && tray)) Main.Show();
-                    if (Single) SingleInstance.Listen((cwd, a, start) => Dispatcher.UIThread.Post(() => { ShowMain(); X11Help.Front(Main, start); (Main as KitWindow)?.OnSecondInstance(cwd, a); })); X11Help.Done(SingleInstance.StartId); _ = Task.Run(Updater.Sweep); if (Kit.Meta.OldNames.Length > 0) _ = Task.Run(TakeOver.Entries); if (NoKoreanFont && Main is KitWindow k && !I18n.En) k.Banner("No Korean font found. Install fonts-noto-cjk (or noto-fonts-cjk) and restart.");
+                    if (Single) SingleInstance.Listen((cwd, a, start) => Dispatcher.UIThread.Post(() => { LastStart = start; if ((Main as KitWindow)?.FrontFor(a) != false) { ShowMain(); X11Help.Front(Main, start); } (Main as KitWindow)?.OnSecondInstance(cwd, a); })); X11Help.Done(SingleInstance.StartId); _ = Task.Run(Updater.Sweep); if (Kit.Meta.OldNames.Length > 0) _ = Task.Run(TakeOver.Entries); if (NoKoreanFont && Main is KitWindow k && !I18n.En) k.Banner("No Korean font found. Install fonts-noto-cjk (or noto-fonts-cjk) and restart.");
                 }
                 catch (Exception ex) { Kit.Log("창 만들기 실패: " + ex); Console.Error.WriteLine(ex.GetBaseException().Message); d.Shutdown(1); }
             });

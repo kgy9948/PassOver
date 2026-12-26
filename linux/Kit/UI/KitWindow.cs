@@ -30,6 +30,8 @@ namespace NowKit.UI
         /// <summary>지금 업데이트하면 안 되는 이유 (전송 중 등). 괜찮으면 null</summary>
         public virtual string UpdateBlock => null;
         /// <summary>앱을 또 켰을 때 넘어온 인자 (파일 열기 등). 기본은 창을 앞으로</summary>
+        /// <summary>두 번째 실행의 인자를 보고 이 창을 앞으로 가져올지 (작은 창만 띄우는 단축키 명령이면 false)</summary>
+        public virtual bool FrontFor(string[] args) => true;
         public virtual void OnSecondInstance(string cwd, string[] args) { }
         /// <summary>닫기를 눌러도 알림 영역에 남게 하려면 true (Tray 가 있을 때만)</summary>
         public virtual bool HideOnClose => false;

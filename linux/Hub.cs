@@ -37,6 +37,7 @@ public sealed class Hub
         Node.Recalled += (g, n) => { History.Update(g.Xid, false, h => { h.State = Net.T($"보낸 쪽이 {n}개를 거두어 감", $"Sender took back {n}"); h.Paths.RemoveAll(p => !File.Exists(p)); }); Notice(Net.T($"{g.FromName} 가 보낸 것을 거두어 갔습니다", $"{g.FromName} took files back"), Net.T($"아직 열지 않은 파일 {n}개가 저장 폴더에서 빠졌습니다", $"{n} unopened file(s) were removed from the save folder")); Tell(); };
         Node.Pairs.Asked += p => { Notice(Net.T($"{p.PeerName} 가 폴더 짝을 청했습니다", $"{p.PeerName} wants to pair a folder"), Net.T($"'{p.Name}' · 받기 · 기기에서 이 컴퓨터의 폴더를 고르세요", $"'{p.Name}' · choose this computer's folder under Receive · Devices")); Tell(); };
         Node.Pairs.Synced += (p, n) => { Notice(Net.T("폴더 짝을 맞췄습니다 · ", "Folder pair matched · ") + p.Name, Net.T($"{p.PeerName} 에서 {n}개를 맞췄습니다", $"{n} changes made from {p.PeerName}")); Tell(); }; Node.Pairs.Changed += Tell;
+        _ = Task.Run(() => History.Items);   // 옛 기록에 남은 클립보드 글을 바로 지움
         foreach (var h in Running.TakeLeft()) { h.State = Net.T("보내는 중에 PassOver 가 꺼져 멈췄습니다", "Stopped, because PassOver was closed while sending"); h.CanGoOn &= S.Trusted.Any(t => t.Id == h.PeerId); History.Add(h); }
     }
 
@@ -58,7 +59,7 @@ public sealed class Hub
     }
     public void Stop() { _tick?.Dispose(); Awake(false); Node.Dispose(); }
 
-    static void Notice(string title, string text) => _ = Task.Run(() => Notify.Send(title, text));
+    static void Notice(string title, string text) => _ = Task.Run(() => Notify.Send(I18n.Keep(title), I18n.Keep(text)));
     void NoticeAway(string title, string text) { if (!Watching()) Notice(title, text); }
 
     // ── 받은 것 ──

@@ -21,6 +21,8 @@ public static class JsonFile
             try { if (!File.Exists(path + ".bak")) return null; var n = JsonNode.Parse(File.ReadAllText(path + ".bak")); File.Copy(path + ".bak", path, true); return n; } catch { return null; }
         }
     }
+    /// <summary>지운 내용이 예비 사본에 남지 않게 (기록 지우기)</summary>
+    public static void DropCopies(string path) { lock (Gate) foreach (var x in new[] { ".bak", ".broken" }) try { File.Delete(path + x); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
     public static void Write(string path, JsonNode n, bool wide = false) => WriteText(path, wide ? n.ToJsonString(Wide) : n.ToJsonString());
     public static void WriteText(string path, string text)
     {

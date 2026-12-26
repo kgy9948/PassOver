@@ -12,7 +12,7 @@
     <RootNamespace>PassOver.App</RootNamespace>
     <Product>PassOver</Product>
     <AssemblyTitle>PassOver</AssemblyTitle>
-    <Version>1.11.3</Version>
+    <Version>1.11.4</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <!-- 화면이 픽셀 크기로 그려져 있음: 배율은 Windows 에 맡김 (글은 또렷하게 다시 그려 줌). PerMonitorV2 면 배율이 다른 모니터에서 글자만 커져 버튼 · 아이콘과 겹침 -->
     <ApplicationHighDpiMode>DpiUnawareGdiScaled</ApplicationHighDpiMode>

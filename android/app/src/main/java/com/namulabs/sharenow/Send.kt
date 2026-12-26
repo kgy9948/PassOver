@@ -49,7 +49,11 @@ object History {
         val got = synchronized(this) {
             if (loaded) return
             loaded = true
-            try { JSONArray(file(c).readText()).let { a -> (0 until a.length()).map { Hist.of(a.getJSONObject(it)) } } } catch (_: Exception) { emptyList() }
+            try { JSONArray(file(c).readText()).let { a -> (0 until a.length()).map { Hist.of(a.getJSONObject(it)) } }.let { l ->
+                // 1.11.2 까지는 함께 쓰는 클립보드의 글을 내용째 남겼음 (그때만 쓰던 상태 글이라 확실히 가려짐): 내용만 지움
+                val old = l.map { h -> if (!h.out && (h.state == "클립보드" || h.state == "Clipboard") && h.title.startsWith("✉ ")) Hist(at = h.at, out = false, peer = h.peer, peerId = h.peerId, title = h.text?.let { L("클립보드 글 ${it.length}자", "Clipboard text, ${it.length} characters") } ?: L("클립보드 글", "Clipboard text"), ok = true, state = L("클립보드에 넣음", "Copied to the clipboard")) else h }
+                if (old.indices.any { old[it] !== l[it] }) Ledger.write(file(c), JSONArray(old.map { it.json() }).toString()); old
+            } } catch (_: Exception) { emptyList() }
         }
         android.os.Handler(android.os.Looper.getMainLooper()).post { items.addAll(got) }
     }

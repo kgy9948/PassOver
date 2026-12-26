@@ -31,7 +31,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** PC · CLI(core/Settings.cs) 와 같은 값 · 같은 프로토콜 (DESIGN.md) */
-const val VERSION = "1.11.3"
+const val VERSION = "1.11.4"
 const val DEFAULT_PORT = 47290
 /** 한 번에 주고받을 수 있는 파일 수 · 1.11.2 까지의 받는 쪽이 받는 수 */
 const val MAX_FILES = 50_000
@@ -356,7 +356,7 @@ object Node {
         inc.baseDir = if (Store.lab("lab.senderFolders")) "/" + safeName(inc.fromName) else ""
         inc.dirs = o.optJSONArray("dirs")?.let { a -> (0 until minOf(a.length(), MAX_FILES)).map { safeRelDir(a.optString(it) + "/x") }.filter { it.isNotEmpty() } } ?: emptyList()
         if (tp != null && inc.xid != null) stopOld(inc)   // 이쪽은 아직 끊긴 줄 모르고 옛 연결로 받는 중일 수 있음
-        if (tp == null && incoming.toList().count { it.state.value == XState.Asking } >= 5) return w.json(JSONObject().put("ok", false).put("error", L("받는 쪽에 답을 기다리는 묶음이 너무 많습니다", "Too many requests are waiting for an answer over there")), 429)
+        if (tp == null && !Store.autoAccept && incoming.toList().count { it.state.value == XState.Asking } >= 5) return w.json(JSONObject().put("ok", false).put("error", L("받는 쪽에 답을 기다리는 묶음이 너무 많습니다", "Too many requests are waiting for an answer over there")), 429)
         withContext(Dispatchers.Main) { incoming.add(0, inc); while (incoming.size > 60 && incoming.last().state.value > XState.Receiving) incoming.removeAt(incoming.size - 1) }
         val ok = if (tp != null || Store.autoAccept) true else {
             withContext(Dispatchers.Main) { inc.asks.value = true; onAsk?.invoke(inc) }

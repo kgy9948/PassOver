@@ -1,5 +1,21 @@
 # 변경 기록 · Changelog
 
+## 1.11.4 (2026-12-27) — 클립보드 내용이 기록에 남던 것 · Clipboard text in the history
+- **함께 쓰는 클립보드의 글이 기록에 남던 것을 고쳤습니다.** 보내는 쪽만 '클립보드 함께 쓰기' 를 켜 두었으면, 받은 쪽의 기록 · 알림 · 데몬 기록에 복사한 글이 내용째 남았습니다 (Windows · 명령줄 · 리눅스). 이제 글자 수만 남습니다.
+- **옛 기록을 정리합니다.** 1.11.2 까지 클립보드 글로 적힌 기록은 업데이트한 뒤 처음 켤 때 내용을 지웁니다 (Windows · Android). 받는 쪽이 클립보드를 꺼 두어 보통 '받은 글' 로 적힌 것은 직접 보낸 글과 가려낼 수 없어 그대로 둡니다. 걱정되면 기록 아래의 **기록 지우기**를 누르세요. 리눅스 데몬의 옛 기록은 systemd 저널에 있습니다 (`journalctl --user -u passover`).
+- **'기록 지우기' 가 예비 사본까지 지웁니다.** 지운 기록이 `history.json.bak` 에 한 번 더 남아 있었습니다 (Windows · 리눅스).
+- '모든 기기에서 묻지 않고 받기' 를 켰는데도 짝짓지 않은 기기에서 여섯 묶음 넘게 한꺼번에 오면 거절하던 것을 고쳤습니다.
+- 명령줄: Windows 에서 명령마다 몇 초씩 기다리던 것을 줄였습니다.
+- 리눅스: 영어 화면의 알림에서 한글 파일 · 기기 이름의 낱말이 영어로 바뀌던 것을 고쳤습니다. 글 칸에 커서가 있는 동안 쉬지 않고 배터리를 쓰던 것도 고쳤습니다.
+
+---
+- **Text from a shared clipboard no longer ends up in the history.** If only the sending device had 'Share the clipboard' on, the receiver kept the copied text in its history, notifications and daemon log (Windows, command line, Linux). Now only the number of characters is kept.
+- **Old entries are cleaned.** Entries that 1.11.2 and older marked as clipboard text lose their contents the first time you open the new version (Windows, Android). Text that arrived while sharing was off on the receiver was saved like any other received text and can't be told apart, so it stays. If that worries you, press **Clear history** below the list. Old output of the Linux daemon is in the systemd journal (`journalctl --user -u passover`).
+- **'Clear history' also deletes the spare copy.** The cleared entries were still in `history.json.bak` (Windows, Linux).
+- With 'Accept from everyone' on, more than five transfers at once from unpaired devices are no longer refused.
+- Command line: commands on Windows no longer wait a few seconds each time.
+- Linux: words inside Korean file and device names are no longer translated in notifications on the English screen. The app no longer keeps using battery while the cursor is in a text box.
+
 ## 1.11.3 (2026-12-26) — 온전히 도착했는지 확인 · Checked on arrival
 - **받은 파일이 보낸 것과 똑같은지 확인합니다.** 양쪽이 1.11.3 이상이면 파일마다 내용을 맞춰 보고, 다르면 버리고 다시 보냅니다. 보내는 사이 원본이 바뀌면 멈추고 알려 줍니다 (Windows · Android · 명령줄).
 - **큰 폴더가 잘리지 않습니다.** 파일이 5000개를 넘는 폴더는 앞의 5000개만 가고도 '보냄' 이라고 했습니다. 이제 5만 개까지 모두 가고, 열 수 없어 빠진 폴더가 있으면 알려 줍니다. 상대가 옛 버전이라 다 받지 못하면 보내기 전에 말해 줍니다. 빈 폴더도 갑니다.

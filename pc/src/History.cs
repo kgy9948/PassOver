@@ -42,7 +42,11 @@ public static class History
 
     static List<HistItem> Load()
     {
-        try { return JsonFile.Read(F) is { } n ? n.Deserialize(HistJson.Default.ListHistItem) ?? new() : new(); } catch { return new(); }
+        List<HistItem> l; try { l = JsonFile.Read(F) is { } n ? n.Deserialize(HistJson.Default.ListHistItem) ?? new() : new(); } catch { return new(); }
+        // 1.11.2 까지는 함께 쓰는 클립보드의 글을 내용째 남겼음 (그때만 쓰던 상태 글이라 확실히 가려짐): 내용만 지움. 클립보드를 꺼 둔 쪽에 '받은 글' 로 남은 것은 가릴 수 없음
+        var old = l.Where(h => !h.Out && h.State is "클립보드" or "Clipboard" && h.Title.StartsWith("✉ ")).ToList(); if (old.Count == 0) return l;
+        foreach (var h in old) { h.Title = h.Text is { } t ? Net.T($"클립보드 글 {t.Length}자", $"Clipboard text, {t.Length} characters") : Net.T("클립보드 글", "Clipboard text"); h.State = Net.T("클립보드에 넣음", "Copied to the clipboard"); h.Text = null; }
+        try { JsonFile.WriteText(F, JsonSerializer.Serialize(l, HistJson.Default.ListHistItem)); JsonFile.DropCopies(F); } catch { } return l;
     }
 
     public static void Add(HistItem h)
@@ -67,7 +71,7 @@ public static class History
     /// <summary>이어 받아 끝난 묶음의 '실패' 기록을 뺌</summary>
     public static void DropFailed(string xid) { lock (Lock) { _items ??= Load(); if (_items.RemoveAll(h => h.Xid == xid && !h.Out && !h.Ok) == 0) return; Save(); } Changed?.Invoke(); }
 
-    public static void Clear() { lock (Lock) { _items = new(); Save(); } Changed?.Invoke(); }
+    public static void Clear() { lock (Lock) { _items = new(); Save(); JsonFile.DropCopies(F); } Changed?.Invoke(); }
 
     static void Save()
     {

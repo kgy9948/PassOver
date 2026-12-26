@@ -83,6 +83,7 @@ public sealed partial class App : ApplicationContext
             Wait.Changed += () => Post(() => { if (Wait.Items.Count > 0) _waitTimer.Start(); else _waitTimer.Stop(); Changed?.Invoke(); });
             StartPairLab();
         }
+        if (!_shot) _ = Task.Run(() => History.Items);   // 옛 기록에 남은 클립보드 글을 바로 지움
         if (!_shot) foreach (var h in Running.TakeLeft()) { h.State = L("보내는 중에 PassOver 가 꺼져 멈췄습니다", "Stopped, because PassOver was closed while sending"); h.CanGoOn &= S.Trusted.Any(t => t.Id == h.PeerId); History.Add(h); }
         if (!_shot) { SyncSendToDevices(); HandleArgs(args, false); Commands.Start(this); }
         if (!_shot && Form == null && !S.PairsLooked && S.Trusted.Count > 0) Notify(L("보안 업데이트 · 짝지은 기기를 확인해 주세요", "Security update · please check your paired devices"), L("누르면 목록을 봅니다. 모르는 기기가 있으면 짝을 끊으세요.", "Click to see the list. Unpair any you don't recognise."), () => ShowMain("home"));
