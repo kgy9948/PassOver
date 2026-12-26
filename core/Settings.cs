@@ -94,6 +94,8 @@ public sealed class Settings
     public static Settings Load()
     {
         var s = new Settings();
+        // 짝의 열쇠 · 기록이 든 폴더: 같은 컴퓨터의 다른 사용자는 들여다보지 못하게
+        if (!OperatingSystem.IsWindows() && Dir == _dir) try { Directory.CreateDirectory(_dir); File.SetUnixFileMode(_dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         try
         {
             if (JsonFile.Read(FilePath) is JsonObject o)

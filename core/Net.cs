@@ -88,27 +88,38 @@ public static class Net
     public static string NiceSize(long b) => b < 1024 ? b + " B" : b < 1 << 20 ? (b / 1024.0).ToString("0.#") + " KB" : b < 1L << 30 ? (b / 1048576.0).ToString("0.#") + " MB" : (b / 1073741824.0).ToString("0.##") + " GB";
 
     static readonly int MaxNameBytes = OperatingSystem.IsWindows() ? 540 : 230;
-    /// <summary>받은 파일 이름: 경로 · 금지 문자 제거, 겹치면 (2) (3) …</summary>
-    public static string SafeName(string name)
+    /// <summary>받은 파일 이름: 경로 · 금지 문자 제거, 겹치면 (2) (3) …
+    /// loose: 리눅스에서 받을 때 "회의 10:30.txt" · "CON" 처럼 Windows 만 못 쓰는 이름은 그대로 둠 (경로 구분 · 제어 문자는 언제나 뺌)</summary>
+    public static string SafeName(string name, bool loose = false)
     {
         name = Path.GetFileName((name ?? "").Replace('\\', '/').Split('/').Last());
+        if (loose) { name = new string(name.Select(c => char.IsControl(c) ? '_' : c).ToArray()); if (string.IsNullOrWhiteSpace(name) || name is "." or "..") name = "file"; return Shorten(name); }
         foreach (var c in Path.GetInvalidFileNameChars().Concat(new[] { '<', '>', ':', '"', '|', '?', '*' })) name = name.Replace(c, '_');
         name = name.Trim().TrimEnd('.', ' ');
         if (name.Length == 0 || name == "." || name == "..") name = "file";
+        name = Shorten(name);
+        if (IsReserved(name)) name = "_" + name;
+        return name;
+    }
+    /// <summary>이 기기에서 누가 듣고 있는 포트인지. Windows 는 아무도 없는 포트에 이어 보는 데만 2초가 걸리므로 먼저 봄 (알 수 없으면 true)</summary>
+    public static bool Listening(int port)
+    {
+        try { return System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(e => e.Port == port); } catch (Exception) { return true; }
+    }
+    static string Shorten(string name)
+    {
         // 너무 긴 이름: 확장자는 남기고 줄임. Linux · 폰은 글자가 아니라 바이트(255)로 재므로 한글은 80자쯤에서 막힘 (" (2)" · ".part" 가 붙을 자리도 남김)
         string e = Path.GetExtension(name); if (e.Length > 40) e = "";
         string stem = name[..(name.Length - e.Length)]; int cut = Math.Min(stem.Length, 180 - e.Length);
         while (cut > 1 && (System.Text.Encoding.UTF8.GetByteCount(stem.AsSpan(0, cut)) + System.Text.Encoding.UTF8.GetByteCount(e) > MaxNameBytes || char.IsHighSurrogate(stem[cut - 1]))) cut--;
-        if (cut < stem.Length) name = stem[..cut].TrimEnd('.', ' ') + e;
-        if (IsReserved(name)) name = "_" + name;
-        return name;
+        return cut < stem.Length ? stem[..cut].TrimEnd('.', ' ') + e : name;
     }
 
     /// <summary>보내는 쪽이 준 상대 경로("사진/2024/a.jpg")의 폴더 부분: 칸마다 SafeName, '..' · 빈 칸 버림, 16단계까지. 없으면 ""</summary>
-    public static string SafeRelDir(string name)
+    public static string SafeRelDir(string name, bool loose = false)
     {
         var parts = (name ?? "").Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
-        var dirs = parts.Take(Math.Max(0, parts.Length - 1)).Select(x => x.Trim()).Where(x => x is not ("" or "." or "..")).Select(SafeName).Take(16);
+        var dirs = parts.Take(Math.Max(0, parts.Length - 1)).Select(x => loose ? x : x.Trim()).Where(x => x.Trim() is not ("" or "." or "..")).Select(x => SafeName(x, loose)).Take(16);
         return string.Join(Path.DirectorySeparatorChar, dirs);
     }
 

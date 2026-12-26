@@ -1,6 +1,7 @@
 bin/
 obj/
 out/
+linux/shots/
 dist/
 release/
 *.user

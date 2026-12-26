@@ -8,8 +8,16 @@
 | `core/` | .NET 10 라이브러리 | LAN 노드(작은 HTTP 서버 + UDP 찾기), 보내기, 공유 링크, 클립보드 · 텍스트, GitHub Gist 메모 |
 | `cli/` | .NET 10 콘솔 → `passover` | Windows · Linux(x64/arm64) · macOS. `send` `recv`/`daemon`(Taildrop 처럼 상시 받기) `link` `list` `clip` `memo` |
 | `pc/` | .NET 10 WinForms | Windows 앱: 드래그로 보내기, 주변 기기, QR · 링크, 클립보드 동기화, 메모, 블루투스(fsquirt) |
+| `linux/` | .NET 10 + Avalonia (공용 킷 `linux/Kit`) | 리눅스 앱. `core/*.cs` 와 `cli/PassCli.cs` 를 함께 컴파일해 실행 파일 하나가 창이자 명령줄. 하는 일은 `Hub.cs`, 화면은 `MainWindow.cs` |
 | `android/` | Kotlin | 같은 노드, 공유 시트, QR 스캔, Wi-Fi Direct 그룹(+ WIFI QR) |
 | `docs/app/` | 정적 웹 (GitHub Pages) | 설치 없이 인터넷 너머로: WebRTC P2P, 신호는 공개 MQTT 중계(wss://broker.emqx.io:8084 → broker.hivemq.com:8884, 토픽 sharenow/room/<방>)로 종단 암호화(키는 링크 # 뒤에만, ntfy.sh 는 2026-12 브라우저 POST 를 막아 바꿈) · 웹 메모 링크 · Gist 메모 |
+
+### 리눅스에서 다른 점
+- 받은 이름: Windows 만 못 쓰는 이름(`회의 10:30?.txt` · `CON`)은 그대로 둠. 저장할 디스크가 못 받으면(vfat · exfat · NTFS) 다른 곳과 같은 안전한 이름 (`Node.KeepNames`). Windows 로 보낼 때는 받는 쪽이 바꿈
+- `files[].x:true` = 실행 권한이 있던 파일. 짝지은 기기가 보낸 것만, 읽을 수 있는 사람에게만 실행 권한을 붙임. 다른 권한 · 소유자 · 시간은 옮기지 않음
+- 폴더 바로가기 · 파이프 · 소켓은 보내지 않고, UTF-8 이 아닌 이름은 열 수 없어 '빠진 것' 으로 알림
+- 데몬이 이미 받고 있으면(`/api/local/peers` 가 답하면) 앱은 보내기만 함. 앱이 받고 있으면 데몬은 켜지지 않음
+- 방화벽은 바꾸지 않고 명령만 보여 줌. IPv6 를 끈 컴퓨터에서는 IPv4 로만 받음
 
 ## LAN 프로토콜 (포트 TCP 47290, UDP 47291 · 멀티캐스트 239.255.72.91)
 - UDP `{"t":"hi"|"here","id","name","os","port","ver"}` — 켜질 때 · 30초마다 알리고, `hi` 에는 `here` 로 답

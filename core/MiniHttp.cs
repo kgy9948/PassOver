@@ -89,17 +89,19 @@ public sealed class MiniHttp : IDisposable
     public static readonly bool LocalOnly = Environment.GetEnvironmentVariable("SHARENOW_LOCAL") == "1";
     public int Start(int port)
     {
+        bool v4 = false;
         for (int p = port; p < port + 20; p++)
         {
             try
             {
-                var l = new TcpListener(LocalOnly ? IPAddress.Loopback : IPAddress.IPv6Any, p);
-                if (!LocalOnly) try { l.Server.DualMode = true; } catch { l = new TcpListener(IPAddress.Any, p); }
+                var l = new TcpListener(LocalOnly ? IPAddress.Loopback : v4 ? IPAddress.Any : IPAddress.IPv6Any, p);
+                if (!LocalOnly && !v4) try { l.Server.DualMode = true; } catch { l = new TcpListener(IPAddress.Any, p); }
                 l.Start(64);
                 _l = l; Port = p;
                 _ = Task.Run(AcceptLoop);
                 return p;
             }
+            catch (SocketException e) when (e.SocketErrorCode is SocketError.AddressFamilyNotSupported or SocketError.ProtocolFamilyNotSupported && !v4) { v4 = true; p--; }   // IPv6 를 꺼 둔 리눅스
             catch (SocketException) { }
         }
         throw new InvalidOperationException($"포트 {port}~{port + 19} 를 열 수 없습니다");

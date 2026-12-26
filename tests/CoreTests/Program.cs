@@ -167,7 +167,9 @@ try
         Q.S.Trust(_ => Array.Empty<TrustedPeer>()); var never = new TaskCompletionSource<bool>(); Q.Ask = _ => never.Task; using (var stop = new CancellationTokenSource(1500)) try { await Client.SendFiles(solo, uq, Q.S.Id, new[] { w2 }, ct: stop.Token); } catch { } await Task.Delay(1500); Is(inc.State == XferState.Failed, "asking ends when the sender gives up: " + inc.State);
         // 두 묶음을 한꺼번에, 같은 이름
         Q.Ask = null; Q.S.AutoAccept = true; await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Client.Deliver(solo, uq, Q.S.Id, new[] { w1, w2 }, null, new(), null, null, default))); Is(Directory.GetFiles(qs, "w1*").Length == 6 && Directory.GetFiles(qs, "w1*").All(x => H(x) == H(w1)) && Directory.GetFiles(qs, "w2*").Length == 6 && Left().Length == 0, "six at once with the same names");
-        await Fails(() => Client.SendText(solo, uq, Q.S.Id, new string('x', 9 << 20)), "a text that is too long"); P.Dispose(); Q.Dispose();
+        await Fails(() => Client.SendText(solo, uq, Q.S.Id, new string('x', 9 << 20)), "a text that is too long");
+        // 보내는 쪽만 클립보드를 함께 쓸 때: 내용을 남기지 말라는 표시가 붙음
+        Q.S.Trust(_ => new[] { new TrustedPeer(P.S.Id, "p", P.S.Trusted.First(x => x.Id == Q.S.Id).Key, null) }); foreach (bool on in new[] { false, true }) { Q.S.ClipSync = on; TextMsg clipGot = null; void Take(TextMsg m) => clipGot = m; Q.TextReceived += Take; await Client.SendText(P.S, uq, Q.S.Id, "secret", true); Q.TextReceived -= Take; Is(clipGot?.Clip == on && clipGot.Quiet == !on, "clipboard text while sharing is " + on); } P.Dispose(); Q.Dispose();
         // 이름: 확장자를 지키고, 그림 글자를 반으로 자르지 않음
         string ln = Net.SafeName(new string('가', 300) + ".jpeg"); Is(ln.EndsWith(".jpeg") && ln.Length <= 180, "long name keeps its extension"); ln = Net.SafeName(string.Concat(Enumerable.Repeat("😀", 200)) + ".png"); Is(ln.EndsWith("😀.png") && !ln.Contains('\ufffd'), "emoji are not cut in half"); Is(OperatingSystem.IsWindows() || Encoding.UTF8.GetByteCount(Net.SafeName(new string('가', 300) + ".jpeg")) <= 235, "short enough in bytes");
         // 설정 파일이 깨짐: 바로 전 것으로

@@ -31,6 +31,7 @@ public sealed class FolderList
             string name = pre + "/" + Seg(k.Name), link = null, path = k.FullName; try { if ((k.Attributes & FileAttributes.ReparsePoint) != 0) link = k.LinkTarget; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             if (k is DirectoryInfo sub) { if (link != null) Links.Add(name + "/"); else Walk(sub, name, ct); continue; }
             if (link != null) { FileSystemInfo t = null; try { t = k.ResolveLinkTarget(true); } catch (IOException) { } if (t is not FileInfo { Exists: true }) { Links.Add(name); continue; } path = t.FullName; }   // 파일 바로가기: 가리키는 파일의 내용
+            if (!OperatingSystem.IsWindows() && !File.Exists(path)) { Skipped.Add(name); continue; }   // 이름이 UTF-8 이 아니라 열 수 없음
             if (!OperatingSystem.IsWindows() && Pipe(path)) { Links.Add(name); continue; }
             if (Files.Count >= Max) throw new InvalidOperationException(Net.T($"한 번에 {Max}개까지 보낼 수 있습니다. 나누거나 압축해서 보내세요.", $"Up to {Max} files can go at once. Split them or send an archive."));
             Files.Add(path); Names.Add(name);

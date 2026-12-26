@@ -64,6 +64,8 @@ public sealed class Discovery : IDisposable
         catch { _u = null; }
         // 시험용(SHARENOW_LOCAL): 망에 알리지 않고, 직접 넣은 주소만 확인
         if (_u != null) _ = Task.Run(RecvLoop);
+        // 노트북이 다른 Wi-Fi · 도크로 옮김: 새 망에도 끼고 바로 알림 (30초를 기다리지 않게)
+        if (_u != null) { _moved = new Timer(_ => { foreach (var ip in Net.LocalAddresses()) try { _u.JoinMulticastGroup(Group, ip); } catch { } Refresh(); }, null, -1, -1); NetworkChange.NetworkAddressChanged += Moved; }
         _ = Task.Run(async () =>
         {
             while (!_cts.IsCancellationRequested)
@@ -76,6 +78,10 @@ public sealed class Discovery : IDisposable
             }
         });
     }
+
+    Timer _moved; void Moved(object s, EventArgs e) { try { _moved?.Change(2000, -1); } catch (ObjectDisposedException) { } }
+    /// <summary>(검수용) 화면을 그려 볼 때의 지어낸 기기</summary>
+    internal void Fake(params Peer[] l) { lock (_peers) foreach (var p in l) _peers[p.Id] = p; }
 
     /// <summary>지금 다시 찾기</summary>
     public void Refresh() { Announce("hi"); _ = ProbeManual(); }
@@ -217,5 +223,5 @@ public sealed class Discovery : IDisposable
     /// <summary>먼저 시도할 길: 같은 망 → Tailscale → VPN → 인터넷 (UPnP)</summary>
     internal static int Rank(string a) { var h = new Uri(Net.ToBaseUrl(a)).Host; return Net.Via(h) switch { "" => 0, "Tailscale" => 1, "VPN" => 2, _ => 3 }; }
 
-    public void Dispose() { _cts.Cancel(); try { _u?.Dispose(); } catch { } }
+    public void Dispose() { if (_moved != null) { NetworkChange.NetworkAddressChanged -= Moved; _moved.Dispose(); } _cts.Cancel(); try { _u?.Dispose(); } catch { } }
 }

@@ -1,0 +1,95 @@
+# PassOver 리눅스 판 · 한국어<탭>English
+보내기	Send
+받기 · 기기	Receive · Devices
+QR · 링크	QR · Links
+글 · 클립보드	Text · Clipboard
+열기	Open
+받은 폴더 열기	Open received folder
+받기 멈추기	Pause receiving
+다시 받기	Resume receiving
+끝내기	Quit
+PassOver 로 보내기	Send with PassOver
+보낼 것	To send
+파일 고르기	Choose files
+폴더 고르기	Choose folder
+비우기	Clear
+묶음 이름 · 메모 붙이기	Add a name or note
+이 이름의 폴더에 담기	Put in a folder with this name
+빼기	Remove
+보낼 곳	Send to
+누르면 올려 둔 것을 보냅니다.	Click one to send what you added.
+인터넷	internet
+여러 기기로…	Several devices…
+짝지은 기기를 확인해 주세요	Please check your paired devices
+아래 기기는 묻지 않고 이 컴퓨터로 보낼 수 있습니다. 모르는 기기가 있으면 짝을 끊으세요.	These devices can send to this computer without asking. Unpair any you don't recognise.
+짝 끊기	Unpair
+확인했습니다	Looks right
+지금 주고받는 것	In progress
+취소	Cancel
+켜지면 보낼 것	Waiting to send
+상대 기기가 켜지면 알아서 보냅니다. 파일은 복사해 두지 않으니 있던 자리에 그대로 두세요.	Sent on its own when the other device comes on. Files are not copied, so leave them where they are.
+지금 보내기	Send now
+주고받은 기록	History
+켜지면 보내기	Send when it's on
+켜지면 이어 보내기	Continue when it's on
+거두기…	Take back…
+다시	Again
+다시 쓰기	Edit again
+복사	Copy
+기록 지우기	Clear history
+저장 위치 바꾸기…	Change save location…
+방화벽	Firewall
+명령 복사	Copy command
+이미 열었습니다	Already open
+이 컴퓨터로 받기	Receive on this computer
+같은 Wi-Fi 의 폰 · 태블릿 · 다른 컴퓨터는 이 QR 을 찍으면 앱 없이 브라우저로 보낼 수 있습니다.	Phones, tablets and other computers on the same Wi-Fi can scan this QR and send from a browser, without the app.
+이 기기 이름	Name of this device
+바꾸기	Change
+받은 파일 저장 폴더	Folder for received files
+바꾸기…	Change…
+보낸 기기별 폴더에 나눠 받기	Sort into a folder per sender
+받을 때마다 저장 위치 묻기	Ask where to save each time
+보낸 기기가 하루 안에, 아직 열지 않은 파일을 거둘 수 있게 하기	Let the sender take back unopened files within a day
+모든 기기에서 묻지 않고 받기 (권장하지 않음)	Accept from every device without asking (not recommended)
+짝짓기	Pair
+짝지은 기기끼리는 묻지 않고 받습니다. 상대 기기에서 아래 PIN 을 넣거나, 상대 PIN 을 여기에 넣으세요.	Paired devices receive without asking. Enter the PIN below on the other device, or enter its PIN here.
+새 PIN	New PIN
+다른 망의 기기 (Tailscale · VPN)	Devices on other networks (Tailscale, VPN)
+저절로 보이지 않는 기기는 주소를 넣으세요. 예: 100.101.102.103 · my-pc.tailnet.ts.net	Add the address of a device that doesn't show up on its own, e.g. 100.101.102.103 or my-pc.tailnet.ts.net
+추가	Add
+인터넷에서도 받기 (공유기에 UPnP 로 포트 열기)	Receive from the internet too (opens a router port with UPnP)
+폴더 짝	Folder pairs
+짝지은 컴퓨터와 폴더 하나를 똑같이 맞춥니다. 무엇이 바뀌는지 먼저 보여 주고 고른 것만 합니다. 바꾸거나 지운 옛 파일은 그 폴더의 .passover-bin 에 남습니다.	Keeps one folder the same as on a paired computer. It shows what would change and does only what you tick. Replaced or deleted files stay in .passover-bin in that folder.
+폴더 고르고 시작…	Choose folder and start…
+맞춰 보기	Compare
+거절	Decline
+폴더 짝짓기…	Pair a folder…
+할 일	Action
+파일	File
+크기	Size
+새 링크	New link
+이 앱이 켜져 있는 한 시간 동안 열립니다.	Works for one hour, while this app is running.
+글 링크 만들기	Make text link
+파일 링크 만들기…	Make file link…
+주소 복사	Copy address
+링크 끝내기	Stop link
+클립보드 함께 쓰기	Shared clipboard
+짝지은 기기와 클립보드 함께 쓰기 (글만)	Share the clipboard with paired devices (text only)
+받은 글	Received text
+받기	Receive
+다른 기기에 보이는 이름과 받은 파일을 둘 곳입니다.	The name other devices see, and where received files go.
+저장 폴더	Save folder
+파일 관리자와 함께 쓰기	Use with the file manager
+파일을 오른쪽 클릭해서 바로 PassOver 에 올립니다. 내 계정에만 등록하고 관리자 권한은 쓰지 않습니다.	Right-click a file to add it to PassOver. Set up for your account only, without administrator rights.
+파일 관리자 메뉴에 'PassOver 로 보내기' 넣기	Add 'Send with PassOver' to the file manager menu
+이 컴퓨터에서	On this computer
+창을 닫아도 알림 영역에서 계속 받기	Keep receiving in the notification area when the window is closed
+리눅스 판에 없는 것	Not in the Linux version
+보내기 속도 제한 (초당 5 MB)	Limit sending speed (5 MB per second)
+큰 파일을 보내는 동안에도 같은 Wi-Fi 의 다른 기기가 느려지지 않게 합니다.	Keeps other devices on the same Wi-Fi from slowing down while you send big files.
+달라진 곳만 보내기	Send only what changed
+저장 폴더에 같은 이름의 옛 파일이 있으면 달라진 곳만 옵니다. 두 컴퓨터에서 모두 켜야 합니다.	If the save folder has an older file with the same name, only the changed parts are sent. Both computers need this on.
+끊기면 다시 보내기 (3번까지)	Retry after a lost connection (up to 3 times)
+짝짓지 않은 기기에 보낼 때. 짝지은 기기와는 이 스위치 없이도 이어 보냅니다.	For devices that are not paired. Paired devices continue without this switch.
+주고받는 동안 잠들지 않게	Stay awake during transfers
+systemd-inhibit 로 전송이 끝날 때까지만 막습니다. 배터리로 쓸 때는 더 빨리 닳습니다.	Uses systemd-inhibit, only until the transfer ends. Uses more battery.

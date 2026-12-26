@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 리눅스 판 (x64 · arm64). 화면은 linux/, 주고받기는 ../core, 명령줄은 ../cli 와 같은 파일. 만들기: bash NowKit/Linux/build.sh ShareNow -->
+  <PropertyGroup><NowApp>PassOver</NowApp><NowCmd>passover</NowCmd><NowWin>../pc/PassOver.csproj</NowWin><NowNotices>THIRD-PARTY.txt</NowNotices></PropertyGroup>
+  <Import Project="Kit/NowKit.props" />
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <UseSystemResourceKeys>false</UseSystemResourceKeys><!-- 오류 문장이 그대로 보이게 -->
+    <EnablePreviewFeatures>false</EnablePreviewFeatures>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- 옛 이름 이어받기는 킷의 것을 씀 -->
+    <Compile Include="../core/*.cs" Exclude="../core/TakeOver.cs;../core/Renamed.cs" LinkBase="Core" />
+    <Compile Include="../cli/PassCli.cs;../pc/src/BootScene.cs;../pc/src/History.cs;../pc/src/Running.cs" LinkBase="Shared" />
+    <EmbeddedResource Include="../core/web/*.html" LogicalName="web/%(Filename)%(Extension)" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+  </ItemGroup>
+</Project>

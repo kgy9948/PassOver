@@ -34,7 +34,8 @@
 - Windows 10 · 11: `PassOver-<ver>-Setup.exe` · `PassOver-<ver>-Portable.zip`
 - Android 10+: `PassOver-<ver>.apk`
 - 명령줄 · CLI: Windows 설치 폴더의 `passover-cli.exe` 또는 / or `passover-<ver>-win-x64.exe`
-- Linux · macOS: `passover-<ver>-linux-x64` · `linux-arm64` · `osx-arm64`
+- Linux 앱 · app: `PassOver-<ver>-linux-<x64|arm64>.AppImage` · `.deb` · `.rpm` · `.pkg.tar.zst` · `.tar.gz` ([linux/README.md](linux/README.md))
+- 명령줄만 · command line only: `passover-<ver>-linux-x64` · `linux-arm64` · `osx-arm64`
 - iPhone · 그 밖 / others: 설치 없이 웹 · QR · 링크 / nothing to install
 
 ## CLI
@@ -54,7 +55,7 @@ passover memo list | add | rm            # GitHub Gist 메모 (passover memo tok
 ```
 
 ## 구성 · Layout
-`core/` 공용 (.NET 10) · `cli/` passover · `pc/` Windows 앱 · `android/` Android 앱 · `docs/` 사이트와 웹 앱 — 자세한 프로토콜은 [DESIGN.md](DESIGN.md).
+`core/` 공용 (.NET 10) · `cli/` passover · `pc/` Windows 앱 · `linux/` 리눅스 앱 · `android/` Android 앱 · `docs/` 사이트와 웹 앱 — 자세한 프로토콜은 [DESIGN.md](DESIGN.md).
 
 ## 라이선스 · License
 MIT · NAMU.LABS · AI(Claude Code)로 만들었습니다 · Made with AI (Claude Code).

@@ -9,10 +9,10 @@ static class Running
     static readonly object Lock = new(); static readonly List<HistItem> Now = new();
     public static void Add(HistItem h) { lock (Lock) { Now.RemoveAll(x => x.Xid == h.Xid); Now.Add(h); Save(); } }
     public static void Remove(string xid) { lock (Lock) if (Now.RemoveAll(x => x.Xid == xid) > 0) Save(); }
-    static void Save() { if (Now.Count == 0) { foreach (var f in new[] { F, F + ".bak" }) try { File.Delete(f); } catch { } } else JsonFile.WriteText(F, JsonSerializer.Serialize(Now)); }
+    static void Save() { if (Now.Count == 0) { foreach (var f in new[] { F, F + ".bak" }) try { File.Delete(f); } catch { } } else JsonFile.WriteText(F, JsonSerializer.Serialize(Now, HistJson.Default.ListHistItem)); }
     /// <summary>지난번에 끝내지 못한 것 (한 번만)</summary>
     public static List<HistItem> TakeLeft()
     {
-        lock (Lock) { List<HistItem> l = null; try { l = JsonFile.Read(F)?.Deserialize<List<HistItem>>(); } catch { } Save(); return l ?? new(); }
+        lock (Lock) { List<HistItem> l = null; try { l = JsonFile.Read(F)?.Deserialize(HistJson.Default.ListHistItem); } catch { } Save(); return l ?? new(); }
     }
 }

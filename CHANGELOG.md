@@ -12,6 +12,7 @@
 - Android: 주고받는 동안에는 화면을 꺼도 폰이 잠들지 않게 했습니다. 키보드가 입력 칸과 버튼을 가리지 않고, 확인 키로도 저장됩니다. 여럿이 한꺼번에 보내면 차례로 묻습니다. 읽을 수 없는 파일은 조용히 빼지 않고 알려 줍니다.
 - Android: 앱을 켜면 Google 의 'Android 개발자 확인' 안내가 나옵니다. 이번만 닫기, 다음 업데이트까지 닫기, 평생 보지 않기 가운데 고를 수 있고 설정에서 다시 볼 수 있습니다.
 - 명령줄: 켜져 있는 앱이 `config name` · `add-peer` 를 되돌리던 것을 고쳤습니다. 데몬 기록에 클립보드 내용을 남기지 않습니다.
+- **리눅스 앱이 나왔습니다 (첫 버전).** 창에서 끌어다 놓아 보내고 받습니다. AppImage · deb · rpm · pacman · tar.gz, x64 와 arm64. Windows · Android 와 그대로 주고받고, 명령줄 `passover` 도 같은 꾸러미에 들어 있습니다. 자세한 것은 [linux/README.md](linux/README.md).
 
 ---
 - **Every file is checked on arrival.** With 1.11.3 or newer on both sides, the contents are compared; a file that differs is thrown away and sent again. If the original changes while it is being sent, PassOver stops and says so (Windows, Android, command line).
@@ -25,6 +26,7 @@
 - Android: the phone stays awake during a transfer even with the screen off. The keyboard no longer covers fields and buttons, and its OK key saves. If several devices ask at once, you are asked one after the other. Files that can't be read are reported instead of silently left out.
 - Android: opening the app shows a notice about Google's Android developer verification. Close it once, until the next update, or for good; Settings can show it again.
 - Command line: a running app no longer puts `config name` and `add-peer` back. The daemon's log no longer contains clipboard text.
+- **There is a Linux app now (first version).** Drag, drop, send and receive in a window. AppImage, deb, rpm, pacman and tar.gz, for x64 and arm64. It works with Windows and Android as they are, and the `passover` command line is in the same package. Details: [linux/README.md](linux/README.md).
 
 ## 1.11.2 (2026-12-26) — 중요한 보안 고침 · Important security fix
 - **꼭 업데이트하세요.** PassOver 를 켜 둔 PC 에서 나쁜 웹 페이지를 열면, 그 페이지가 허락 없이 이 PC 와 짝을 맺을 수 있던 문제를 고쳤습니다 (Windows · 명령줄). 이제 다른 웹 사이트에서 온 요청은 모두 거절합니다 (Android 도).

@@ -268,8 +268,9 @@ public sealed partial class App : ApplicationContext
     {
         // 함께 쓰는 클립보드에는 비밀번호가 지나갈 수 있음: 내용을 기록 파일과 알림(잠금 화면에도 뜸)에 남기지 않음
         if (m.Clip) History.Add(new HistItem { Out = false, Peer = m.FromName ?? "", PeerId = m.FromId, Title = L($"클립보드 글 {m.Text.Length}자", $"Clipboard text, {m.Text.Length} characters"), Ok = true, State = L("클립보드에 넣음", "Copied to the clipboard") });
+        else if (m.Quiet) History.Add(new HistItem { Out = false, Peer = m.FromName ?? "", PeerId = m.FromId, Title = L($"클립보드 글 {m.Text.Length}자", $"Clipboard text, {m.Text.Length} characters"), Ok = true, State = L("받은 글", "Text") });
         else History.Add(new HistItem { Out = false, Peer = m.FromName ?? "", PeerId = m.FromId, Title = "✉ " + Short(m.Text), Ok = true, State = L("받은 글", "Text"), Text = m.Text.Length <= 200_000 ? m.Text : null });
-        if (!m.Clip && m.Trusted && S.Lab("lab.autoOpenLinks") && IsSingleUrl(m.Text))
+        if (!m.Clip && !m.Quiet && m.Trusted && S.Lab("lab.autoOpenLinks") && IsSingleUrl(m.Text))
         {
             OpenUrl(m.Text.Trim());
             Notify(L("링크를 열었습니다 · ", "Opened a link · ") + m.FromName, m.Text);
@@ -281,7 +282,7 @@ public sealed partial class App : ApplicationContext
             bool put = true; try { Clipboard.SetText(m.Text); } catch { put = false; }
             Notify(L("클립보드 · ", "Clipboard · ") + m.FromName, put ? L("복사한 글을 받아 클립보드에 넣었습니다", "Copied text was put on the clipboard") : L("다른 프로그램이 클립보드를 쓰고 있어 넣지 못했습니다. '클립보드' 화면의 받은 글에서 복사하세요.", "Another program is using the clipboard. Copy it from the received text on the Clipboard page."));
         }
-        else Notify(m.FromName + L(" 가 보낸 글", " sent text"), m.Text + L("\n(누르면 복사)", "\n(click to copy)"), () => { try { Clipboard.SetText(m.Text); } catch { } });
+        else Notify(m.FromName + L(" 가 보낸 글", " sent text"), (m.Quiet ? L($"클립보드 글 {m.Text.Length}자", $"Clipboard text, {m.Text.Length} characters") : m.Text) + L("\n(누르면 복사)", "\n(click to copy)"), () => { try { Clipboard.SetText(m.Text); } catch { } });
         Changed?.Invoke();
     }
 

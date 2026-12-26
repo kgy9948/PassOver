@@ -58,7 +58,7 @@ public static partial class Client
         var infos = files.Select(f => new FileInfo(f)).ToList(); if (infos.FirstOrDefault(f => !f.Exists) is { } lost) throw SourceError.Gone(lost.Name);
         long total = infos.Sum(f => f.Length), done = 0, limit = LimitFor(s);
         string NameOf(int i) => names != null && i < names.Count && !string.IsNullOrEmpty(names[i]) ? names[i].Replace('\\', '/') : infos[i].Name;
-        var ask = new JsonObject { ["from"] = From(s), ["files"] = new JsonArray(infos.Select((f, i) => (JsonNode)new JsonObject { ["name"] = NameOf(i), ["size"] = f.Length, ["m"] = Ledger.Ms(f.LastWriteTimeUtc) }).ToArray()) };
+        var ask = new JsonObject { ["from"] = From(s), ["files"] = new JsonArray(infos.Select((f, i) => (JsonNode)new JsonObject { ["name"] = NameOf(i), ["size"] = f.Length, ["m"] = Ledger.Ms(f.LastWriteTimeUtc), ["x"] = !OperatingSystem.IsWindows() && (f.UnixFileMode & UnixFileMode.UserExecute) != 0 ? true : null }).Select(Lean).ToArray()) };
         if (resume) ask["resume"] = true;   // 끊긴 뒤 이어 보내기: 받는 쪽(짝지은 기기)이 같은 폴더에 이어 담음
         if (info != null) { ask["xid"] = info.Xid; if (info.Title != null) ask["title"] = info.Title; if (info.Note != null) ask["note"] = info.Note; if (info.Dirs.Count > 0) ask["dirs"] = new JsonArray(info.Dirs.Select(x => (JsonNode)x).ToArray()); }
         // 1.11.2 까지의 받는 쪽은 5000개 · 목록 1 MB 까지만: 잘라 보내지 않고 알려 줌
@@ -115,6 +115,7 @@ public static partial class Client
 
     public static Task SendText(Settings s, string baseUrl, string peerId, string text, bool clip = false, CancellationToken ct = default) =>
         InTime(30, ct, c => Post(s, baseUrl, "/api/text", peerId, new JsonObject { ["from"] = From(s), ["text"] = text, ["clip"] = clip }, c));
+    static JsonNode Lean(JsonNode n) { var o = (JsonObject)n; if (o["x"] == null) o.Remove("x"); return o; }
     static readonly System.Text.Json.JsonSerializerOptions Plain = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     /// <summary>답이 없는 상대를 끝없이 기다리지 않게</summary>
     static async Task<T> InTime<T>(int seconds, CancellationToken ct, Func<CancellationToken, Task<T>> f)

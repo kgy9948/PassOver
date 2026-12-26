@@ -28,6 +28,9 @@ public sealed class HistItem
     public bool CanGoOn { get; set; }
 }
 
+/// <summary>형식을 미리 만들어 둠 (안 쓰는 코드를 빼고 배포하는 리눅스 앱에서도 되게)</summary>
+[System.Text.Json.Serialization.JsonSerializable(typeof(List<HistItem>))] sealed partial class HistJson : System.Text.Json.Serialization.JsonSerializerContext { }
+
 public static class History
 {
     static string F => Path.Combine(Settings.Dir, "history.json");
@@ -39,7 +42,7 @@ public static class History
 
     static List<HistItem> Load()
     {
-        try { return JsonFile.Read(F) is { } n ? n.Deserialize<List<HistItem>>() ?? new() : new(); } catch { return new(); }
+        try { return JsonFile.Read(F) is { } n ? n.Deserialize(HistJson.Default.ListHistItem) ?? new() : new(); } catch { return new(); }
     }
 
     public static void Add(HistItem h)
@@ -68,6 +71,6 @@ public static class History
 
     static void Save()
     {
-        try { JsonFile.WriteText(F, JsonSerializer.Serialize(_items)); } catch { }
+        try { JsonFile.WriteText(F, JsonSerializer.Serialize(_items, HistJson.Default.ListHistItem)); } catch { }
     }
 }
