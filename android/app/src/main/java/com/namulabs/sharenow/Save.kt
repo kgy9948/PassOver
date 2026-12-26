@@ -51,9 +51,15 @@ object SaveTo {
     class Out(val uri: Uri, val out: OutputStream, val saf: Boolean, val pending: Boolean = true) {
         fun close() { runCatching { out.close() } }
         /** 다 받음: MediaStore 는 IS_PENDING 풀기 */
-        fun done(c: Context) { runCatching { out.close() }; if (!saf && pending) c.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null) }
+        fun done(c: Context) { out.close() /* 닫을 때 나는 오류(USB · 공간)도 '받음' 이 아님 */; if (!saf && pending) c.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null) }
         fun fail(c: Context) { runCatching { out.close() }; runCatching { if (saf) DocumentsContract.deleteDocument(c.contentResolver, uri) else c.contentResolver.delete(uri, null, null) } }
     }
+
+    /** 빈 폴더 만들기 (안 되어도 받기는 계속) */
+    fun makeDir(c: Context, rel: String) { try {
+        val t = tree(c); if (t != null && usable(c)) { var parent = DocumentsContract.getTreeDocumentId(t); for (seg in rel.split('/').filter { it.isNotBlank() }) parent = child(c, t, parent, seg) ?: DocumentsContract.getDocumentId(DocumentsContract.createDocument(c.contentResolver, DocumentsContract.buildDocumentUriUsingTree(t, parent), Document.MIME_TYPE_DIR, seg)!!) }
+        else java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), Store.folder + "/" + rel).mkdirs()
+    } catch (_: Exception) {} }
 
     /** 끊겼던 파일의 뒤에 이어 씀 */
     fun append(c: Context, p: Ledger.Part): Out? = try { val u = Uri.parse(p.uri); Out(u, c.contentResolver.openOutputStream(u, "wa")!!, p.saf, p.pending) } catch (_: Exception) { null }
@@ -74,10 +80,12 @@ object SaveTo {
         }
         // 작은 파일(1 MB 미만)은 '받는 중' 표시(IS_PENDING) 없이 바로 써서 파일마다 저장소 왕복을 하나 줄임 (작은 파일이 많을 때 빨라짐)
         val pending = size < 0 || size >= (1 shl 20)
-        val u = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, name); if (!mime.isNullOrEmpty()) put(MediaStore.Downloads.MIME_TYPE, mime)
+        fun put(n: String) = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, n); if (!mime.isNullOrEmpty()) put(MediaStore.Downloads.MIME_TYPE, mime)
             put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + Store.folder + dirs.joinToString("") { "/$it" }); if (pending) put(MediaStore.Downloads.IS_PENDING, 1)
-        }) ?: return null
+        })
+        // 같은 이름이 서른 개쯤 되면 저장소가 새 번호를 못 붙이고 거절함 → 시각을 붙임
+        val u = runCatching { put(name) }.getOrNull() ?: runCatching { put(name.substringBeforeLast('.') + "-" + System.currentTimeMillis() + if (name.contains('.')) "." + name.substringAfterLast('.') else "") }.getOrNull() ?: return null
         return Out(u, cr.openOutputStream(u) ?: return null, false, pending)
     }
 

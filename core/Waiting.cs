@@ -7,7 +7,7 @@ public sealed class WaitItem
 {
     public sealed class F { public string Path, Name; public long Size, M; }
     public string Id = Node.NewToken(9), Xid = Node.NewToken(12), PeerId, PeerName, Title, Note, Text;
-    public List<F> Files = new();
+    public List<F> Files = new(); public List<string> Dirs = new();
     public DateTime At = DateTime.UtcNow;
     /// <summary>멈춘 까닭 (비면 기다리는 중): changed 원본이 바뀜 · gone 원본이 없어짐 · old 상대가 옛 버전 · no 상대가 거절 · fail 그 밖</summary>
     public string Hold = "", HoldText;
@@ -40,7 +40,7 @@ public sealed class WaitList
     List<WaitItem> Get() => _items ??= (JsonFile.Read(_file) as JsonArray)?.OfType<JsonObject>().Select(o => new WaitItem
     {
         Id = (string)o["id"], Xid = (string)o["xid"], PeerId = (string)o["peer"], PeerName = (string)o["peerName"], Title = (string)o["title"], Note = (string)o["note"], Text = (string)o["text"],
-        At = DateTimeOffset.FromUnixTimeMilliseconds((long?)o["at"] ?? 0).UtcDateTime, Hold = (string)o["hold"] ?? "", HoldText = (string)o["holdText"], Started = (bool?)o["started"] == true,
+        At = DateTimeOffset.FromUnixTimeMilliseconds((long?)o["at"] ?? 0).UtcDateTime, Hold = (string)o["hold"] ?? "", HoldText = (string)o["holdText"], Started = (bool?)o["started"] == true, Dirs = (o["dirs"] as JsonArray)?.Select(x => (string)x).ToList() ?? new(),
         Files = (o["files"] as JsonArray)?.OfType<JsonObject>().Select(f => new WaitItem.F { Path = (string)f["p"], Name = (string)f["n"], Size = (long?)f["s"] ?? 0, M = (long?)f["m"] ?? 0 }).Where(f => f.Path != null).ToList() ?? new()
     }).Where(x => x.Id != null && x.Xid != null && x.PeerId != null).ToList() ?? new();
     public List<WaitItem> Items { get { lock (_lock) return Get().ToList(); } }
@@ -48,14 +48,14 @@ public sealed class WaitList
     {
         lock (_lock) JsonFile.Write(_file, new JsonArray(Get().Select(x => (JsonNode)new JsonObject
         {
-            ["id"] = x.Id, ["xid"] = x.Xid, ["peer"] = x.PeerId, ["peerName"] = x.PeerName, ["title"] = x.Title, ["note"] = x.Note, ["text"] = x.Text, ["at"] = Ledger.Ms(x.At), ["hold"] = x.Hold, ["holdText"] = x.HoldText, ["started"] = x.Started,
+            ["id"] = x.Id, ["xid"] = x.Xid, ["peer"] = x.PeerId, ["peerName"] = x.PeerName, ["title"] = x.Title, ["note"] = x.Note, ["text"] = x.Text, ["at"] = Ledger.Ms(x.At), ["hold"] = x.Hold, ["holdText"] = x.HoldText, ["started"] = x.Started, ["dirs"] = new JsonArray(x.Dirs.Select(d => (JsonNode)d).ToArray()),
             ["files"] = new JsonArray(x.Files.Select(f => (JsonNode)new JsonObject { ["p"] = f.Path, ["n"] = f.Name, ["s"] = f.Size, ["m"] = f.M }).ToArray())
         }).ToArray()));
         Changed?.Invoke();
     }
-    public WaitItem Add(string peerId, string peerName, IList<string> files, IList<string> names, string title, string note, string text)
+    public WaitItem Add(string peerId, string peerName, IList<string> files, IList<string> names, string title, string note, string text, List<string> dirs = null)
     {
-        var w = new WaitItem { PeerId = peerId, PeerName = peerName, Title = title, Note = note, Text = string.IsNullOrWhiteSpace(text) ? null : text };
+        var w = new WaitItem { Dirs = dirs ?? new(), PeerId = peerId, PeerName = peerName, Title = title, Note = note, Text = string.IsNullOrWhiteSpace(text) ? null : text };
         for (int i = 0; i < files.Count; i++) { var fi = new FileInfo(files[i]); if (fi.Exists) w.Files.Add(new WaitItem.F { Path = fi.FullName, Name = names != null && i < names.Count ? names[i] : null, Size = fi.Length, M = Ledger.Ms(fi.LastWriteTimeUtc) }); }
         lock (_lock) Get().Add(w); Save(); return w;
     }

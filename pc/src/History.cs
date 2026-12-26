@@ -39,7 +39,7 @@ public static class History
 
     static List<HistItem> Load()
     {
-        try { return File.Exists(F) ? JsonSerializer.Deserialize<List<HistItem>>(File.ReadAllText(F)) ?? new() : new(); } catch { return new(); }
+        try { return JsonFile.Read(F) is { } n ? n.Deserialize<List<HistItem>>() ?? new() : new(); } catch { return new(); }
     }
 
     public static void Add(HistItem h)
@@ -61,10 +61,13 @@ public static class History
         Changed?.Invoke();
     }
 
+    /// <summary>이어 받아 끝난 묶음의 '실패' 기록을 뺌</summary>
+    public static void DropFailed(string xid) { lock (Lock) { _items ??= Load(); if (_items.RemoveAll(h => h.Xid == xid && !h.Out && !h.Ok) == 0) return; Save(); } Changed?.Invoke(); }
+
     public static void Clear() { lock (Lock) { _items = new(); Save(); } Changed?.Invoke(); }
 
     static void Save()
     {
-        try { Directory.CreateDirectory(Settings.Dir); File.WriteAllText(F, JsonSerializer.Serialize(_items)); } catch { }
+        try { JsonFile.WriteText(F, JsonSerializer.Serialize(_items)); } catch { }
     }
 }

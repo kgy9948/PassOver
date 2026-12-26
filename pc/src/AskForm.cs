@@ -8,10 +8,10 @@ sealed class AskForm : Form
     public static void Show(App app, Incoming inc, TaskCompletionSource<bool> tcs)
     {
         var f = new AskForm(app, inc, tcs);
-        f.Show();
-        f.Activate();
+        f.Show();   // 앞에 띄우되 쓰던 창의 키보드는 뺏지 않음 (치던 글자가 '받기' 나 '거절' 을 누르지 않게)
     }
 
+    protected override bool ShowWithoutActivation => true;
     readonly TaskCompletionSource<bool> _tcs;
     int _left = 85;
 
@@ -30,7 +30,7 @@ sealed class AskForm : Form
         body.Controls.Add(Ui.Sub($"{L($"{inc.Files.Count}개", $"{inc.Files.Count} files")} · {Net.NiceSize(inc.Total)}{(inc.Browser ? L(" · 브라우저에서", " · from a browser") : "")}{(inc.FromIp != null ? " · " + inc.FromIp : "")}"));
         if (inc.Bundle != null) body.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(380, 22), AutoEllipsis = true, Font = Pal.Bold, ForeColor = p.Text, Text = inc.Bundle, UseMnemonic = false });
         if (inc.Note != null) body.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(380, 58), AutoEllipsis = true, ForeColor = p.Text, Text = "“" + inc.Note + "”", UseMnemonic = false });
-        var list = new Label { AutoSize = true, MaximumSize = new Size(380, 110), Font = Pal.Small, ForeColor = p.SubText, Margin = new Padding(0, 4, 0, 8),
+        var list = new Label { AutoSize = true, MaximumSize = new Size(380, 110), UseMnemonic = false, Font = Pal.Small, ForeColor = p.SubText, Margin = new Padding(0, 4, 0, 8),
             Text = string.Join("\n", inc.Files.Take(6).Select(x => $"• {x.Name}  ({Net.NiceSize(x.Size)})")) + (inc.Files.Count > 6 ? L($"\n… 외 {inc.Files.Count - 6}개", $"\n… and {inc.Files.Count - 6} more") : "") };
         body.Controls.Add(list);
         // 저장 위치: 이번 묶음만 다른 폴더로
@@ -47,7 +47,7 @@ sealed class AskForm : Form
         yes.Click += (_, _) => Done(true);
         no.Click += (_, _) => Done(false);
         var t = new System.Windows.Forms.Timer { Interval = 1000 };
-        t.Tick += (_, _) => { _left--; no.Text = L($"거절 ({_left})", $"Decline ({_left})"); if (_left <= 0) Done(false); };
+        t.Tick += (_, _) => { if (inc.State != XferState.Asking) { Close(); return; } /* 보내는 쪽이 취소함 */ _left--; no.Text = L($"거절 ({_left})", $"Decline ({_left})"); if (_left <= 0) Done(false); };
         t.Start();
         FormClosed += (_, _) => { t.Dispose(); _tcs.TrySetResult(false); };
         if (!MiniHttp.LocalOnly) System.Media.SystemSounds.Asterisk.Play();

@@ -20,7 +20,7 @@ public sealed partial class Node
 
     JsonArray Can()
     {
-        var a = new JsonArray("note", "part", "proof", "pair");
+        var a = new JsonArray("note", "part", "proof", "pair", "sum", "many", "dirs", "why");
         if (S.AllowRecall) a.Add((JsonNode)"recall");
         if (S.Lab("lab.delta")) a.Add((JsonNode)"delta");
         return a;
@@ -70,9 +70,16 @@ public sealed partial class Node
         {
             var o = JsonNode.Parse(await r.TextAsync(1 << 16)) as JsonObject; string fid = (string)o?["from"]?["id"];
             if (TrustedFrom(r, fid) == null) { await w.Json(new JsonObject { ["ok"] = false }, 403); return true; }
-            string dx = (string)o["xid"]; lock (_lock) foreach (var x in _in.Values.Where(x => dx != null && x.Xid == dx && x.FromId == fid)) x.Dropped = true;   // 아직 끊긴 줄 모르고 받는 중이어도
+            string dx = (string)o["xid"]; lock (_lock) foreach (var x in _in.Values.Where(x => dx != null && x.Xid == dx && x.FromId == fid && x.State <= XferState.Receiving)) { x.Dropped = true; Hang(x); if (x.State == XferState.Receiving && x.Open == 0) { x.State = XferState.Failed; x.Error = Net.T("보내는 쪽에서 취소했습니다", "The sender cancelled"); InChanged?.Invoke(x); } }   // 아직 끊긴 줄 모르고 받는 중이어도
             await w.Json(new JsonObject { ["ok"] = true, ["dropped"] = Ledger.DropParts(fid, (string)o["xid"]) }); return true;
         }
+        if (r.Method == "GET" && p == "/api/why")
+        {
+            // 보내는 쪽이 끊긴 까닭을 물음 (큰 파일을 보내는 중에는 답을 읽지 못하므로)
+            Incoming x; lock (_lock) _in.TryGetValue(r.Q("t") ?? "", out x);
+            await w.Json(new JsonObject { ["ok"] = true, ["error"] = x is { State: XferState.Failed, Local: true } ? x.Error : null }); return true;
+        }
+        if (!Receiving && p.StartsWith("/api/pf/") && p[8..] is "put" or "del") { await w.Json(new JsonObject { ["ok"] = false, ["error"] = Net.T("받는 쪽에서 받기를 꺼 두었습니다", "Receiving is switched off over there") }, 403); return true; }
         if (r.Method == "GET" && p == "/api/blocks") { await HandleBlocks(r, w); return true; }
         if (r.Method == "PUT" && p == "/api/patch") { await HandlePatch(r, w); return true; }
         if (p.StartsWith("/api/pf/"))
@@ -119,11 +126,9 @@ public sealed partial class Node
         {
             string dir = PlaceOf(inc, f, out string name), path;
             lock (_lock) { path = Net.UniquePath(dir, name); part = path + ".part"; File.WriteAllBytes(part, Array.Empty<byte>()); }
-            string hash = await Delta.Apply(f.DeltaOld, r.Body, part, f.Size, n => { f.Got = n; InChanged?.Invoke(inc); });
+            string hash = await Delta.Apply(f.DeltaOld, r.Body, part, f.Size, n => { f.Got = n; Interlocked.Exchange(ref inc.Last, Environment.TickCount64); InChanged?.Invoke(inc); });
             if (hash != r.Q("h")) throw new InvalidDataException(Net.T("합친 파일의 확인값이 다릅니다", "The rebuilt file does not match"));
-            File.Move(part, path); f.Got = f.Size; f.SavedPath = path; f.Done = true; Ledger.Add(inc.Got, f);
-            if (inc.Files.All(x => x.Done)) { inc.State = XferState.Done; if (inc.Got != null) Ledger.Save(); }
-            InChanged?.Invoke(inc);
+            File.Move(part, path); Arrived(inc, f, path); InChanged?.Invoke(inc);
             await w.Json(new JsonObject { ["ok"] = true });
         }
         catch (Exception ex)

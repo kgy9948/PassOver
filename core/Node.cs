@@ -35,7 +35,11 @@ public sealed class Incoming
     public bool DirChosen;
     /// <summary>규칙이 정한 폴더를 쓸 수 없어 원래 저장 폴더에 받음</summary>
     public bool RuleMissed;
-    internal Ledger.Got Got; internal bool Dropped;
+    /// <summary>빈 폴더 (받는 쪽에 만들 상대 경로)</summary>
+    public List<string> Dirs = new();
+    /// <summary>실패가 이 기기 탓 (공간 부족 · 폴더를 쓸 수 없음): 보내는 쪽이 다시 보내도 소용없음</summary>
+    public bool Local;
+    internal Ledger.Got Got; internal volatile bool Dropped; /* 같은 묶음을 다른 연결로 이어 받음 */ public volatile bool Replaced; internal int DoneCount, Open; internal long Last = Environment.TickCount64; internal readonly HashSet<Req> Live = new();
     public string Title => Bundle ?? (Files.Count == 1 ? Files[0].Name : Net.T($"{Files.Count}개 파일", $"{Files.Count} files"));
 }
 public sealed class InFile
@@ -45,7 +49,7 @@ public sealed class InFile
     public string Wire; public long M;
     /// <summary>받을 자리 규칙이 정한 폴더 · 이름 (없으면 null)</summary>
     public string RuleBase, RuleDir, RuleName;
-    internal Ledger.Part Part; internal string DeltaOld;
+    internal Ledger.Part Part; internal string DeltaOld; internal bool Busy;
 }
 
 /// <summary>공유 링크 (QR · 링크로 받는 쪽은 브라우저만 있으면 됨)</summary>
@@ -68,7 +72,7 @@ public sealed partial class Node : IDisposable
     public readonly Discovery Disc;
     /// <summary>UPnP: 공유기에 받기 포트 열기 (Settings.Upnp 일 때)</summary>
     public readonly Upnp Upnp;
-    MiniHttp _http;
+    MiniHttp _http; Timer _watch;
     public int Port => _http?.Port ?? S.Port;
     readonly Dictionary<string, Incoming> _in = new();
     readonly Dictionary<string, Share> _shares = new();
@@ -99,7 +103,7 @@ public sealed partial class Node : IDisposable
         int p = _http.Start(S.Port);
         Disc.Start(p);
         if (S.Upnp) Upnp.Start(p);
-        _ = Task.Run(Ledger.Clean);
+        _ = Task.Run(Ledger.Clean); _watch = new Timer(_ => Watch(), null, 5000, 5000);
         Log?.Invoke($"PassOver {Settings.Version} · {S.Name} · 포트 {p}");
     }
 
@@ -115,7 +119,7 @@ public sealed partial class Node : IDisposable
         Log?.Invoke("포트 " + port); return true;
     }
 
-    public void Dispose() { if (S.Upnp) Upnp.Stop(); _http?.Dispose(); Disc.Dispose(); }
+    public void Dispose() { _watch?.Dispose(); if (S.Upnp) Upnp.Stop(); _http?.Dispose(); Disc.Dispose(); }
 
     public static string NewToken(int bytes) => Convert.ToBase64String(RandomNumberGenerator.GetBytes(bytes)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
@@ -206,7 +210,7 @@ public sealed partial class Node : IDisposable
         if (r.Method == "PUT" && p == "/api/upload") { await HandleUpload(r, w); return; }
         if (r.Method == "POST" && p == "/api/text")
         {
-            var o = JsonNode.Parse(await r.TextAsync(1 << 20)) as JsonObject;
+            var o = JsonNode.Parse(await r.TextAsync(8 << 20)) as JsonObject;
             string fid = (string)o?["from"]?["id"];
             var tp = TrustedFrom(r, fid);
             var m = new TextMsg { FromId = fid, FromName = tp?.Name ?? (string)o?["from"]?["name"] ?? r.Remote?.ToString(), Text = (string)o?["text"] ?? "", Clip = (bool?)o?["clip"] == true && tp != null && S.ClipSync, Trusted = tp != null };
@@ -244,7 +248,7 @@ public sealed partial class Node : IDisposable
                 return;
             }
             if (p == "/api/local/pin") { await w.Json(new JsonObject { ["pin"] = CurrentPin(r.Q("renew") == "1"), ["name"] = S.Name }); return; }
-            if (p == "/api/local/reload") { var n = Settings.Load(); S.Trusted = n.Trusted; S.AutoAccept = n.AutoAccept; S.SaveDir = n.SaveDir; S.ClipSync = n.ClipSync; S.Labs = n.Labs; S.Rules = n.Rules; S.AllowRecall = n.AllowRecall; Pairs.Reload(); await w.Json(new JsonObject { ["ok"] = true }); return; }
+            if (p == "/api/local/reload") { var n = Settings.Load(); S.Trusted = n.Trusted; S.Name = n.Name; S.ManualPeers = n.ManualPeers; S.AskSaveDir = n.AskSaveDir; S.GistToken = n.GistToken; S.Lang = n.Lang; Disc.Refresh(); S.AutoAccept = n.AutoAccept; S.SaveDir = n.SaveDir; S.ClipSync = n.ClipSync; S.Labs = n.Labs; S.Rules = n.Rules; S.AllowRecall = n.AllowRecall; Pairs.Reload(); await w.Json(new JsonObject { ["ok"] = true }); return; }
         }
         if (await HandleMore(r, w)) return;
         await w.Text(404, "not found");
@@ -252,48 +256,58 @@ public sealed partial class Node : IDisposable
 
     async Task HandleAsk(Req r, Res w)
     {
-        var o = JsonNode.Parse(await r.TextAsync(1 << 20)) as JsonObject;
+        Task No(int code, string e) => w.Json(new JsonObject { ["ok"] = false, ["error"] = e }, code);
+        var o = JsonNode.Parse(await r.TextAsync(32 << 20)) as JsonObject;
         var files = (o?["files"] as JsonArray)?.OfType<JsonObject>().ToList() ?? new();
-        if (files.Count == 0 || files.Count > 5000) { await w.Json(new JsonObject { ["ok"] = false, ["error"] = "파일이 없습니다" }, 400); return; }
+        if (files.Count == 0) { await No(400, Net.T("파일이 없습니다", "No files")); return; }
+        if (files.Count > FolderList.Max) { await No(413, Net.T($"파일이 너무 많습니다 (한 번에 {FolderList.Max}개까지)", $"Too many files (up to {FolderList.Max} at once)")); return; }
         string fid = (string)o["from"]?["id"];
         var tp = TrustedFrom(r, fid);
         var inc = new Incoming
         {
-            FromId = fid, FromName = tp?.Name ?? (string)o["from"]?["name"] ?? r.Remote?.ToString(), FromOs = (string)o["from"]?["os"],
+            FromId = fid, FromName = tp?.Name ?? Net.OneLine((string)o["from"]?["name"], 60) ?? r.Remote?.ToString(), FromOs = (string)o["from"]?["os"],
             FromIp = r.Remote, Trusted = tp != null, Browser = (bool?)o["from"]?["browser"] == true,
             Bundle = Net.OneLine((string)o["title"], 80), Note = Net.Clip((string)o["note"], 1000), Xid = Net.OneLine((string)o["xid"], 40),
-            Files = files.Select(f => new InFile { Name = Net.SafeName((string)f["name"]), Dir = Net.SafeRelDir((string)f["name"]), Size = Math.Max(0, (long?)f["size"] ?? 0), Wire = (string)f["name"], M = (long?)f["m"] ?? 0 }).ToList()
+            Files = files.Select(f => new InFile { Name = Net.SafeName((string)f["name"]), Dir = Net.SafeRelDir((string)f["name"]), Size = Math.Max(0, (long?)f["size"] ?? 0), Wire = (string)f["name"], M = (long?)f["m"] ?? 0 }).ToList(),
+            Dirs = (o["dirs"] as JsonArray)?.Take(FolderList.Max).Select(x => Net.SafeRelDir((string)x + "/x")).Where(x => x.Length > 0).ToList() ?? new()
         };
         // 짝지은 기기가 끊긴 묶음을 이어 보냄 (묶음 번호가 장부에 있음): 다시 묻지 않고, 그때 저장하던 폴더로
         bool resume = inc.Trusted && (bool?)o["resume"] == true;
+        if (inc.Trusted && inc.Xid != null) await StopOld(inc);   // 이쪽은 아직 끊긴 줄 모르고 옛 연결로 받는 중일 수 있음
         inc.Got = resume ? Ledger.Find(inc.Xid, inc.FromId) : null;
-        // 저장 위치: 실험실 '보낸 기기별 폴더'면 저장 폴더\기기 이름
+        // 저장 위치: '보낸 기기별 폴더'면 저장 폴더\기기 이름
         inc.BaseDir = inc.Got?.BaseDir ?? SaveDirFor(S.SaveDir, inc.FromName);
         ApplyRules(inc);
-        lock (_lock) _in[inc.Token] = inc;
+        lock (_lock)
+        {
+            if (!inc.Trusted && _in.Values.Count(x => x.State == XferState.Asking) >= 5) inc.State = XferState.Rejected;
+            else { foreach (var k in _in.Where(x => x.Value.State > XferState.Receiving).OrderByDescending(x => x.Value.Started).Skip(50).Select(x => x.Key).ToList()) _in.Remove(k); _in[inc.Token] = inc; }
+        }
+        if (inc.State == XferState.Rejected) { await No(429, Net.T("받는 쪽에 답을 기다리는 묶음이 너무 많습니다", "Too many requests are waiting for an answer over there")); return; }
         InChanged?.Invoke(inc);
         bool ok = inc.Got != null || (inc.Trusted || S.AutoAccept) && !(S.AskSaveDir && Ask != null);   // '매번 저장 위치 묻기' 면 묻는 창에서 고름
         if (!ok && Ask != null)
         {
-            var t = Ask(inc);
-            ok = await Task.WhenAny(t, Task.Delay(TimeSpan.FromSeconds(90))) == t && t.Result;
+            var t = Ask(inc); long until = Environment.TickCount64 + 90_000;
+            while (!t.IsCompleted && Environment.TickCount64 < until && !r.Gone()) await Task.WhenAny(t, Task.Delay(400));
+            if (!t.IsCompleted && r.Gone()) { inc.State = XferState.Failed; inc.Error = Net.T("보내는 쪽에서 취소했습니다", "The sender cancelled"); InChanged?.Invoke(inc); return; }
+            ok = t.IsCompletedSuccessfully && t.Result;
         }
-        if (!ok) { inc.State = XferState.Rejected; InChanged?.Invoke(inc); await w.Json(new JsonObject { ["ok"] = false, ["error"] = "받는 쪽에서 거절했습니다" }, 403); return; }
+        if (!ok) { inc.State = XferState.Rejected; InChanged?.Invoke(inc); await No(403, Net.T("받는 쪽에서 거절했습니다", "Declined over there")); return; }
         if (inc.DirChosen) foreach (var f in inc.Files) f.RuleBase = f.RuleDir = f.RuleName = null;
         // 끊겼던 파일: 받은 데까지 알려 줘서 그 뒤부터 이어 보내게 함
-        var have = new JsonObject();
+        var have = new JsonObject(); long kept = 0;
         if (inc.Trusted && inc.Xid != null)
         {
-            var used = new HashSet<string>();
+            var used = new HashSet<string>(); var had = Ledger.Had(inc.Got);
             for (int k = 0; k < inc.Files.Count; k++)
-                if (Ledger.Had(inc.Got, inc.Files[k], used) is { } was) { used.Add(was); have[k.ToString()] = new JsonObject { ["d"] = true }; inc.Files[k].Done = true; inc.Files[k].Got = inc.Files[k].Size; inc.Files[k].SavedPath = was; }
-                else if (Ledger.FindPart(inc.FromId, inc.Xid, inc.Files[k].Wire, inc.Files[k].Size, inc.Files[k].M) is { } part && used.Add(part.File))
-                    try { long len = new FileInfo(part.File).Length; if (len > 0 && len <= part.Size) { have[k.ToString()] = new JsonObject { ["o"] = len, ["c"] = Ledger.TailHash(part.File, len) }; inc.Files[k].Part = part; } } catch { }
+                if (had(inc.Files[k], used) is { } was) { used.Add(was); have[k.ToString()] = new JsonObject { ["d"] = true }; inc.Files[k].Done = true; inc.DoneCount++; kept += inc.Files[k].Got = inc.Files[k].Size; inc.Files[k].SavedPath = was; }
+                else if (inc.Files[k].Size >= PartMin && Ledger.FindPart(inc.FromId, inc.Xid, inc.Files[k].Wire, inc.Files[k].Size, inc.Files[k].M) is { } part && used.Add(part.File))
+                    try { long len = new FileInfo(part.File).Length; if (len > 0 && len <= part.Size) { have[k.ToString()] = new JsonObject { ["o"] = len, ["c"] = Ledger.TailHash(part.File, len) }; inc.Files[k].Part = part; kept += len; } } catch { }
         }
         try
         {
-            var dir = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(inc.BaseDir ?? S.SaveDir)));
-            if (dir.AvailableFreeSpace < inc.Total + (64 << 20)) { inc.State = XferState.Failed; inc.Error = "받는 쪽 저장 공간이 부족합니다"; InChanged?.Invoke(inc); await w.Json(new JsonObject { ["ok"] = false, ["error"] = inc.Error }, 413); return; }
+            if (Net.DriveOf(inc.BaseDir ?? S.SaveDir).AvailableFreeSpace < inc.Total - kept + (64 << 20)) { inc.State = XferState.Failed; inc.Local = true; inc.Error = Net.T("받는 쪽 저장 공간이 부족합니다", "Not enough space over there"); InChanged?.Invoke(inc); await No(413, inc.Error); return; }
         }
         catch { }
         // 폴더째 보낸 것: 맨 위 폴더 이름이 이미 있으면 "이름 (2)" 로 (기존 폴더에 섞이지 않게)
@@ -303,91 +317,142 @@ public sealed partial class Node : IDisposable
         if (!resume || known.Count > 0)
         try
         {
-            foreach (var top in inc.Files.Where(f => f.Dir.Length > 0).Select(f => f.Dir.Split(Path.DirectorySeparatorChar)[0]).Distinct().ToList())
-            {
-                string nu = known.TryGetValue(top, out var was) ? was : Net.UniqueDir(inc.Files.First(f => f.Dir.Length > 0).RuleBase ?? inc.BaseDir, top);
-                if (inc.Got != null) inc.Got.Tops[top] = nu;
-                if (nu != top) foreach (var f in inc.Files.Where(f => f.Dir == top || f.Dir.StartsWith(top + Path.DirectorySeparatorChar))) f.Dir = nu + f.Dir[top.Length..];
-            }
+            string Top(string d) => d.Split(Path.DirectorySeparatorChar)[0]; string root = inc.Files.FirstOrDefault(f => f.Dir.Length > 0)?.RuleBase ?? inc.BaseDir; var map = new Dictionary<string, string>();
+            foreach (var top in inc.Files.Where(f => f.Dir.Length > 0).Select(f => Top(f.Dir)).Concat(inc.Dirs.Select(Top)).Distinct()) { map[top] = known.TryGetValue(top, out var was) ? was : Net.UniqueDir(root, top); if (inc.Got != null) inc.Got.Tops[top] = map[top]; }
+            foreach (var f in inc.Files.Where(f => f.Dir.Length > 0)) f.Dir = map[Top(f.Dir)] + f.Dir[Top(f.Dir).Length..];
+            foreach (var d in inc.Dirs) try { Directory.CreateDirectory(Path.Combine(root, map[Top(d)] + d[Top(d).Length..])); } catch { }
         }
         catch { }
-        inc.State = inc.Files.All(f => f.Done) ? XferState.Done : XferState.Receiving; inc.RecvStarted = DateTime.Now; InChanged?.Invoke(inc);
+        inc.State = inc.DoneCount == inc.Files.Count ? XferState.Done : XferState.Receiving; inc.RecvStarted = DateTime.Now; inc.Last = Environment.TickCount64; InChanged?.Invoke(inc);
         if (inc.Got != null) Ledger.Save();
         var ans = new JsonObject { ["ok"] = true, ["token"] = inc.Token, ["stream"] = true, ["can"] = Can() };
         if (have.Count > 0) ans["have"] = have;
         await w.Json(ans);   // stream: 여러 파일을 요청 하나에 이어 받을 수 있음
     }
 
+    /// <summary>같은 묶음을 옛 연결로 받고 있으면 끊고, 받은 데까지 적어 둘 때까지 기다림</summary>
+    async Task StopOld(Incoming inc)
+    {
+        List<Incoming> old; lock (_lock) old = _in.Values.Where(x => x.Xid == inc.Xid && x.FromId == inc.FromId && x.State == XferState.Receiving).ToList();
+        foreach (var x in old)
+        {
+            x.Replaced = true; Hang(x); for (int i = 0; i < 100 && x.Open > 0; i++) await Task.Delay(50);
+            if (x.State == XferState.Receiving) { x.State = XferState.Failed; x.Error = Net.T("다른 연결로 이어 받음", "Continued over another connection"); InChanged?.Invoke(x); }
+        }
+    }
+    static void Hang(Incoming x) { lock (x.Live) foreach (var r in x.Live) r.Abort(); }
+    /// <summary>5초마다: 90초 동안 한 바이트도 안 온 연결은 끊고, 보내는 쪽이 말없이 사라진 묶음은 끝냄 ('받는 중' 이 영원히 남지 않게)</summary>
+    void Watch()
+    {
+        try
+        {
+            List<Incoming> l; lock (_lock) l = _in.Values.Where(x => x.State == XferState.Receiving).ToList();
+            foreach (var x in l)
+            {
+                long quiet = Environment.TickCount64 - Interlocked.Read(ref x.Last);
+                if (x.Open > 0) { if (quiet > 90_000) Hang(x); }
+                else if (quiet > (S.Lab("lab.delta") ? 1_800_000 : 120_000)) { x.State = XferState.Failed; x.Error = Net.T("보내는 쪽이 사라졌습니다", "The sender went away"); InChanged?.Invoke(x); }
+            }
+        }
+        catch { }
+    }
+
+    /// <summary>오는 길에 끊김 (이 기기 탓이 아님) · 내용이 보낸 것과 다름</summary>
+    sealed class Cut : IOException { public Cut(string m) : base(m) { } }
+    sealed class Damaged : IOException { public Damaged(string m) : base(m) { } }
+    async Task<int> Read(Req r, Incoming inc, Memory<byte> b)
+    {
+        int c; try { c = await r.Body.ReadAsync(b); } catch (Exception) { c = 0; }
+        if (c <= 0) throw new Cut(inc.Dropped ? Net.T("보내는 쪽에서 취소했습니다", "The sender cancelled") : Net.T("전송이 끊겼습니다", "The transfer was cut off"));
+        Interlocked.Exchange(ref inc.Last, Environment.TickCount64); return c;
+    }
+
     /// <summary>
     /// 파일 받기. i = 첫 파일, n = 이어 붙인 파일 수 (1.7.0~ '이어 보내기': 작은 파일 여러 개를 요청 하나에 차례로 붙여 보냄 → 파일마다 연결을 새로 열지 않아 훨씬 빠름).
-    /// 본문 = files[i..i+n-1] 의 바이트를 순서대로. 다 받은 파일은 하나씩 Done 이 됨
+    /// 본문 = files[i..i+n-1] 의 바이트를 순서대로. s=1 이면 파일마다 뒤에 전체 내용의 SHA-256 (32바이트)이 붙고, 맞을 때만 제 이름으로 저장 (1.11.3~). 다 받은 파일은 하나씩 Done 이 됨
     /// </summary>
     async Task HandleUpload(Req r, Res w)
     {
+        Task No(int code, string e) => w.Json(new JsonObject { ["ok"] = false, ["error"] = e }, code);
         Incoming inc; lock (_lock) _in.TryGetValue(r.Q("t") ?? "", out inc);
-        int n = int.TryParse(r.Q("n"), out var nn) ? nn : 1;
-        if (inc == null || inc.State != XferState.Receiving || !int.TryParse(r.Q("i"), out int i) || i < 0 || n < 1 || i + n > inc.Files.Count || inc.Files.Skip(i).Take(n).Any(f => f.Done))
-        { await w.Json(new JsonObject { ["ok"] = false, ["error"] = "잘못된 요청" }, 400); return; }
+        int n = int.TryParse(r.Q("n"), out var nn) ? nn : 1; bool sum = r.Q("s") == "1"; string wrong = Net.T("잘못된 요청", "Bad request");
+        if (inc == null || !int.TryParse(r.Q("i"), out int i) || i < 0 || n < 1 || n > inc.Files.Count || i + n > inc.Files.Count) { await No(400, wrong); return; }
+        lock (inc.Live)
+        {
+            if (inc.State != XferState.Receiving || inc.Dropped || inc.Replaced || inc.Files.Skip(i).Take(n).Any(f => f.Done || f.Busy)) n = 0;
+            else { for (int k = i; k < i + n; k++) inc.Files[k].Busy = true; inc.Live.Add(r); inc.Open++; inc.Last = Environment.TickCount64; }
+        }
+        if (n == 0) { await No(400, inc.State == XferState.Failed && inc.Error != null ? inc.Error : wrong); return; }
+        try { await Receive(r, w, inc, i, n, sum, wrong); }
+        finally { lock (inc.Live) { for (int k = i; k < i + n; k++) inc.Files[k].Busy = false; inc.Live.Remove(r); inc.Last = Environment.TickCount64; inc.Open--; } }
+    }
+    async Task Receive(Req r, Res w, Incoming inc, int i, int n, bool sum, string wrong)
+    {
+        Task No(int code, string e) => w.Json(new JsonObject { ["ok"] = false, ["error"] = e }, code);
         // 이어 받기: 앞에서 받아 둔 만큼(o)은 빼고 뒤만 옴
         long skip = long.TryParse(r.Q("o"), out var oo) ? oo : 0; var keep = n == 1 ? inc.Files[i].Part : null;
-        if (skip != 0 && (skip < 0 || keep == null || new FileInfo(keep.File) is not { Exists: true } kf || kf.Length != skip)) { await w.Json(new JsonObject { ["ok"] = false, ["error"] = "잘못된 요청" }, 400); return; }
+        if (skip != 0 && (skip < 0 || keep == null || new FileInfo(keep.File) is not { Exists: true } kf || kf.Length != skip)) { await No(400, wrong); return; }
         if (skip == 0 && keep != null) { Ledger.ForgetPart(keep, true); inc.Files[i].Part = null; keep = null; }
-        long want = inc.Files.Skip(i).Take(n).Sum(f => f.Size) - skip;
-        if (r.Length > want + 1 || (n > 1 && r.Length != want)) { await w.Json(new JsonObject { ["ok"] = false, ["error"] = "크기가 다릅니다" }, 400); return; }
-        var buf = new byte[1 << 16]; var sw = System.Diagnostics.Stopwatch.StartNew(); long last = 0;
+        long want = inc.Files.Skip(i).Take(n).Sum(f => f.Size) - skip + (sum ? 32L * n : 0);
+        if (r.Length > want + 1 || ((n > 1 || sum) && r.Length != want)) { await No(400, Net.T("크기가 다릅니다", "The size differs")); return; }
+        var buf = new byte[1 << 17]; var sw = System.Diagnostics.Stopwatch.StartNew(); long last = 0;
         for (int k = i; k < i + n; k++)
         {
-            var f = inc.Files[k];
-            string path, part;
+            var f = inc.Files[k]; string path = null, part = null; Ledger.Part note = keep;
             try
             {
                 if (keep != null) { path = keep.Final; part = keep.File; f.Got = skip; }
                 else
                 {
                     string dir = PlaceOf(inc, f, out string fname);
-                    lock (_lock) { path = Net.UniquePath(dir, fname); File.WriteAllBytes(path + ".part", Array.Empty<byte>()); }
-                    part = path + ".part";
+                    lock (_lock) { path = Net.UniquePath(dir, fname); File.WriteAllBytes(part = path + ".part", Array.Empty<byte>()); }
+                    // 받는 도중에 이 앱이 꺼져도: 짝지은 기기의 큰 파일은 이어 받고, 그 밖의 조각은 다음에 켤 때 치우게 미리 적어 둠
+                    if (f.Size >= PartMin) Ledger.KeepPart(note = new Ledger.Part { FromId = inc.FromId, Xid = inc.Trusted ? inc.Xid ?? "" : "", Name = f.Wire, Size = f.Size, M = f.M, Final = path, File = part });
                 }
-            }
-            catch (Exception ex) { inc.Error = ex.Message; inc.State = XferState.Failed; InChanged?.Invoke(inc); if (!w.Sent) await w.Json(new JsonObject { ["ok"] = false, ["error"] = ex.Message }, 500); return; }
-            try
-            {
-                await using (var fs = new FileStream(part, keep != null ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, true))
+                using var sha = sum ? System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256) : null;
+                if (sum && skip > 0)
+                    await using (var had = new FileStream(part, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 17, true))
+                        for (int c; (c = await had.ReadAsync(buf)) > 0;) { sha.AppendData(buf, 0, c); Interlocked.Exchange(ref inc.Last, Environment.TickCount64); }
+                await using (var fs = new FileStream(part, keep != null ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 16, true))
                 {
                     // 이 파일 크기만큼만 읽음 (뒤는 다음 파일)
-                    long left = f.Size - f.Got;
-                    while (left > 0)
+                    for (long left = f.Size - f.Got; left > 0;)
                     {
-                        int c = await r.Body.ReadAsync(buf.AsMemory(0, (int)Math.Min(buf.Length, left)));
-                        if (c <= 0) break;
-                        await fs.WriteAsync(buf.AsMemory(0, c)); f.Got += c; left -= c;
+                        int c = await Read(r, inc, buf.AsMemory(0, (int)Math.Min(buf.Length, left)));
+                        await fs.WriteAsync(buf.AsMemory(0, c)); sha?.AppendData(buf, 0, c); f.Got += c; left -= c;
                         if (sw.ElapsedMilliseconds - last > 250) { last = sw.ElapsedMilliseconds; InChanged?.Invoke(inc); }
                     }
-                    if (n == 1 && left == 0 && await r.Body.ReadAsync(buf.AsMemory(0, 1)) > 0) throw new InvalidDataException("크기 초과");
+                    if (sum)
+                    {
+                        for (int at = 0; at < 32;) at += await Read(r, inc, buf.AsMemory(at, 32 - at));
+                        if (!sha.GetHashAndReset().AsSpan().SequenceEqual(buf.AsSpan(0, 32))) throw new Damaged(Net.T("받은 내용이 보낸 것과 달라 버렸습니다: ", "What arrived differs from what was sent, so it was discarded: ") + f.Name);
+                    }
+                    else if (n == 1 && await r.Body.ReadAsync(buf.AsMemory(0, 1)) > 0) throw new Damaged(Net.T("크기가 다릅니다", "The size differs"));
                 }
-                if (f.Got != f.Size) throw new IOException("전송이 끊겼습니다");
-                if (keep != null) { lock (_lock) if (File.Exists(path)) path = Net.UniquePath(Path.GetDirectoryName(path), Path.GetFileName(path)); Ledger.ForgetPart(keep, false); }
-                File.Move(part, path);
-                f.SavedPath = path; f.Done = true; Ledger.Add(inc.Got, f);
-                if (inc.Files.All(x => x.Done)) { inc.State = XferState.Done; if (inc.Got != null) Ledger.Save(); }
+                if (new FileInfo(part).Length != f.Size) throw new IOException(Net.T("파일을 끝까지 쓰지 못했습니다", "The file could not be written completely"));
+                lock (_lock) { if (File.Exists(path)) path = Net.UniquePath(Path.GetDirectoryName(path), Path.GetFileName(path)); File.Move(part, path); }
+                if (note != null) Ledger.ForgetPart(note, false);
+                Arrived(inc, f, path);
                 if (n == 1 || k == i + n - 1 || sw.ElapsedMilliseconds - last > 250) { last = sw.ElapsedMilliseconds; InChanged?.Invoke(inc); }
             }
             catch (Exception ex)
             {
-                // 짝지은 기기의 큰 파일은 받은 데까지 남겨 두고 다음에 그 뒤부터 (사흘). 그 밖은 지움
-                bool kept = false;
-                lock (_lock)
-                    if (inc.Trusted && !inc.Dropped && inc.Xid != null && f.Got >= PartMin && f.Got < f.Size && ex is not InvalidDataException)
-                    { Ledger.KeepPart(new Ledger.Part { FromId = inc.FromId, Xid = inc.Xid, Name = f.Wire, Size = f.Size, M = f.M, Final = path, File = part }); kept = true; }
-                if (!kept) { try { File.Delete(part); } catch { } if (keep != null) Ledger.ForgetPart(keep, false); }
+                // 짝지은 기기의 큰 파일은 끊겼을 때만 받은 데까지 남겨 두고 다음에 그 뒤부터 (사흘). 이 기기의 문제(공간 부족 등) · 내용이 다름 · 취소면 지움
+                bool keepIt = ex is Cut && inc.Trusted && !inc.Dropped && inc.Xid != null && note != null && f.Got >= PartMin && f.Got < f.Size;
+                if (!keepIt) { if (note != null) Ledger.ForgetPart(note, false); if (part != null) try { File.Delete(part); } catch { } }
                 if (inc.Got != null) Ledger.Save();
-                f.Got = 0; inc.Error = ex.Message; inc.State = XferState.Failed;
+                f.Got = 0; inc.Local = ex is not (Cut or Damaged); inc.Error = ex.Message; inc.State = XferState.Failed;
                 InChanged?.Invoke(inc);
-                if (!w.Sent) await w.Json(new JsonObject { ["ok"] = false, ["error"] = ex.Message, ["done"] = k - i }, 500);
+                if (!w.Sent && ex is not Cut) await w.Json(new JsonObject { ["ok"] = false, ["error"] = ex.Message, ["done"] = k - i, ["bad"] = ex is Damaged }, ex is Damaged ? 409 : 500);
                 return;
             }
         }
         await w.Json(new JsonObject { ["ok"] = true, ["done"] = n });
+    }
+    void Arrived(Incoming inc, InFile f, string path)
+    {
+        f.Got = f.Size; f.SavedPath = path; f.Done = true; Ledger.Add(inc.Got, f);
+        if (Interlocked.Increment(ref inc.DoneCount) == inc.Files.Count) { inc.State = XferState.Done; if (inc.Got != null) Ledger.Save(); }
     }
 
     public void Forget(Incoming inc) { lock (_lock) _in.Remove(inc.Token); }

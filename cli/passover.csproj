@@ -8,7 +8,7 @@
     <Nullable>disable</Nullable>
     <AssemblyName>passover</AssemblyName>
     <RootNamespace>PassOver.Cli</RootNamespace>
-    <Version>1.11.2</Version>
+    <Version>1.11.3</Version>
     <InvariantGlobalization>true</InvariantGlobalization>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>

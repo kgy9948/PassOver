@@ -6,7 +6,13 @@ namespace ShareNow.App;
 public sealed partial class MainForm
 {
     // ───────────── 클라우드 메모 ─────────────
-    TextBox _token, _memo; ListBox _memos; Label _memoMsg; List<Gist.Memo> _memoList = new(); string _memoName;
+    TextBox _token, _memo; ListBox _memos; Label _memoMsg; List<Gist.Memo> _memoList = new(); string _memoName, _memoWas = "";
+    string DraftFile => Path.Combine(Settings.Dir, "memo-draft.json");
+    static string Lf(string t) => t.Replace("\r\n", "\n");
+    bool MemoDirty => _memo != null && Lf(_memo.Text) != Lf(_memoWas) && _memo.Text.Trim().Length > 0;
+    /// <summary>저장하지 않은 메모: 창을 닫거나 PC 가 꺼져도 다음에 그대로 보이게</summary>
+    void KeepMemo() { if (_memo == null) return; if (MemoDirty) JsonFile.Write(DraftFile, new System.Text.Json.Nodes.JsonObject { ["name"] = _memoName, ["was"] = _memoWas, ["text"] = _memo.Text }); else foreach (var f in new[] { DraftFile, DraftFile + ".bak" }) try { File.Delete(f); } catch { } }
+    bool LeaveMemo() => !MemoDirty || Dlg.Ask(this, L("클라우드 메모", "Cloud memos"), L("쓰던 메모를 저장하지 않았습니다", "This memo is not saved"), L("계속하면 쓰던 글이 사라집니다.", "What you wrote is lost if you go on."), L("버리고 계속", "Discard it")) == true;
 
     void BuildMemo(FlowLayoutPanel page)
     {
@@ -20,21 +26,23 @@ public sealed partial class MainForm
         _memos.SelectedIndexChanged += (_, _) =>
         {
             if (_memos.SelectedIndex < 0 || _memos.SelectedIndex >= _memoList.Count) return;
-            _memoName = _memoList[_memos.SelectedIndex].Name;
-            _memo.Text = _memoList[_memos.SelectedIndex].Text.Replace("\r\n", "\n").Replace("\n", "\r\n");
+            var pick = _memoList[_memos.SelectedIndex]; if (pick.Name == _memoName) return;
+            if (!LeaveMemo()) { _memos.SelectedIndex = _memoList.FindIndex(x => x.Name == _memoName); return; }
+            _memoName = pick.Name; _memo.Text = _memoWas = Lf(pick.Text).Replace("\n", "\r\n");
         };
         c.Add(Ui.Sub(L("쓰기", "Write")));
         _memo = c.Add(Ui.Input(new TextBox { Multiline = true, Height = 180, BorderStyle = BorderStyle.FixedSingle, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true, Tag = "fill", PlaceholderText = L("메모", "Memo") }));
         c.Add(new Row(
-            Btn(L("새 메모", "New memo"), (_, _) => { _memoName = null; _memo.Text = ""; _memos.ClearSelected(); _memo.Focus(); }, glyph: Ui.GAdd),
+            Btn(L("새 메모", "New memo"), (_, _) => { if (!LeaveMemo()) return; _memoName = null; _memo.Text = _memoWas = ""; _memos.ClearSelected(); _memo.Focus(); }, glyph: Ui.GAdd),
             Btn(L("Gist 에 저장", "Save to Gist"), async (_, _) => await SaveMemo(), FlatButton.Kind.Primary, Ui.GCloud),
-            Btn(L("클립보드에서", "From clipboard"), (_, _) => { try { _memo.Text = Clipboard.GetText(); } catch { } }, glyph: Ui.GPaste),
-            Btn(L("복사", "Copy"), (_, _) => { if (_memo.Text.Length > 0) Clipboard.SetText(_memo.Text); }, glyph: Ui.GCopy),
+            Btn(L("클립보드에서", "From clipboard"), (_, _) => { try { string t = Clipboard.GetText(); if (t.Length > 0) _memo.SelectedText = Lf(t).Replace("\n", "\r\n"); } catch { } }, glyph: Ui.GPaste),
+            Btn(L("복사", "Copy"), (_, _) => { try { if (_memo.Text.Length > 0) Clipboard.SetText(_memo.Text); } catch { } }, glyph: Ui.GCopy),
             Btn(L("지우기", "Delete"), async (_, _) => await DeleteMemo(), FlatButton.Kind.Danger, Ui.GDelete)));
         c.Add(new Row(Btn(L("웹 메모 링크로 공유", "Share as web memo link"), (_, _) => WebMemo(), glyph: Ui.GLink), Btn(L("새로 고침", "Refresh"), async (_, _) => await LoadMemos(), glyph: Ui.GSync),
             Btn(L("Gist 열기", "Open Gist"), async (_, _) => { try { App.OpenUrl(await new Gist(S.GistToken).Url()); } catch (Exception ex) { _memoMsg.Text = ex.Message; } }, glyph: Ui.GGlobe)));
         _memoMsg = c.Add(Ui.Sub(""));
-        Shown += async (_, _) => { if (S.GistToken.Length > 0) await LoadMemos(); else _memoMsg.Text = L("GitHub 토큰을 넣으면 메모를 불러옵니다.", "Enter a GitHub token to load your memos."); };
+        if (JsonFile.Read(DraftFile) is System.Text.Json.Nodes.JsonObject d) { _memoName = (string)d["name"]; _memoWas = (string)d["was"] ?? ""; _memo.Text = (string)d["text"] ?? ""; _memoMsg.Text = L("지난번에 저장하지 않은 메모입니다", "This memo was not saved last time"); }
+        BeginInvoke(async () => { if (_memoMsg.Text.Length > 0 && S.GistToken.Length == 0) return; if (S.GistToken.Length > 0) await LoadMemos(); else _memoMsg.Text = L("GitHub 토큰을 넣으면 메모를 불러옵니다.", "Enter a GitHub token to load your memos."); });
     }
 
     async Task LoadMemos()
@@ -53,14 +61,15 @@ public sealed partial class MainForm
     async Task SaveMemo()
     {
         if (S.GistToken.Length == 0) { _memoMsg.Text = L("먼저 GitHub 토큰을 넣으세요", "Enter a GitHub token first"); return; }
-        try { _memoName = await new Gist(S.GistToken).Save(_memoName, _memo.Text.Replace("\r\n", "\n")); string n = _memoName; await LoadMemos(); _memoMsg.Text = L("저장했습니다 ✓ ", "Saved ✓ ") + n; }
+        string wrote = _memo.Text;
+        try { _memoName = await new Gist(S.GistToken).Save(_memoName, Lf(wrote)); _memoWas = wrote; KeepMemo(); string n = _memoName; await LoadMemos(); _memoMsg.Text = L("저장했습니다 ✓ ", "Saved ✓ ") + n; }
         catch (Exception ex) { _memoMsg.Text = L("실패: ", "Failed: ") + ex.Message; }
     }
     async Task DeleteMemo()
     {
         if (_memoName == null) return;
         if (MessageBox.Show(this, L("이 메모를 지울까요? (Gist 에서도 지워집니다)", "Delete this memo? (It is removed from the Gist too)"), "PassOver", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
-        try { await new Gist(S.GistToken).Delete(_memoName); _memoName = null; _memo.Text = ""; await LoadMemos(); }
+        try { await new Gist(S.GistToken).Delete(_memoName); _memoName = null; _memo.Text = _memoWas = ""; KeepMemo(); await LoadMemos(); }
         catch (Exception ex) { _memoMsg.Text = L("실패: ", "Failed: ") + ex.Message; }
     }
 

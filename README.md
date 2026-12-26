@@ -16,6 +16,7 @@
 
 - 클립보드 주고받기 (짝지은 기기) · Shared clipboard between paired devices
 - 클라우드 메모: 내 GitHub 비밀 Gist · 웹 메모 링크 (서버 없이 링크 안에) · Cloud memos in your private Gist, or a web memo link with no server
+- 파일마다 내용이 똑같이 도착했는지 확인하고, 다르면 다시 보냄 (양쪽 1.11.3 이상) · Every file is checked on arrival and sent again if it differs (1.11.3 or newer on both sides)
 - 폴더째 보내면 받는 쪽에 같은 폴더 구조로 · 보내는 중 취소 · 속도 · 남은 시간 · Send whole folders (same structure on the other side), cancel, speed and time left
 - 폰도 PC 처럼: 뒤에서 끝까지 보내기 (알림에 진행률) · 여러 기기에 한 번에 · 공유 메뉴에서 기기 바로 고르기 · 주고받은 기록 · Phone sends like the PC: keeps going in the background, several devices at once, pick a device right in the Share menu, saved history
 - 받는 쪽에 Wi-Fi 가 없어도: 폰 · PC 핫스팟 한 번에, 인터넷 너머 P2P (앱 안), 짝지은 기기는 같은 망 → Tailscale → VPN → 인터넷 순으로 알아서, UPnP 포트 자동 열기 (선택) · No Wi-Fi on the other side? Phone or PC hotspot in one tap, P2P over the internet inside the app, paired devices find the way (LAN → Tailscale → VPN → internet), optional UPnP port opening
@@ -57,4 +58,4 @@ passover memo list | add | rm            # GitHub Gist 메모 (passover memo tok
 
 ## 라이선스 · License
 MIT · NAMU.LABS · AI(Claude Code)로 만들었습니다 · Made with AI (Claude Code).
-QR: [QRCoder](https://github.com/codebude/QRCoder) (MIT) · [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT) · [QR Code generator library](https://github.com/nayuki/QR-Code-generator) (MIT).
+Android 안내 문장 · notice text: [FreeDroidWarn](https://github.com/woheller69/FreeDroidWarn) — woheller69, Apache License 2.0 (text and links) · QR: [QRCoder](https://github.com/codebude/QRCoder) (MIT) · [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT) · [QR Code generator library](https://github.com/nayuki/QR-Code-generator) (MIT).

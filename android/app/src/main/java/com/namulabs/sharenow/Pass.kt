@@ -65,7 +65,7 @@ object Auth {
     }
 }
 
-fun canList() = JSONArray(listOfNotNull("note", "part", "proof", if (Store.allowRecall.value) "recall" else null))
+fun canList() = JSONArray(listOfNotNull("note", "part", "proof", "sum", "many", "dirs", "why", if (Store.allowRecall.value) "recall" else null))
 
 /** 파일의 실제 크기 · 바뀐 때 (밀리초). 열 수 없으면 null */
 fun stampOf(c: Context, u: Uri): Pair<Long, Long>? = try { c.contentResolver.openFileDescriptor(u, "r")?.use { val s = Os.fstat(it.fileDescriptor); s.st_size to s.st_mtim.let { t -> t.tv_sec * 1000 + t.tv_nsec / 1_000_000 } } } catch (e: Exception) { null }
@@ -82,7 +82,7 @@ object Ledger {
     private var got: MutableList<Got>? = null; private var parts: MutableList<Part>? = null
     private fun gf(c: Context) = File(c.filesDir, "got.json"); private fun pf(c: Context) = File(c.filesDir, "parts.json")
     private fun arr(f: File) = try { JSONArray(f.readText()) } catch (_: Exception) { JSONArray() }
-    private fun write(f: File, s: String) { try { val t = File(f.path + ".tmp"); t.writeText(s); t.renameTo(f) } catch (_: Exception) {} }
+    fun write(f: File, s: String) { try { val t = File(f.path + ".tmp"); t.writeText(s); t.renameTo(f) } catch (_: Exception) {} }
     private fun load(c: Context) {
         if (got != null) return
         got = arr(gf(c)).let { a -> (0 until a.length()).map { a.getJSONObject(it) }.map { o -> Got(o.getString("xid"), o.optString("from"), o.optString("name"), o.optBoolean("trusted"), o.optString("t"), o.optLong("at"),
@@ -98,13 +98,13 @@ object Ledger {
         if (!gf(c).exists() && !pf(c).exists()) return@synchronized
         load(c); val now = System.currentTimeMillis()
         if (got!!.removeAll { now - it.at > 7 * 86400_000L }) save(c)
-        val old = parts!!.filter { now - it.at > 3 * 86400_000L }; if (old.isNotEmpty()) { old.forEach { delete(c, it.uri) }; parts!!.removeAll(old); saveParts(c) }
+        val old = parts!!.filter { now - it.at > 3 * 86400_000L || it.xid.isEmpty() }; if (old.isNotEmpty()) { old.forEach { delete(c, it.uri) }; parts!!.removeAll(old); saveParts(c) }
     }
     fun find(c: Context, xid: String?, from: String?) = synchronized(this) { load(c); got!!.firstOrNull { it.xid == xid && it.from == from } }
     fun begin(c: Context, inc: Incoming): Got = synchronized(this) { load(c)
         val g = got!!.firstOrNull { it.xid == inc.xid && it.from == inc.fromId } ?: Got(inc.xid!!, inc.fromId ?: "", inc.fromName, inc.trusted, inc.token).also { got!!.add(0, it); while (got!!.size > 300) got!!.removeAt(got!!.size - 1) }
         g.token = inc.token; g.at = System.currentTimeMillis(); g }
-    fun add(c: Context, g: Got?, f: InFile) { if (g == null || f.uri == null) return; val s = stampOf(c, f.uri!!); synchronized(this) { g.files += F(f.uri.toString(), f.size, s?.second ?: 0, f.wire, f.m) } }
+    fun add(g: Got?, f: InFile, s: Pair<Long, Long>?) { if (g == null || f.uri == null) return; synchronized(this) { g.files += F(f.uri.toString(), f.size, s?.second ?: 0, f.wire, f.m) } }
     fun had(c: Context, g: Got?, f: InFile, used: MutableSet<String>) = synchronized(this) { g?.files?.firstOrNull { it.uri !in used && it.wire == f.wire && it.size == f.size && it.srcM == f.m && (it.taken || stampOf(c, Uri.parse(it.uri)) != null) } }
     fun opened(c: Context, uris: List<String>) = synchronized(this) { load(c); val s = uris.toSet(); var ch = false; got!!.forEach { g -> g.files.forEach { if (it.uri in s && !it.opened) { it.opened = true; ch = true } } }; if (ch) save(c) }
 
@@ -155,7 +155,7 @@ data class SaveRule(val kind: String = "image", val from: String = "", val fromN
 }
 
 /** 묶음 하나를 보낼 때 함께 가는 것 · 받는 쪽이 답한 것 */
-class SendInfo(val xid: String = Store.rndUrl(12), val title: String? = null, val note: String? = null) {
+class SendInfo(val xid: String = Store.rndUrl(12), val title: String? = null, val note: String? = null, val dirs: List<String> = emptyList(), /** 열 수 없어 빠진 폴더 */ val missing: List<String> = emptyList()) {
     @Volatile var token: String? = null; @Volatile var can: Set<String> = emptySet(); var noteSent = false; var onAsked: (() -> Unit)? = null
 }
 class RecallResult(val taken: Int, val opened: Int, val changed: Int, val gone: Int, val off: Boolean, val late: Boolean)
@@ -166,7 +166,7 @@ object Route {
     fun canOf(o: JSONObject) = o.optJSONArray("can")?.let { a -> (0 until a.length()).map { a.optString(it) }.toSet() } ?: emptySet()
     fun find(c: Context, id: String, first: List<String?> = emptyList(), timeoutMs: Long = 3000): Way? = runBlocking(Dispatchers.IO) {
         val t = Store.trusted.firstOrNull { it.id == id }
-        val urls = (first.filterNotNull() + listOfNotNull(Node.peers.toList().firstOrNull { it.id == id }?.base, Known.get(c, id)?.base?.ifEmpty { null }) + Known.addrsOf(c, id).map { "http://$it" } + listOfNotNull(t?.addr?.let { "http://$it:$DEFAULT_PORT" })).distinct().take(12)
+        val urls = (first.filterNotNull() + listOfNotNull(Node.peers.toList().firstOrNull { it.id == id }?.base, Known.get(c, id)?.base?.ifEmpty { null }) + Known.addrsOf(c, id).map { "http://$it" } + listOfNotNull(t?.addr?.let { baseOf(it) })).distinct().take(12)
         urls.map { u -> async { try {
             val nonce = Store.rndUrl(18); val o = Client.info(u, timeoutMs, "?who=${Uri.encode(Store.id)}&n=$nonce"); val can = canOf(o)
             if (o.optString("id") != id) null else { val ok = t != null && Proof.same(o.strOrNull("proof"), Proof.make(t.key, nonce, id)); if (!ok && "proof" in can) null else Way(u, can, ok) }

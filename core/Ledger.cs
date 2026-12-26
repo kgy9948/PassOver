@@ -5,17 +5,34 @@ using System.Text.Json.Nodes;
 
 namespace ShareNow;
 
-/// <summary>작은 json 파일 하나 (임시 파일에 쓰고 바꿔 끼움)</summary>
-static class JsonFile
+/// <summary>작은 json 파일 하나: 디스크까지 쓴 뒤 바꿔 끼우고, 바로 전 것을 .bak 으로 남김. 깨져 있으면 .bak 에서 읽음 (깨진 것은 .broken 으로)</summary>
+public static class JsonFile
 {
-    public static JsonNode Read(string path) { try { return File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path)) : null; } catch { return null; } }
-    public static void Write(string path, JsonNode n)
+    static readonly object Gate = new();
+    static readonly JsonSerializerOptions Wide = new() { WriteIndented = true };
+    public static JsonNode Read(string path)
     {
+        lock (Gate)
+        {
+            for (int i = 0; i < 4 && File.Exists(path); i++)
+                try { return JsonNode.Parse(File.ReadAllText(path)) ?? throw new JsonException(); }
+                catch (IOException) { Thread.Sleep(40); }   // 백신 · 다른 프로그램이 잠깐 붙잡음
+                catch { try { File.Copy(path, path + ".broken", true); } catch { } break; }
+            try { if (!File.Exists(path + ".bak")) return null; var n = JsonNode.Parse(File.ReadAllText(path + ".bak")); File.Copy(path + ".bak", path, true); return n; } catch { return null; }
+        }
+    }
+    public static void Write(string path, JsonNode n, bool wide = false) => WriteText(path, wide ? n.ToJsonString(Wide) : n.ToJsonString());
+    public static void WriteText(string path, string text)
+    {
+        lock (Gate)
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            string tmp = path + ".tmp"; File.WriteAllText(tmp, n.ToJsonString()); File.Move(tmp, path, true);
-            if (!OperatingSystem.IsWindows()) try { File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+            Directory.CreateDirectory(Path.GetDirectoryName(path)); string tmp = path + "." + Environment.ProcessId + ".tmp";
+            using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None)) { f.Write(new UTF8Encoding(false).GetBytes(text)); f.Flush(true); }
+            if (!OperatingSystem.IsWindows()) try { File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+            for (int i = 0; ; i++)
+                try { if (File.Exists(path)) File.Replace(tmp, path, path + ".bak"); else File.Move(tmp, path); break; }
+                catch (Exception e) when (i < 5 && e is IOException or UnauthorizedAccessException) { Thread.Sleep(40); }
         }
         catch { }
     }
@@ -33,7 +50,7 @@ public sealed class Ledger
         public Dictionary<string, string> Tops = new();
     }
     /// <summary>끊긴 파일의 받은 데까지 (parts.json, 사흘 뒤 지움)</summary>
-    public sealed class Part { public string FromId, Xid, Name, Final, File; public long Size, M; public DateTime At = DateTime.UtcNow; }
+    public sealed class Part { /* Xid 가 비면 이어 받을 수 없는 것: 받다가 앱이 꺼지면 다음에 켤 때 치움 */ public string FromId, Xid, Name, Final, File; public long Size, M; public DateTime At = DateTime.UtcNow; }
 
     readonly string _dir; readonly object _lock = new();
     List<Got> _got; List<Part> _parts;
@@ -71,7 +88,7 @@ public sealed class Ledger
             if (!File.Exists(GotPath) && !File.Exists(PartPath)) return;
             Load();
             if (_got.RemoveAll(g => (DateTime.UtcNow - g.At).TotalDays > 7) > 0) SaveGot();
-            var old = _parts.Where(p => (DateTime.UtcNow - p.At).TotalDays > 3 || !File.Exists(p.File)).ToList();
+            var old = _parts.Where(p => !File.Exists(p.File) || (DateTime.UtcNow - p.At).TotalDays > 3 || string.IsNullOrEmpty(p.Xid) && (DateTime.UtcNow - File.GetLastWriteTimeUtc(p.File)).TotalMinutes > 2).ToList();
             foreach (var p in old) { Drop(p.File); _parts.Remove(p); }
             if (old.Count > 0) SaveParts();
         }
@@ -92,8 +109,12 @@ public sealed class Ledger
     public void Save() { lock (_lock) { Load(); SaveGot(); } }
     /// <summary>파일 하나를 다 받음. 저장은 묶음이 끝날 때 한 번</summary>
     public void Add(Got g, InFile f) { if (g != null) lock (_lock) g.Files.Add(new GotFile { Path = f.SavedPath, Size = f.Size, M = MTime(f.SavedPath), Wire = f.Wire, SrcM = f.M }); }
-    /// <summary>이 묶음에서 이미 다 받은 파일이면 저장한 곳</summary>
-    public string Had(Got g, InFile f, HashSet<string> used) { lock (_lock) return g?.Files.FirstOrDefault(x => !used.Contains(x.Path) && x.Wire != null && x.Wire == f.Wire && x.Size == f.Size && x.SrcM == f.M && (x.Taken || File.Exists(x.Path)))?.Path; }
+    /// <summary>이 묶음에서 이미 다 받은 파일이면 저장한 곳을 알려 주는 함수 (파일이 많아도 빠르게 이름으로 찾음)</summary>
+    public Func<InFile, HashSet<string>, string> Had(Got g)
+    {
+        ILookup<string, GotFile> by; lock (_lock) by = g?.Files.Where(x => x.Wire != null).ToLookup(x => x.Wire);
+        return (f, used) => by?[f.Wire ?? ""].FirstOrDefault(x => !used.Contains(x.Path) && x.Size == f.Size && x.SrcM == f.M && (x.Taken || File.Exists(x.Path)))?.Path;
+    }
 
     /// <summary>이 기기에서 열어 봄 → 보낸 쪽이 거둘 수 없음</summary>
     public void Opened(IEnumerable<string> paths)

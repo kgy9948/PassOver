@@ -19,6 +19,7 @@ static class Program
     internal static string TestTag => !Test ? "" : ".test" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(Environment.GetEnvironmentVariable("SHARENOW_HOME")).ToLowerInvariant())))[..8];
     static string PipeName => "ShareNow-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(Environment.UserDomainName + "\\" + Environment.UserName)))[..12] + TestTag;
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
     [STAThread]
     static int Main(string[] args)
     {
@@ -47,7 +48,7 @@ static class Program
             try
             {
                 using var c = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
-                c.Connect(3000);
+                c.Connect(3000); AllowSetForegroundWindow(-1);   // 켜져 있는 쪽이 자기 창을 앞으로 가져올 수 있게
                 var msg = Encoding.UTF8.GetBytes(string.Join("\n", args.Length == 0 ? new[] { "--show" } : args));
                 c.Write(msg); c.Flush();
             }

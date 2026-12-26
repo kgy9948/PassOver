@@ -19,6 +19,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -28,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -51,6 +54,9 @@ private fun c(rgb: Long) = Color(0xFF000000 or rgb)
 private val Light = Pal(false, c(0xF5F6FA), c(0xFFFFFF), c(0xF0F1F6), c(0xE3E5EC), c(0x15171C), c(0x6A6F7E), c(0x3647C9), c(0xEBEDFA), c(0xDC3545), c(0x2EA043))
 private val Dark = Pal(true, c(0x111215), c(0x1B1C21), c(0x24262D), c(0x2E3038), c(0xECECF1), c(0x9A9CAA), c(0x8691DF), c(0x232538), c(0xFF5D6C), c(0x46D17E))
 internal val LP = staticCompositionLocalOf { Dark }
+/** 'Android 개발자 확인' 안내 창의 색 */
+internal fun warnLook(c: android.content.Context): FreeDroidWarn.Look { val p = when (Store.theme) { "dark" -> Dark; "light" -> Light; else -> if (NowBoot.systemDark(c)) Dark else Light }
+    return FreeDroidWarn.Look(p.surface.toArgb(), p.text.toArgb(), p.sub.toArgb(), p.border.toArgb(), p.accent.toArgb(), 16f) }
 
 @Composable
 internal fun NowCard(title: String? = null, sub: String? = null, content: @Composable ColumnScope.() -> Unit) {
@@ -88,7 +94,8 @@ internal fun Toggle(title: String, sub: String?, checked: Boolean, onChange: (Bo
 }
 
 class MainActivity : ComponentActivity() {
-    companion object { var visible = false; val asking = mutableStateOf<Incoming?>(null); val staged = mutableStateListOf<SharedItem>(); val stagedText = mutableStateOf("")
+    companion object { var visible = false; val staged = mutableStateListOf<SharedItem>(); val stagedDirs = mutableStateListOf<String>(); val stagedMissing = mutableStateListOf<String>()
+        fun clearStaged() { staged.clear(); stagedDirs.clear(); stagedMissing.clear() }; val stagedText = mutableStateOf("")
         /** 실험실 › 모두 되돌리기 뒤 스위치를 다시 그리기 */
         val labsVer = mutableIntStateOf(0) }
     private val perm = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
@@ -102,7 +109,7 @@ class MainActivity : ComponentActivity() {
             perm.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
         // 앱을 열면 받기도 켬 (같은 Wi-Fi 기기 찾기 · 받기). 알림의 '끄기'로 끔
         NodeService.start(this)
-        handleShare(intent)
+        if (b == null) handleShare(intent)   // 화면을 돌려 다시 만들어질 때 또 올리지 않음
         setContent {
             val sys = isSystemInDarkTheme(); var theme by remember { mutableStateOf(Store.theme) }
             val p = when (theme) { "dark" -> Dark; "light" -> Light; else -> if (sys) Dark else Light }
@@ -111,8 +118,10 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(LP provides p) { MaterialTheme(scheme) { App { theme = it; Store.theme = it; Store.save() } } }
         }
         NowBoot.play(this, b, when (Store.theme) { "dark" -> true; "light" -> false; else -> NowBoot.systemDark(this) })
+        // 아이콘으로 켰을 때만. 처음 설정 · 짝 확인 카드 · 묻는 창 · 주고받는 중이면 끝난 뒤에
+        FreeDroidWarn.attach(this, b, { warnLook(this) }, ready = { Store.setupDone && (Store.pairsLooked.value || Store.trusted.isEmpty()) && !NowBoot.showing && !Sends.active && Node.incoming.none { it.state.value <= XState.Receiving } })
     }
-    override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (directShare(i)) moveTaskToBack(true) else handleShare(i) }
+    override fun onNewIntent(i: Intent) { FreeDroidWarn.newIntent(this, i); super.onNewIntent(i); if (directShare(i)) moveTaskToBack(true) else handleShare(i) }
 
     /** 다른 앱이 공유로 준 것. 이 앱 자신의 파일(설정 · 짝 열쇠)을 가리키는 주소는 받지 않음: 다른 앱이 그것을 밖으로 보내게 할 수 있었음 */
     private fun shareUris(i: Intent): List<Uri> = rawUris(i).filter { it.scheme == "content" && it.authority?.substringAfterLast('@') != "$packageName.files" && it.authority?.substringAfterLast('@') != "com.namulabs.sharenow.files" }
@@ -129,6 +138,7 @@ class MainActivity : ComponentActivity() {
         val sc = i.getStringExtra(Intent.EXTRA_SHORTCUT_ID)?.takeIf { it.startsWith("dev:") } ?: return false
         val t = Sends.targetFor(this, sc.removePrefix("dev:")) ?: return false
         val uris = shareUris(i); val items = uris.mapNotNull { describe(this, it) }
+        if (items.size != uris.size) return false   // 바로 읽을 수 없는 것이 섞임: 빼고 보내지 않고 화면에서
         val text = if (uris.isEmpty()) i.getStringExtra(Intent.EXTRA_TEXT) else null
         if (items.isEmpty() && text.isNullOrBlank()) return false
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false   // 진행 알림을 못 보이면 화면에서
@@ -144,7 +154,11 @@ class MainActivity : ComponentActivity() {
         i ?: return
         if (i.action != Intent.ACTION_SEND && i.action != Intent.ACTION_SEND_MULTIPLE) return
         val uris = shareUris(i)
-        staged.clear(); uris.mapNotNull { describe(this, it) }.let { staged.addAll(it) }
+        clearStaged()
+        if (uris.isNotEmpty()) Thread {
+            val l = uris.map { describeOrCopy(this, it) }; val bad = l.count { it == null }
+            runOnUiThread { staged.addAll(l.filterNotNull()); if (bad > 0) Toast.makeText(this, L("${bad}개는 읽을 수 없어 넣지 못했습니다", "$bad could not be read and were left out"), Toast.LENGTH_LONG).show() }
+        }.start()
         i.getStringExtra(Intent.EXTRA_TEXT)?.let { if (uris.isEmpty()) stagedText.value = it }
         tab.intValue = 0
     }
@@ -160,7 +174,7 @@ private fun App(setTheme: (String) -> Unit) {
                 .forEach { (t, ic, i) -> NavigationBarItem(tab.intValue == i, { tab.intValue = i }, { Icon(ic, null) }, label = { Text(t) }) }
         }
     }) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(pad).consumeWindowInsets(pad).imePadding().fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(listOf(L("보내기", "Send"), L("받기 · 기기", "Receive & devices"), L("클라우드 메모", "Cloud memos"), L("설정", "Settings"))[tab.intValue], fontSize = 26.sp, fontWeight = FontWeight.Bold, color = p.text, modifier = Modifier.padding(top = 8.dp))
             when (tab.intValue) { 0 -> SendPage(); 1 -> ReceivePage(); 2 -> MemoPage(); else -> SettingsPage(setTheme) }
             Spacer(Modifier.height(20.dp))
@@ -176,8 +190,8 @@ private fun App(setTheme: (String) -> Unit) {
 @Composable
 private fun SetupDialog(setTheme: (String) -> Unit) {
     val p = LP.current; val ctx = LocalContext.current
-    var step by remember { mutableIntStateOf(0) }
-    var name by remember { mutableStateOf(Store.name) }; var theme by remember { mutableStateOf(Store.theme) }; var auto by remember { mutableStateOf(Store.autoAccept) }
+    var step by rememberSaveable { mutableIntStateOf(0) }
+    var name by rememberSaveable { mutableStateOf(Store.name) }; var theme by rememberSaveable { mutableStateOf(Store.theme) }; var auto by rememberSaveable { mutableStateOf(Store.autoAccept) }
     fun finish(apply: Boolean) {
         if (apply) { if (name.isNotBlank()) Store.name = name.trim(); Store.autoAccept = auto; Store.theme = theme; setTheme(theme); Node.refresh() }
         Store.setupDone = true; Store.save()
@@ -238,9 +252,9 @@ private fun SetupDialog(setTheme: (String) -> Unit) {
 
 @Composable
 private fun AskDialog() {
-    val inc = MainActivity.asking.value ?: return
-    if (inc.state.value != XState.Asking) { MainActivity.asking.value = null; return }
-    fun done(y: Boolean) { inc.decision.complete(y); MainActivity.asking.value = null }
+    // 여럿이 한꺼번에 물으면 먼저 온 것부터 하나씩
+    val inc = Node.incoming.toList().lastOrNull { it.asks.value && it.state.value == XState.Asking } ?: return
+    fun done(y: Boolean) { inc.decision.complete(y); inc.asks.value = false }
     AlertDialog(onDismissRequest = {}, title = { Text(L("${inc.fromName} 이(가) 보내려고 합니다", "${inc.fromName} wants to send")) },
         text = { Column { inc.bundle?.let { Text(it, fontWeight = FontWeight.SemiBold) }; inc.note?.let { Text("“$it”"); Spacer(Modifier.height(4.dp)) }; inc.files.take(6).forEach { Text("• ${it.name}  ${niceSize(it.size)}", maxLines = 1, overflow = TextOverflow.Ellipsis) }; if (inc.files.size > 6) Text("… +${inc.files.size - 6}"); Spacer(Modifier.height(6.dp)); Sub(L("모두 ${niceSize(inc.total)} · 저장: ", "${niceSize(inc.total)} in all · saved to ") + SaveTo.label(LocalContext.current)) } },
         confirmButton = { Button({ done(true) }) { Text(L("받기", "Accept")) } }, dismissButton = { TextButton({ done(false) }) { Text(L("거절", "Decline")) } })
@@ -258,19 +272,23 @@ private fun SendPage() {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { l ->
         // 기록의 '다시 보내기' 를 위해 읽기 권한을 남겨 둠 (안 되는 곳은 그냥 넘어감)
         l.forEach { runCatching { ctx.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-        l.mapNotNull { describe(ctx, it) }.let { MainActivity.staged.addAll(it) } }
+        scope.launch { val got = withContext(Dispatchers.IO) { l.map { describeOrCopy(ctx, it) } }; MainActivity.staged.addAll(got.filterNotNull()); val bad = got.count { it == null }
+            if (bad > 0) status = L("${bad}개는 읽을 수 없어 넣지 못했습니다", "$bad could not be read and were left out") } }
     // 폴더째: 받는 쪽이 같은 폴더 구조로 저장
     val pickDir = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> u ?: return@rememberLauncherForActivityResult
         runCatching { ctx.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }   // 켜지면 보내기 · 다시 보내기가 나중에도 읽을 수 있게
-        scope.launch { val l = withContext(Dispatchers.IO) { describeTree(ctx, u) }; if (l.isEmpty()) status = L("폴더가 비어 있거나 읽을 수 없습니다", "The folder is empty or unreadable") else MainActivity.staged.addAll(l) } }
+        scope.launch { val l = withContext(Dispatchers.IO) { describeTree(ctx, u) }; 
+            if (l.tooMany) status = L("한 번에 ${MAX_FILES}개까지 보낼 수 있습니다. 나누어 보내세요.", "Up to $MAX_FILES files can go at once. Send them in parts.")
+            else if (l.items.isEmpty()) status = L("폴더가 비어 있거나 읽을 수 없습니다", "The folder is empty or unreadable")
+            else { MainActivity.staged.addAll(l.items); MainActivity.stagedDirs.addAll(l.dirs); MainActivity.stagedMissing.addAll(l.missing) } } }
     fun items(): List<SharedItem> = MainActivity.staged.toList().ifEmpty { MainActivity.stagedText.value.takeIf { it.isNotBlank() }?.let { emptyList() } ?: emptyList() }
     /** 기기마다 따로 · 동시에 보냄 (SendService 가 앱 밖에서도 끝까지). 진행은 아래 '보내는 중' 과 알림에 */
     fun sendTo(targets: List<Target>) {
         val its = items(); val txt = MainActivity.stagedText.value
         if (its.isEmpty() && txt.isBlank()) { pick.launch(arrayOf("*/*")); return }
-        val (named, title, note) = Bundle1.take(its)
-        Sends.start(ctx, targets, named, txt, title, note); status = ""
-        MainActivity.staged.clear(); MainActivity.stagedText.value = ""; sel.clear()
+        val pre = Bundle1.prefix(); val (named, title, note) = Bundle1.take(its)
+        Sends.start(ctx, targets, named, txt, title, note, MainActivity.stagedDirs.map { pre + it }, MainActivity.stagedMissing.toList()); status = ""
+        MainActivity.clearStaged(); MainActivity.stagedText.value = ""; sel.clear()
     }
     /** 지금 꺼져 있는 짝지은 기기: 켜지면 보내기 목록에 */
     fun later(t: Trusted) {
@@ -278,7 +296,7 @@ private fun SendPage() {
         if (its.isEmpty() && txt.isBlank()) { pick.launch(arrayOf("*/*")); return }
         val why = Waits.blocked(ctx, its); if (why != null) { status = why; return }
         val (named, title, note) = Bundle1.take(its); Waits.add(ctx, t.id, t.name, named, txt, title, note)
-        status = ""; MainActivity.staged.clear(); MainActivity.stagedText.value = ""; sel.clear()
+        status = ""; MainActivity.clearStaged(); MainActivity.stagedText.value = ""; sel.clear()
     }
     fun sendTo(base: String, id: String?, name: String) = sendTo(listOf(Target(id, name, base)))
     fun scan() = GmsBarcodeScanning.getClient(ctx, GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()).startScan()
@@ -290,7 +308,8 @@ private fun SendPage() {
                     val base = Uri.parse(v).let { "http://${it.host}:${if (it.port > 0) it.port else DEFAULT_PORT}" }
                     try { val o = withContext(Dispatchers.IO) { Client.info(base) }; sendTo(base, o.getString("id"), o.optString("name")) } catch (e: Exception) { status = L("그 기기에 닿지 못했습니다: ", "Cannot reach it: ") + e.message }
                 }
-                else -> ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(v)))
+                v.startsWith("http://") || v.startsWith("https://") -> try { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(v))) } catch (_: Exception) { status = v }
+                else -> status = L("PassOver 의 QR 이 아닙니다: ", "Not a PassOver QR: ") + v.take(200)   // 전화 걸기 · 다른 앱 열기 같은 주소를 바로 실행하지 않음
             } }
         .addOnFailureListener { status = L("QR 스캐너를 열 수 없습니다 (Google Play 서비스 필요)", "Cannot open the QR scanner (needs Google Play services)") }
 
@@ -298,7 +317,8 @@ private fun SendPage() {
     NowCard(L("보낼 것", "What to send")) {
         if (MainActivity.staged.isEmpty()) Sub(L("다른 앱의 '공유 → PassOver' 로 오거나, 아래에서 고르세요.", "Come here from another app's Share → PassOver, or pick below."))
         if (MainActivity.staged.size > 1) Sub(L("${MainActivity.staged.size}개 · ${niceSize(MainActivity.staged.sumOf { it.size })}", "${MainActivity.staged.size} files · ${niceSize(MainActivity.staged.sumOf { it.size })}"))
-        if (MainActivity.staged.size > 20) Btn(L("모두 비우기", "Clear all"), Icons.Outlined.Close) { MainActivity.staged.clear() }
+        if (MainActivity.staged.size > 20) Btn(L("모두 비우기", "Clear all"), Icons.Outlined.Close) { MainActivity.clearStaged() }
+        if (MainActivity.stagedMissing.isNotEmpty()) Text(L("⚠ 열 수 없어 빠지는 폴더: ", "⚠ Folders that can't be opened and will be missing: ") + MainActivity.stagedMissing.take(3).joinToString(", "), color = p.danger, fontSize = 13.sp)
         MainActivity.staged.take(20).forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, tint = p.sub, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(f.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = p.text); Sub(niceSize(f.size)); IconButton({ MainActivity.staged.remove(f) }) { Icon(Icons.Outlined.Close, null, tint = p.sub) } } }
         if (MainActivity.staged.size > 20) Sub("… +${MainActivity.staged.size - 20}")
         OutlinedTextField(MainActivity.stagedText.value, { MainActivity.stagedText.value = it }, Modifier.fillMaxWidth(), placeholder = { Text(L("보낼 글 · 링크 (선택)", "Text or link (optional)")) }, maxLines = 5, shape = RoundedCornerShape(11.dp))
@@ -498,29 +518,31 @@ private fun ReceivePage() {
         else if (on) Sub(L("Wi-Fi 에 연결되어 있지 않습니다", "Not connected to Wi-Fi"))
         Toggle(L("모든 기기에서 묻지 않고 받기", "Accept from everyone without asking"), L("끄면 짝지은 기기만 바로 받고, 나머지는 받을지 묻습니다 (권장)", "Off: only paired devices skip the question (recommended)"), auto) { auto = it; Store.autoAccept = it; Store.save() }
         Toggle(L("보낸 기기가 거둘 수 있게 하기", "Let the sender take files back"), L("받은 지 하루 안에, 아직 열지 않은 파일만 · 거두면 알려 드립니다", "Within a day, only files you haven't opened · you are told"), Store.allowRecall.value) { Store.allowRecall.value = it; Store.save() }
-        var name by remember { mutableStateOf(Store.name) }
-        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(L("이 기기 이름", "Device name")) }, singleLine = true, shape = RoundedCornerShape(11.dp),
-            trailingIcon = { TextButton({ Store.name = name.trim().ifEmpty { Build.MODEL }; Store.save(); Node.refresh() }) { Text(L("바꾸기", "Save")) } })
+        var name by rememberSaveable { mutableStateOf(Store.name) }; val focus = androidx.compose.ui.platform.LocalFocusManager.current
+        fun saveName() { Store.name = name.trim().ifEmpty { Build.MODEL }; name = Store.name; Store.save(); Node.refresh(); focus.clearFocus() }
+        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(L("이 기기 이름", "Device name")) }, singleLine = true, shape = RoundedCornerShape(11.dp), keyboardOptions = Ok, keyboardActions = KeyboardActions(onDone = { saveName() }),
+            trailingIcon = { TextButton({ saveName() }) { Text(L("바꾸기", "Save")) } })
     }
     NowCard(L("짝짓기", "Pairing"), L("짝지은 기기끼리는 묻지 않고 바로 받고, 클립보드도 주고받습니다.", "Paired devices send without asking and can share the clipboard.")) {
-        var showPin by remember { mutableStateOf<String?>(null) }
+        var showPin by rememberSaveable { mutableStateOf<String?>(null) }
         Btn(L("이 폰의 PIN 보기 (10분)", "Show this phone's PIN (10 min)"), Icons.Outlined.Lock) { showPin = Node.currentPin(true) }
         showPin?.let { Text(it.chunked(3).joinToString(" "), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = p.accent, letterSpacing = 4.sp); Sub(L("상대 기기의 '짝짓기'에 이 PIN 을 넣으세요", "Enter this PIN on the other device")) }
-        var addr by remember { mutableStateOf("") }; var pin by remember { mutableStateOf("") }; var msg by remember { mutableStateOf("") }
+        var addr by rememberSaveable { mutableStateOf("") }; var pin by rememberSaveable { mutableStateOf("") }; var msg by rememberSaveable { mutableStateOf("") }
         Sub(L("다른 기기와 짝짓기: 그 기기를 고르거나 주소를 넣고, 그 기기에 뜬 PIN 을 넣으세요.", "Pair with another device: pick it or enter its address, then its PIN."))
         if (Node.peers.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { Node.peers.forEach { pe -> FilterChip(addr == pe.base, { addr = pe.base }, { Text(pe.name) }) } }
         OutlinedTextField(addr, { addr = it }, Modifier.fillMaxWidth(), label = { Text(L("주소 (예: 192.168.0.5:47290)", "Address (e.g. 192.168.0.5:47290)")) }, singleLine = true, shape = RoundedCornerShape(11.dp))
+        fun go() { if (addr.isBlank() || pin.length < 6) { msg = L("기기 주소와 PIN 6자리를 넣으세요", "Enter the device's address and its 6-digit PIN"); return }; msg = L("짝짓는 중…", "Pairing…"); val b = normBase(addr); scope.launch { msg = try { val t = withContext(Dispatchers.IO) { Client.pair(b, pin) }; pin = ""; L("✓ ${t.name} 와 짝지었습니다", "✓ Paired with ${t.name}") } catch (e: Exception) { L("실패: ", "Failed: ") + e.message } } }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(pin, { pin = it.filter(Char::isDigit).take(6) }, Modifier.weight(1f), label = { Text("PIN") }, singleLine = true, shape = RoundedCornerShape(11.dp))
-            Btn(L("짝짓기", "Pair"), Icons.Outlined.Link, primary = true) { val b = normBase(addr); scope.launch { msg = try { val t = withContext(Dispatchers.IO) { Client.pair(b, pin) }; pin = ""; L("✓ ${t.name} 와 짝지었습니다", "✓ Paired with ${t.name}") } catch (e: Exception) { L("실패: ", "Failed: ") + e.message } } }
+            OutlinedTextField(pin, { pin = it.filter(Char::isDigit).take(6) }, Modifier.weight(1f), label = { Text("PIN") }, singleLine = true, shape = RoundedCornerShape(11.dp), keyboardOptions = Ok.copy(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), keyboardActions = KeyboardActions(onDone = { go() }))
+            Btn(L("짝짓기", "Pair"), Icons.Outlined.Link, primary = true) { go() }
         }
         if (msg.isNotEmpty()) Text(msg, color = p.text)
         Store.trusted.forEach { t -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.VerifiedUser, null, tint = p.good, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(t.name, Modifier.weight(1f), color = p.text); TextButton({ Store.trusted.remove(t); Store.save() }) { Text(L("풀기", "Forget"), color = p.danger) } } }
     }
     NowCard(L("다른 망의 기기 (Tailscale 등)", "Devices on other networks (Tailscale etc.)"), L("주소를 넣어 두면 '주변 기기'에 늘 보입니다.", "Saved addresses always show under Nearby devices.")) {
-        var a by remember { mutableStateOf("") }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { OutlinedTextField(a, { a = it }, Modifier.weight(1f), placeholder = { Text("100.64.1.2:47290") }, singleLine = true, shape = RoundedCornerShape(11.dp))
-            Btn(L("추가", "Add"), Icons.Outlined.Add) { if (a.isNotBlank()) { Store.manual += a.trim(); Store.save(); a = ""; Node.refresh() } } }
+        var a by rememberSaveable { mutableStateOf("") }; fun add() { if (a.isNotBlank()) { if (a.trim() !in Store.manual) Store.manual += a.trim(); Store.save(); a = ""; Node.refresh() } }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { OutlinedTextField(a, { a = it }, Modifier.weight(1f), placeholder = { Text("100.64.1.2:47290") }, singleLine = true, shape = RoundedCornerShape(11.dp), keyboardOptions = Ok, keyboardActions = KeyboardActions(onDone = { add() }))
+            Btn(L("추가", "Add"), Icons.Outlined.Add) { add() } }
         Store.manual.forEach { m -> Row(verticalAlignment = Alignment.CenterVertically) { Text(m, Modifier.weight(1f), color = p.text, fontFamily = FontFamily.Monospace); TextButton({ Store.manual.remove(m); Store.save(); Node.peers.removeAll { it.manual }; Node.refresh() }) { Text(L("빼기", "Remove"), color = p.danger) } } }
     }
     NowCard(L("받은 것", "Received")) {
@@ -530,33 +552,49 @@ private fun ReceivePage() {
             Icon(Icons.Outlined.Download, null, tint = p.accent, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) { Text(inc.files.first().name + if (inc.files.size > 1) L(" 외 ${inc.files.size - 1}개", " +${inc.files.size - 1}") else "", color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Sub(inc.fromName + " · " + niceSize(inc.total) + " · " + when (inc.state.value) { XState.Asking -> L("묻는 중", "asking"); XState.Receiving -> L("받는 중", "receiving") + inc.speed.let { sp -> if (sp > 0) " · ${niceSize(sp.toLong())}/s · " + niceEta(inc.eta) else "" }; XState.Done -> L("받음 ✓", "done ✓"); XState.Rejected -> L("거절함", "declined"); XState.Failed -> L("실패 ", "failed ") + (inc.error ?: "") }) }
-            if (inc.state.value == XState.Done && inc.files.size == 1) IconButton({ inc.files[0].uri?.let { u -> try { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, ctx.contentResolver.getType(u)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) } catch (_: Exception) {} } }) { Icon(Icons.Outlined.OpenInNew, null, tint = p.sub) } }
+            if (inc.state.value == XState.Done && inc.files.size == 1) IconButton({ inc.files[0].uri?.let { u -> Ledger.opened(ctx, listOf(u.toString())); try { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, ctx.contentResolver.getType(u)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) } catch (_: Exception) {} } }) { Icon(Icons.Outlined.OpenInNew, null, tint = p.sub) } }
             if (inc.state.value == XState.Receiving) LinearProgressIndicator({ inc.progress.value }, Modifier.fillMaxWidth()) } }
         Btn(L("받은 폴더 열기", "Open downloads"), Icons.Outlined.Folder) { try { ctx.startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)) } catch (_: Exception) {} }
     }
 }
 private fun normBase(a: String): String { val s = a.trim().removeSuffix("/"); val b = if (s.startsWith("http")) s else "http://$s"; return if (Regex(":\\d+$").containsMatchIn(b.substringAfter("://"))) b else "$b:$DEFAULT_PORT" }
 
+/** 확인 키가 '완료' 인 한 줄 칸 */
+private val Ok = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done)
+
 // ───────────── 클라우드 메모 ─────────────
+/** 쓰던 메모 (prefs memoDraft) */
+object MemoDraft {
+    val name = mutableStateOf<String?>(null); val text = mutableStateOf(""); var was = ""
+    init { Store.prefs.getString("memoDraft", null)?.let { try { val o = org.json.JSONObject(it); name.value = o.strOrNull("name"); text.value = o.optString("text"); was = o.optString("was") } catch (_: Exception) {} } }
+    val dirty get() = text.value != was && text.value.isNotBlank()
+    fun keep() = Store.prefs.edit().apply { if (dirty) putString("memoDraft", org.json.JSONObject().put("name", name.value).put("text", text.value).put("was", was).toString()) else remove("memoDraft") }.apply()
+}
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MemoPage() {
     val ctx = LocalContext.current; val p = LP.current; val scope = rememberCoroutineScope()
     var token by remember { mutableStateOf(Store.gistToken) }; var memos by remember { mutableStateOf<List<Gist.Memo>>(emptyList()) }
-    var cur by remember { mutableStateOf<String?>(null) }; var text by remember { mutableStateOf("") }; var msg by remember { mutableStateOf("") }
+    // 쓰던 메모는 다른 화면에 다녀오거나 폰을 돌리거나 앱이 꺼져도 남음
+    var cur by MemoDraft.name; var text by MemoDraft.text; var msg by remember { mutableStateOf("") }; var leave by remember { mutableStateOf<(() -> Unit)?>(null) }
+    LaunchedEffect(text) { kotlinx.coroutines.delay(400); MemoDraft.keep() }
+    DisposableEffect(Unit) { onDispose { MemoDraft.keep() } }
+    fun safely(f: () -> Unit) { if (MemoDraft.dirty) leave = f else f() }
+    leave?.let { f -> AlertDialog(onDismissRequest = { leave = null }, title = { Text(L("쓰던 메모를 저장하지 않았습니다", "This memo is not saved")) }, text = { Text(L("계속하면 쓰던 글이 사라집니다.", "What you wrote is lost if you go on.")) },
+        confirmButton = { Button({ leave = null; f() }) { Text(L("버리고 계속", "Discard it")) } }, dismissButton = { TextButton({ leave = null }) { Text(L("계속 쓰기", "Keep writing")) } }) }
     fun load() = scope.launch { if (Store.gistToken.isEmpty()) { msg = L("GitHub 토큰을 넣으면 메모를 불러옵니다", "Enter a GitHub token to load memos"); return@launch }
         msg = L("불러오는 중…", "Loading…"); msg = try { memos = withContext(Dispatchers.IO) { Gist.list() }; L("${memos.size}개 · 내 GitHub 비밀 Gist", "${memos.size} memos · your private Gist") } catch (e: Exception) { e.message ?: "" } }
     LaunchedEffect(Unit) { load() }
     NowCard(L("메모", "Memo"), L("PC · 웹과 같은 메모입니다. 토큰 없이도 '웹 메모 링크'는 됩니다 (서버에 올리지 않음).", "Same memos as the PC and web. 'Web memo link' works without a token (nothing is uploaded).")) {
         OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 160.dp), placeholder = { Text(L("메모", "Memo")) }, shape = RoundedCornerShape(11.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Btn(L("Gist 에 저장", "Save to Gist"), Icons.Outlined.CloudUpload, primary = true) { scope.launch { msg = try { cur = withContext(Dispatchers.IO) { Gist.save(cur, text) }; load(); L("저장했습니다 ✓", "Saved ✓") } catch (e: Exception) { e.message ?: "" } } }
+            Btn(L("Gist 에 저장", "Save to Gist"), Icons.Outlined.CloudUpload, primary = true) { scope.launch { msg = try { val wrote = text; cur = withContext(Dispatchers.IO) { Gist.save(cur, wrote) }; MemoDraft.was = wrote; MemoDraft.keep(); load(); L("저장했습니다 ✓", "Saved ✓") } catch (e: Exception) { e.message ?: "" } } }
             Btn(L("웹 메모 링크", "Web memo link"), Icons.Outlined.Link) { if (text.isNotBlank()) { val u = webMemoUrl(text); copy(ctx, u); ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, u), null)) } }
-            Btn(L("새 메모", "New"), Icons.Outlined.Add) { cur = null; text = "" }
-            Btn(L("지우기", "Delete")) { val n = cur ?: return@Btn; scope.launch { msg = try { withContext(Dispatchers.IO) { Gist.delete(n) }; cur = null; text = ""; load(); L("지웠습니다", "Deleted") } catch (e: Exception) { e.message ?: "" } } }
+            Btn(L("새 메모", "New"), Icons.Outlined.Add) { safely { MemoDraft.was = ""; cur = null; text = "" } }
+            Btn(L("지우기", "Delete")) { val n = cur ?: return@Btn; scope.launch { msg = try { withContext(Dispatchers.IO) { Gist.delete(n) }; MemoDraft.was = ""; cur = null; text = ""; load(); L("지웠습니다", "Deleted") } catch (e: Exception) { e.message ?: "" } } }
         }
         if (msg.isNotEmpty()) Sub(msg)
-        memos.forEach { m -> Text(m.text.replace(Regex("\\s+"), " ").take(90).ifEmpty { m.name }, Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (cur == m.name) p.selBg else p.surface2).clickable { cur = m.name; text = m.text }.padding(12.dp), color = p.text, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        memos.forEach { m -> Text(m.text.replace(Regex("\\s+"), " ").take(90).ifEmpty { m.name }, Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (cur == m.name) p.selBg else p.surface2).clickable { if (cur != m.name) safely { MemoDraft.was = m.text; cur = m.name; text = m.text } }.padding(12.dp), color = p.text, maxLines = 2, overflow = TextOverflow.Ellipsis) }
     }
     NowCard(L("GitHub 연결", "GitHub"), L("'gist' 권한만 있는 토큰을 넣으세요. 이 폰에만 저장합니다.", "Enter a token with only the 'gist' scope. It stays on this phone.")) {
         OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation(), singleLine = true, placeholder = { Text("ghp_…") }, shape = RoundedCornerShape(11.dp))
@@ -614,6 +652,8 @@ private fun SettingsPage(setTheme: (String) -> Unit) {
             Btn(L("업데이트", "Updates"), Icons.Outlined.SystemUpdate) { open("https://github.com/kgy9948/PassOver/releases/latest") }
             Btn("X") { open("https://x.com/daenamu_Labs") }
         }
+        TextButton({ FreeDroidWarn.again(ctx) { warnLook(ctx) } }, contentPadding = PaddingValues(0.dp)) { Text(FreeDroidWarn.againText()) }
+        Sub(FreeDroidWarn.creditText())
         Sub(L("문의 kgy9948@naver.com · AI(Claude Code)로 만들었습니다", "Contact kgy9948@naver.com · Made with AI (Claude Code)"))
     }
 }

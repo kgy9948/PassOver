@@ -23,6 +23,8 @@ import kotlinx.coroutines.withContext
 object Bundle1 {
     val open = mutableStateOf(false); val title = mutableStateOf(""); val note = mutableStateOf(""); val folder = mutableStateOf(true)
     /** 꺼내고 비움. '폴더에 담기' 면 이름 앞에 폴더를 붙임 (옛 버전도 폴더째 받을 줄 앎) */
+    /** '폴더에 담기' 면 앞에 붙일 폴더 */
+    fun prefix() = oneLine(title.value, 80).let { if (it != null && folder.value) safeName(it) + "/" else "" }
     fun take(its: List<SharedItem>): Triple<List<SharedItem>, String?, String?> {
         if (its.isEmpty()) return Triple(its, null, null)
         val t = oneLine(title.value, 80); val n = clipText(note.value, 1000); val d = if (t != null && folder.value) safeName(t) + "/" else ""

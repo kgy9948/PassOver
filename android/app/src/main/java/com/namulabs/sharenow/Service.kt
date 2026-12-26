@@ -42,8 +42,7 @@ class NodeService : Service() {
         fun hook(c: Context) {
             val ac = c.applicationContext; val nm = ac.getSystemService(NotificationManager::class.java)
             Node.onAsk = { inc ->
-                if (MainActivity.visible) MainActivity.asking.value = inc
-                else {
+                if (!MainActivity.visible) {
                     val code = inc.token.hashCode()
                     fun act(yes: Boolean) = PendingIntent.getBroadcast(ac, code * 2 + (if (yes) 1 else 0), Intent(ac, AskReceiver::class.java).putExtra("t", inc.token).putExtra("yes", yes).putExtra("n", code), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                     nm.notify(code, Notification.Builder(ac, "ask").setSmallIcon(R.drawable.ic_stat)
@@ -51,11 +50,11 @@ class NodeService : Service() {
                         .setContentText(L("${inc.files.size}개 · ${niceSize(inc.total)}", "${inc.files.size} files · ${niceSize(inc.total)}") + " · " + (inc.bundle ?: inc.files.first().name) + (inc.note?.let { "\n" + it } ?: ""))
                         .setTimeoutAfter(88_000).setAutoCancel(true)
                         .setContentIntent(PendingIntent.getActivity(ac, code, Intent(ac, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
-                        .addAction(Notification.Action.Builder(null, L("받기", "Accept"), act(true)).build())
+                        .addAction(Notification.Action.Builder(null, L("받기", "Accept"), act(true)).apply { if (Build.VERSION.SDK_INT >= 31) setAuthenticationRequired(true) /* 잠긴 폰을 든 다른 사람이 받지 않게 */ }.build())
                         .addAction(Notification.Action.Builder(null, L("거절", "Decline"), act(false)).build()).build())
-                    MainActivity.asking.value = inc
                 }
             }
+            Node.onAsked = { inc -> nm.cancel(inc.token.hashCode()) }
             Node.onReceived = { inc ->
                 if (!MainActivity.visible) nm.notify(inc.token.hashCode() + 7, Notification.Builder(ac, "got").setSmallIcon(R.drawable.ic_stat)
                     .setContentTitle(L("${inc.fromName} 에게서 받았습니다", "Received from ${inc.fromName}"))
@@ -72,10 +71,12 @@ class NodeService : Service() {
                         .setContentTitle(L("링크 열기 · ${m.fromName}", "Open link · ${m.fromName}")).setContentText(link).setAutoCancel(true)
                         .setContentIntent(PendingIntent.getActivity(ac, 5, view, PendingIntent.FLAG_IMMUTABLE)).build())
                 } else {
-                if (clip) ac.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("PassOver", m.text))
+                if (clip) ac.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("PassOver", m.text).apply {
+                    description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) } })   // 자판의 '붙여넣기 제안' 에 내용(비밀번호일 수 있음)이 그대로 보이지 않게
                 if (!MainActivity.visible) nm.notify(m.at.toInt(), Notification.Builder(ac, "got").setSmallIcon(R.drawable.ic_stat)
                     .setContentTitle(if (clip) L("클립보드에 넣었습니다 · ${m.fromName}", "Copied to clipboard · ${m.fromName}") else m.fromName)
-                    .setContentText(m.text).setStyle(Notification.BigTextStyle().bigText(m.text)).setAutoCancel(true)
+                    // 클립보드 내용(비밀번호일 수 있음)은 알림 · 잠금 화면에 보이지 않음
+                    .setContentText(if (clip) L("${m.text.length}자", "${m.text.length} characters") else m.text).apply { if (!clip) setStyle(Notification.BigTextStyle().bigText(m.text)) }.setAutoCancel(true)
                     .setContentIntent(PendingIntent.getActivity(ac, 4, Intent(ac, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build())
                 }
             }
@@ -87,7 +88,6 @@ class AskReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         Node.incoming.firstOrNull { it.token == i.getStringExtra("t") }?.decision?.complete(i.getBooleanExtra("yes", false))
         c.getSystemService(NotificationManager::class.java).cancel(i.getIntExtra("n", 0))
-        if (MainActivity.asking.value?.token == i.getStringExtra("t")) MainActivity.asking.value = null
     }
 }
 

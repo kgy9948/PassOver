@@ -13,11 +13,15 @@ public sealed class Req
     public long Length = -1;
     public Stream Body;
     public IPAddress Remote;
+    /// <summary>연결을 끊음 (이어 받기가 새로 왔거나, 아무것도 안 온 지 오래됨)</summary>
+    public Action Abort = () => { };
+    /// <summary>상대가 연결을 끊었는지 (받을지 묻는 동안 보낸 쪽이 취소함)</summary>
+    public Func<bool> Gone = () => false;
     public string Q(string k) => Query.TryGetValue(k, out var v) ? v : null;
     public string H(string k) => Headers.TryGetValue(k, out var v) ? v : null;
     public async Task<string> TextAsync(int max = 4 << 20)
     {
-        if (Length > max) throw new InvalidDataException("too large");
+        if (Length > max) throw new InvalidDataException(Net.T($"너무 깁니다 (한 번에 {Net.NiceSize(max)} 까지)", $"Too long (up to {Net.NiceSize(max)} at once)"));
         using var r = new StreamReader(Body, Encoding.UTF8);
         return await r.ReadToEndAsync();
     }
@@ -120,8 +124,11 @@ public sealed class MiniHttp : IDisposable
             var res = new Res(ns);
             try
             {
-                var req = await ReadHead(ns);
+                using var quiet = new CancellationTokenSource(20_000);   // 연결만 해 놓고 말이 없는 상대
+                var req = await ReadHead(ns, quiet.Token);
                 if (req == null) return;
+                req.Abort = () => { try { c.Client.Close(0); } catch { } };
+                req.Gone = () => { try { return c.Client.Poll(0, SelectMode.SelectRead) && c.Client.Available == 0; } catch { return true; } };
                 req.Remote = (c.Client.RemoteEndPoint as IPEndPoint)?.Address is { } a && a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : (c.Client.RemoteEndPoint as IPEndPoint)?.Address;
                 var body = new Limited(ns, Math.Max(0, req.Length)); req.Body = body;
                 if (req.Method == "OPTIONS") await res.Text(403, "no"); else   // 다른 사이트의 웹 페이지가 미리 물어보는 것: 허락하지 않음
@@ -139,13 +146,13 @@ public sealed class MiniHttp : IDisposable
         }
     }
 
-    static async Task<Req> ReadHead(Stream s)
+    static async Task<Req> ReadHead(Stream s, CancellationToken ct)
     {
         var buf = new List<byte>(1024);
         var one = new byte[1];
         while (buf.Count < 32768)
         {
-            int n = await s.ReadAsync(one);
+            int n = await s.ReadAsync(one, ct);
             if (n == 0) return null;
             buf.Add(one[0]);
             int k = buf.Count;

@@ -23,7 +23,7 @@ class P2PActivity : ComponentActivity() {
     private lateinit var web: WebView
     private var chooser: ValueCallback<Array<Uri>>? = null
     private val pick = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { l -> chooser?.onReceiveValue(l.toTypedArray()); chooser = null }
-    private val outs = HashMap<Int, SaveTo.Out>(); private var nextId = 1
+    private val outs = HashMap<Int, SaveTo.Out>(); private var nextId = 1; private val got = HashMap<Int, Long>()
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     override fun onCreate(b: Bundle?) {
@@ -67,10 +67,12 @@ class P2PActivity : ComponentActivity() {
             val o = SaveTo.create(this@P2PActivity, "", safeName(name), mime) ?: return 0
             val id = nextId++; outs[id] = o; return id
         }
-        @JavascriptInterface fun chunk(id: Int, b64: String) { outs[id]?.out?.write(android.util.Base64.decode(b64, android.util.Base64.DEFAULT)) }
+        @JavascriptInterface fun chunk(id: Int, b64: String) { try { val b = android.util.Base64.decode(b64, android.util.Base64.DEFAULT); outs[id]?.out?.write(b); got[id] = (got[id] ?: 0L) + b.size } catch (_: Exception) { got[id] = Long.MIN_VALUE / 2 } }
         @JavascriptInterface fun end(id: Int, name: String, size: Long) {
             val o = outs.remove(id) ?: return; val uri = o.uri
-            o.done(this@P2PActivity)
+            // 쓰다가 실패했거나 덜 왔으면 '저장했습니다' 라고 하지 않음
+            val ok = (got.remove(id) ?: 0L) == size && runCatching { o.done(this@P2PActivity) }.isSuccess
+            if (!ok) { o.fail(this@P2PActivity); runOnUiThread { Toast.makeText(this@P2PActivity, L("저장하지 못했습니다: ", "Could not save: ") + name, Toast.LENGTH_LONG).show() }; return }
             History.add(this@P2PActivity, Hist(out = false, peer = L("인터넷 (P2P)", "Internet (P2P)"), title = name, ok = true, state = L("받음", "Received"), bytes = size, uris = listOf(uri.toString())))
             runOnUiThread { Toast.makeText(this@P2PActivity, L("저장했습니다: ", "Saved: ") + SaveTo.label(this@P2PActivity) + "/" + name, Toast.LENGTH_SHORT).show() }
         }

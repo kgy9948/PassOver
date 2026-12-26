@@ -58,14 +58,14 @@ object History {
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             items.add(0, h); while (items.size > 200) items.removeAt(items.size - 1)
             val snap = JSONArray(items.map { it.json() }).toString()
-            Thread { try { synchronized(this) { file(c).writeText(snap) } } catch (_: Exception) {} }.start()
+            Thread { try { synchronized(this) { Ledger.write(file(c), snap) } } catch (_: Exception) {} }.start()
             if (h.out && h.peerId != null) Known.used(c, h.peerId)
         }
     }
     /** 묶음 번호가 같은 기록을 고침 */
     fun update(c: Context, xid: String, sent: Boolean, f: (Hist) -> Hist) { load(c); android.os.Handler(android.os.Looper.getMainLooper()).post { var ch = false
         for (i in items.indices) if (items[i].xid == xid && items[i].out == sent) { items[i] = f(items[i]); ch = true }
-        if (ch) { val snap = JSONArray(items.map { it.json() }).toString(); Thread { try { synchronized(this) { file(c).writeText(snap) } } catch (_: Exception) {} }.start() } } }
+        if (ch) { val snap = JSONArray(items.map { it.json() }).toString(); Thread { try { synchronized(this) { Ledger.write(file(c), snap) } } catch (_: Exception) {} }.start() } } }
     fun clear(c: Context) { items.clear(); try { file(c).delete() } catch (_: Exception) {} }
 }
 
@@ -154,9 +154,9 @@ object Sends {
     val active get() = jobs.any { it.active }
 
     /** targets 마다 따로 보냄. 받는 쪽 수락 · 전송은 SendService 가 앱 밖에서도 붙잡고 있음 */
-    fun start(c: Context, targets: List<Target>, items: List<SharedItem>, text: String?, title: String? = null, note: String? = null) {
+    fun start(c: Context, targets: List<Target>, items: List<SharedItem>, text: String?, title: String? = null, note: String? = null, dirs: List<String> = emptyList(), missing: List<String> = emptyList()) {
         val ac = c.applicationContext
-        val list = targets.map { SendJob(it, items, text?.takeIf { t -> t.isNotBlank() }, SendInfo(title = title, note = note)) }
+        val list = targets.map { SendJob(it, items, text?.takeIf { t -> t.isNotBlank() }, SendInfo(title = title, note = note, dirs = dirs, missing = missing)) }
         jobs.removeAll { !it.active && jobs.size > 6 }
         list.forEach { jobs.add(0, it) }
         SendService.start(c, items.map { it.uri })
@@ -176,13 +176,13 @@ object Sends {
                 if (j.t0 == 0L) { j.t0 = System.currentTimeMillis(); j.sent0 = d }
                 j.state = SState.Sending; j.sent = d; j.msg = L("보내는 중", "Sending")
             }
-            j.sent = j.total; j.state = SState.Done; j.msg = L("보냈습니다", "Sent")
+            j.sent = j.total; j.state = SState.Done; j.msg = if (j.info.missing.isEmpty()) L("보냈습니다", "Sent") else L("보냈습니다 · 열 수 없는 폴더 ${j.info.missing.size}개는 빠짐", "Sent · ${j.info.missing.size} folder(s) that can't be opened are missing")
         } catch (e: Exception) {
             if (j.sender.cancelled) { j.state = SState.Cancelled; j.msg = L("취소했습니다", "Cancelled") }
             else { j.netLost = e is java.io.IOException && e !is Client.PeerError && e !is java.io.FileNotFoundException; j.state = SState.Failed; j.msg = L("보내지 못했습니다: ", "Could not send: ") + (e.message ?: e.javaClass.simpleName) }
         }
         History.add(c, Hist(out = true, peer = j.target.name, peerId = j.target.id, base = j.target.base, title = j.title, ok = j.state == SState.Done, state = j.msg, bytes = j.total,
-            uris = j.items.map { it.uri.toString() }, names = j.items.map { it.name }, text = j.text?.takeIf { it.length <= 20000 },
+            uris = j.items.map { it.uri.toString() }, names = j.items.map { it.name }, text = j.text?.takeIf { it.length <= 200_000 },
             bundle = j.info.title, note = j.info.note, xid = j.info.xid, token = j.info.token, canTake = j.info.token != null && "recall" in j.info.can,
             canGoOn = j.netLost && !j.again && "part" in j.info.can && Store.trusted.any { it.id == j.target.id } && j.items.all { Waits.lasting(c, it.uri) }))
         withContext(Dispatchers.Main) { SendService.tick(c) }
@@ -194,7 +194,7 @@ object Sends {
     fun targetFor(c: Context, id: String): Target? {
         Node.peers.firstOrNull { it.id == id }?.let { return Target(it.id, it.name, it.base) }
         Known.get(c, id)?.let { if (it.base.isNotEmpty()) return Target(it.id, it.name, it.base) }
-        Store.trusted.firstOrNull { it.id == id && !it.addr.isNullOrEmpty() }?.let { return Target(it.id, it.name, "http://${it.addr}:$DEFAULT_PORT") }
+        Store.trusted.firstOrNull { it.id == id && !it.addr.isNullOrEmpty() }?.let { return Target(it.id, it.name, baseOf(it.addr!!)) }
         return null
     }
 }
@@ -211,6 +211,8 @@ class SendService : Service() {
         if (ticker == null) ticker = CoroutineScope(Dispatchers.Main).launch { while (true) { delay(700); tick(this@SendService) } }
         return START_NOT_STICKY
     }
+    /** Android 15+: 이 종류의 서비스는 하루 6시간까지. 제때 내려놓지 않으면 앱이 강제로 꺼짐 (보내기는 받기 서비스가 붙잡고 있는 동안 계속됨) */
+    override fun onTimeout(startId: Int, fgsType: Int) { running = false; stopSelf() }
     override fun onDestroy() { ticker?.cancel(); ticker = null; super.onDestroy() }
 
     companion object {

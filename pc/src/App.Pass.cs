@@ -38,7 +38,7 @@ public sealed partial class App
         {
             if (w.Text != null) { try { await Client.SendText(S, url, w.PeerId, w.Text); History.Add(new HistItem { Out = true, Peer = w.PeerName, PeerId = w.PeerId, Title = "✉ " + Short(w.Text), Ok = true, State = L("보냄", "Sent"), Text = w.Text }); w.Text = null; Wait.Save(); } catch (Exception ex) { if (Client.IsNetError(ex)) { _waitNext[w.Id] = DateTime.Now.AddSeconds(30); return; } Wait.Stop(w, "fail", ex.Message); return; } }
             if (w.Files.Count == 0) { Wait.Remove(w); return; }
-            var info = new SendInfo { Xid = w.Xid, Title = w.Title, Note = w.Note }; bool resume = w.Started; info.Asked = () => { if (!w.Started) { w.Started = true; Wait.Save(); } };
+            var info = new SendInfo { Xid = w.Xid, Title = w.Title, Note = w.Note, Dirs = w.Dirs }; bool resume = w.Started; info.Asked = () => { if (!w.Started) { w.Started = true; Wait.Save(); } };
             var x = await SendTo(url, w.PeerId, w.PeerName, w.Files.Select(f => f.Path).ToList(), w.Files.Select(f => f.Name).ToList(), info, resume);
             if (x.Done || x.Cts.IsCancellationRequested) Wait.Remove(w);
             else if (x.NetLost) _waitNext[w.Id] = DateTime.Now.AddSeconds(30);

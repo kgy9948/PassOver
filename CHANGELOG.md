@@ -1,5 +1,31 @@
 # 변경 기록 · Changelog
 
+## 1.11.3 (2026-12-26) — 온전히 도착했는지 확인 · Checked on arrival
+- **받은 파일이 보낸 것과 똑같은지 확인합니다.** 양쪽이 1.11.3 이상이면 파일마다 내용을 맞춰 보고, 다르면 버리고 다시 보냅니다. 보내는 사이 원본이 바뀌면 멈추고 알려 줍니다 (Windows · Android · 명령줄).
+- **큰 폴더가 잘리지 않습니다.** 파일이 5000개를 넘는 폴더는 앞의 5000개만 가고도 '보냄' 이라고 했습니다. 이제 5만 개까지 모두 가고, 열 수 없어 빠진 폴더가 있으면 알려 줍니다. 상대가 옛 버전이라 다 받지 못하면 보내기 전에 말해 줍니다. 빈 폴더도 갑니다.
+- **받던 데부터 제대로 이어집니다.** 받는 쪽 앱이나 PC 가 꺼졌거나 Wi-Fi 가 말없이 끊기면 처음부터 다시 받고 조각 파일이 남던 문제를 고쳤습니다. 보내는 중에 PassOver 가 꺼졌으면 기록에 남고, 거기서 이어 보낼 수 있습니다 (Windows).
+- **왜 안 됐는지 알려 줍니다.** 공간 부족이나 다른 프로그램이 쓰는 파일도 '연결이 끊겼다' 며 2분을 기다리게 했습니다. 이제 바로 까닭이 나옵니다. '받는 중' 이 영원히 남지도 않습니다.
+- **설정이 사라지지 않습니다.** 설정 파일이 깨지면 바로 전에 저장한 것으로 이어 갑니다 (Windows · 명령줄).
+- **쓰던 글이 남습니다.** 못 보낸 글, 저장하지 않은 메모는 창을 닫거나 테마가 바뀌거나 폰을 돌려도 그대로 있습니다. 메모 목록도 화면을 열면 바로 불러옵니다.
+- **클립보드 내용을 남기지 않습니다.** 함께 쓰는 클립보드 글은 기록과 알림에 내용이 나오지 않습니다. 비밀번호 관리 프로그램이 감춰 달라고 표시한 글은 보내지 않습니다 (Windows).
+- Windows: 배율이 다른 모니터에서 글자와 버튼이 겹치던 것, 주고받는 동안 '취소' 가 안 눌리던 때가 있던 것, 어두운 테마의 흰 칸과 흰 굴림 막대를 고쳤습니다. 받기 창이 치던 키보드를 뺏지 않습니다. 주고받는 중에 끝내려 하면 먼저 묻습니다.
+- Android: 주고받는 동안에는 화면을 꺼도 폰이 잠들지 않게 했습니다. 키보드가 입력 칸과 버튼을 가리지 않고, 확인 키로도 저장됩니다. 여럿이 한꺼번에 보내면 차례로 묻습니다. 읽을 수 없는 파일은 조용히 빼지 않고 알려 줍니다.
+- Android: 앱을 켜면 Google 의 'Android 개발자 확인' 안내가 나옵니다. 이번만 닫기, 다음 업데이트까지 닫기, 평생 보지 않기 가운데 고를 수 있고 설정에서 다시 볼 수 있습니다.
+- 명령줄: 켜져 있는 앱이 `config name` · `add-peer` 를 되돌리던 것을 고쳤습니다. 데몬 기록에 클립보드 내용을 남기지 않습니다.
+
+---
+- **Every file is checked on arrival.** With 1.11.3 or newer on both sides, the contents are compared; a file that differs is thrown away and sent again. If the original changes while it is being sent, PassOver stops and says so (Windows, Android, command line).
+- **Big folders are no longer cut short.** From a folder with more than 5000 files only the first 5000 went, and it still said 'Sent'. Now up to 50,000 files go, and you are told if a folder could not be opened. If the other side has an older version that can't take them all, you hear it before anything is sent. Empty folders go too.
+- **Transfers really continue where they stopped.** If the receiving app or PC was closed, or the Wi-Fi went silent, everything started over and pieces were left behind. If PassOver is closed while sending, the history shows it and you can continue from there (Windows).
+- **You are told why.** A full disk or a file in use used to look like a lost connection for two minutes. Now the reason appears right away, and nothing stays at 'Receiving' forever.
+- **Settings don't disappear.** If the settings file is damaged, PassOver goes on with the last saved copy (Windows, command line).
+- **What you typed stays.** Text that could not be sent and memos you had not saved survive closing the window, a theme change and turning the phone. The memo list now loads when you open the page.
+- **Clipboard contents are not kept.** Text from the shared clipboard no longer appears in the history or in notifications. Text that a password manager marks as private is not shared (Windows).
+- Windows: fixed text overlapping buttons on a monitor with another scale, 'Cancel' sometimes not reacting during a transfer, and white boxes and scroll bars in the dark theme. The incoming window no longer takes the keyboard while you type. Quitting during a transfer asks first.
+- Android: the phone stays awake during a transfer even with the screen off. The keyboard no longer covers fields and buttons, and its OK key saves. If several devices ask at once, you are asked one after the other. Files that can't be read are reported instead of silently left out.
+- Android: opening the app shows a notice about Google's Android developer verification. Close it once, until the next update, or for good; Settings can show it again.
+- Command line: a running app no longer puts `config name` and `add-peer` back. The daemon's log no longer contains clipboard text.
+
 ## 1.11.2 (2026-12-26) — 중요한 보안 고침 · Important security fix
 - **꼭 업데이트하세요.** PassOver 를 켜 둔 PC 에서 나쁜 웹 페이지를 열면, 그 페이지가 허락 없이 이 PC 와 짝을 맺을 수 있던 문제를 고쳤습니다 (Windows · 명령줄). 이제 다른 웹 사이트에서 온 요청은 모두 거절합니다 (Android 도).
 - **짝지은 기기를 한 번 확인해 주세요.** 업데이트한 뒤 짝지은 기기 목록을 한 번 보여 줍니다. 모르는 기기가 있으면 짝을 끊으세요. 지금 쓰는 짝은 그대로 이어집니다.

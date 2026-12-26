@@ -16,6 +16,13 @@
 - `GET /` 브라우저용 페이지 (설치 없는 기기: 받기 · 보내기 · 텍스트)
 - `GET /api/info`
 - 짝지은 기기에 보내기 전 (1.11.2~, `Client.Meet` · Android `Auth.meet`): `/api/info?who&n` 으로 `proof` 를 확인하고, 답에 든 `chal` 을 서명해 `X-PassOver-Auth: 내 id;chal;HMAC-SHA256(짝 열쇠, "passover-auth|chal|내 id")` 로 보냄. `chal` 은 받는 쪽이 물은 주소에 묶어 만든 것으로 30~45분 통함. 맞지 않으면 401 `stale:true` → 한 번 더 확인. `chal` 이 없는 1.11.0~1 에는 확인된 뒤에만 `X-ShareNow-Key`, 증명할 줄 모르는 1.10 까지는 예전처럼 (한 번이라도 증명한 기기는 `proves` 로 적어 두고 옛 버전인 척해도 보내지 않음). 내용은 암호화하지 않으므로 사이에 끼어든 사람이 읽는 것까지 막지는 못함
+- 1.11.3~ 의 `can`: `sum` `many` `dirs` `why`
+  - `sum`: `/api/upload …&s=1` 이면 파일마다 바이트 뒤에 전체 내용의 SHA-256 (32바이트)이 붙음 (이어 보낼 때도 앞부분까지 넣은 값). 다르면 409 `bad:true` → 보내는 쪽이 `resume` 으로 다시 ask
+  - `many`: 한 번에 50000개 · 목록 32 MB 까지. 없는 상대에게는 5000개 · 1 MB 를 넘으면 보내지 않고 알림
+  - `dirs`: ask 에 빈 폴더 `["폴더/빈 폴더"]`
+  - `why`: `GET /api/why?t=token` → 받는 쪽 탓으로 멈췄으면 `error` (큰 본문을 보내는 중에는 답을 못 읽으므로 끊긴 뒤에 물음)
+  - 1 MB 넘는 파일은 받기 시작할 때 `parts.json` 에 적음 (`xid` 가 비면 이어 받지 않고 다음에 켤 때 지움). 같은 묶음의 ask 가 새로 오면 옛 연결을 끊고 이어받음. 90초 동안 조용한 연결은 끊고, 2분 동안 아무 연결도 없는 묶음은 실패로 끝냄
+- 설정 · 기록 파일은 `JsonFile` 로: 디스크까지 쓴 뒤 바꿔 끼우고 `.bak` 하나를 남김, 깨지면 `.bak` 에서 읽음. 보내는 중인 묶음은 PC `sending.json`
 - POST 는 `application/json` 만. 브라우저가 낯선 이름(Host)으로 부르면 거절 (`Guard.HomeName`)
 - 브라우저가 보낸 요청(`Origin` · `Sec-Fetch-Site`)은 이 서버가 내준 페이지에서 온 것만 받음 (1.11.2~, `Guard.OwnPage`). `Access-Control-Allow-Origin` 은 보내지 않음. `/api/local/*` 은 이 PC 안 + 설정 폴더 `local.key` 의 값(`X-PassOver-Local`)이 맞을 때만
 - `POST /api/ask` `{from:{id,name},files:[{name,size}],text?}` → 받는 쪽이 수락(최대 60초 대기) → `{ok,token}`

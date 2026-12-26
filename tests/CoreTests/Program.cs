@@ -138,6 +138,42 @@ try
     var (C, uc) = Make("Charlie"); B.S.AutoAccept = true; var cut4 = new CutProxy(B.Port, 6_000_000); try { await Client.SendFiles(C.S, cut4.Url, B.S.Id, new[] { big }, info: new()); } catch { } await Task.Delay(300); Is(Directory.GetFiles(B.S.SaveDir, "*.part").Length == 0, "no part for strangers"); B.S.AutoAccept = false;
     await Fails(() => Client.SendFiles(C.S, ub, B.S.Id, new[] { f1 }, info: new()), "stranger is refused without an answer");
 
+    // ───── 온전히 도착했는지 · 끊김 · 원본의 문제 ─────
+    {
+        var (P, up) = Make("Romeo"); var (Q, uq) = Make("Sierra"); Pair(P, Q); Incoming inc = null; Q.InChanged += x => inc = x; string d = D("whole"), qs = Q.S.SaveDir; var say = new List<string>();
+        string[] Left() => Directory.GetFiles(qs, "*.part", SearchOption.AllDirectories); void Wipe() { foreach (var x in Directory.GetFileSystemEntries(qs)) if (File.Exists(x)) File.Delete(x); else Directory.Delete(x, true); }
+        // 오는 길에 한 바이트가 바뀜: 그 파일만 다시, 끝에는 똑같이. 작은 파일 묶음도
+        string w1 = F(Path.Combine(d, "w1.bin"), Rnd(3_000_000)), w2 = F(Path.Combine(d, "w2.txt"), Rnd(900)), w3 = F(Path.Combine(d, "w3.txt"), Array.Empty<byte>());
+        var bent = new CutProxy(Q.Port, 0) { Bend = 1_000_000 }; await Give(P, bent.Url, Q.S.Id, new(), new[] { w3, w2, w1 }, st: say.Add); Is(say.Count == 1 && H(Path.Combine(qs, "w1.bin")) == H(w1) && H(Path.Combine(qs, "w2.txt")) == H(w2) && new FileInfo(Path.Combine(qs, "w3.txt")).Length == 0 && Directory.GetFiles(qs).Length == 3, "a damaged file is sent again: " + string.Join("; ", say) + Directory.GetFiles(qs).Length);
+        Wipe(); Q.S.Trust(l => l.Where(x => false)); Q.S.AutoAccept = true; var solo = new Settings { Id = "solo-id-01", Name = "Solo" }; bent = new CutProxy(Q.Port, 0) { Bend = 1_000_000 }; string why = null; try { await Client.Deliver(solo, bent.Url, Q.S.Id, new[] { w1 }, null, new(), null, null, default); } catch (Exception e) { why = e.Message; }
+        Is(why != null && why.Contains("differs") && Directory.GetFiles(qs).Length == 0, "a stranger's damaged file: said, nothing kept: " + why); Q.S.AutoAccept = false; Q.S.Trust(_ => new[] { new TrustedPeer(P.S.Id, P.S.Name, P.S.Trusted[0].Key, null) });
+        // 5000개가 넘음 · 빈 폴더 · 바로가기
+        string many = D("whole", "많이"); for (int k = 0; k < 5200; k++) F(Path.Combine(many, "d" + k % 30, k + ".txt"), BitConverter.GetBytes(k)); Directory.CreateDirectory(Path.Combine(many, "빈", "안")); var fl = new FolderList().Add(many); Is(fl.Files.Count == 5200 && fl.Empty.SequenceEqual(new[] { "많이/빈/안" }) && fl.Skipped.Count == 0, "folder list");
+        await Give(P, uq, Q.S.Id, new SendInfo { Dirs = fl.Empty }, fl.Files.ToArray(), fl.Names.ToArray()); var there = Directory.GetFiles(Path.Combine(qs, "많이"), "*", SearchOption.AllDirectories); Is(there.Length == 5200 && there.All(x => BitConverter.ToInt32(File.ReadAllBytes(x)).ToString() == Path.GetFileNameWithoutExtension(x)) && Directory.Exists(Path.Combine(qs, "많이", "빈", "안")), $"5200 files and an empty folder ({there.Length})");
+        if (OperatingSystem.IsWindows()) { var j = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd", $"/c mklink /J \"{Path.Combine(many, "loop")}\" \"{many}\"") { CreateNoWindow = true, RedirectStandardOutput = true }); j.WaitForExit(); fl = new FolderList().Add(many); Is(fl.Files.Count == 5200 && fl.Links.Count == 1, "a junction to itself is not followed"); Directory.Delete(Path.Combine(many, "loop")); }
+        Wipe();
+        // 원본: 쓰는 중 · 보내는 사이 바뀜 · 없어짐
+        using (var hold = new FileStream(w2, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) if (OperatingSystem.IsWindows()) { var t1 = Environment.TickCount64; try { await Give(P, uq, Q.S.Id, new(), new[] { w1, w2 }); Is(false, "file in use"); } catch (SourceError e) { Is(e.Message.Contains("w2.txt") && Environment.TickCount64 - t1 < 3000 && Directory.GetFiles(qs).Length == 0, "file in use is named at once, nothing half sent"); } }
+        string live = F(Path.Combine(d, "live.bin"), Rnd(20_000_000)); P.S.Labs["lab.speedLimit"] = true; bool touched = false;
+        try { await Client.Deliver(P.S, uq, Q.S.Id, new[] { live }, null, new(), (n, _, _) => { if (n > 2_000_000 && !touched) { touched = true; using var f = new FileStream(live, FileMode.Open, FileAccess.Write, FileShare.ReadWrite); f.Write(new byte[100]); } }, null, default); Is(false, "changed while sending"); } catch (SourceError e) { ok++; Is(e.Message.Contains("live.bin"), "changed while sending is said"); }
+        await Task.Delay(300); Is(Directory.GetFiles(qs).Length == 0, "and nothing is left: " + string.Join(",", Directory.GetFiles(qs)));
+        // 받는 중에 앱이 꺼져도 이어 받게 조각을 처음부터 적어 둠 · 옛 연결이 매달려 있어도 새 연결이 이어받음
+        var sx = new SendInfo(); var stuck = new CutProxy(Q.Port, 6_000_000) { Hang = true }; var first = Client.SendFiles(P.S, stuck.Url, Q.S.Id, new[] { live }, info: sx); while (stuck.Passed < 6_000_000) await Task.Delay(50); await Task.Delay(300);
+        var pt = new Ledger(D("Sierra", "data")).FindPart(P.S.Id, sx.Xid, "live.bin", 20_000_000, Ledger.Ms(File.GetLastWriteTimeUtc(live))); Is(pt != null && inc.State == XferState.Receiving, "the part is on record while it arrives"); P.S.Labs.Clear();
+        long seen0 = -1; await Client.SendFiles(P.S, uq, Q.S.Id, new[] { live }, (n, _, _) => { if (seen0 < 0 && n > 0) seen0 = n; }, resume: true, info: new SendInfo { Xid = sx.Xid }); Is(seen0 > 4_000_000 && Directory.GetFiles(qs).Length == 1 && H(Path.Combine(qs, "live.bin")) == H(live), $"a hanging line is taken over from {seen0}"); stuck.Stop(); try { await first; } catch { }
+        // 받는 쪽의 문제는 '끊김' 이 아니라 그 까닭으로, 바로
+        Wipe(); string sv = Q.S.SaveDir; Q.S.SaveDir = F(Path.Combine(Root, "not-a-folder"), Rnd(3)); var t2 = Environment.TickCount64; try { await Give(P, uq, Q.S.Id, new(), new[] { live }); Is(false, "bad save folder"); } catch (Exception e) { Is(!Client.IsNetError(e) && Environment.TickCount64 - t2 < 15_000 && !e.Message.Contains("reach"), "receiver's own problem is told: " + e.GetType().Name + " " + e.Message); } Q.S.SaveDir = sv;
+        // 묻는 동안 보낸 쪽이 그만둠
+        Q.S.Trust(_ => Array.Empty<TrustedPeer>()); var never = new TaskCompletionSource<bool>(); Q.Ask = _ => never.Task; using (var stop = new CancellationTokenSource(1500)) try { await Client.SendFiles(solo, uq, Q.S.Id, new[] { w2 }, ct: stop.Token); } catch { } await Task.Delay(1500); Is(inc.State == XferState.Failed, "asking ends when the sender gives up: " + inc.State);
+        // 두 묶음을 한꺼번에, 같은 이름
+        Q.Ask = null; Q.S.AutoAccept = true; await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Client.Deliver(solo, uq, Q.S.Id, new[] { w1, w2 }, null, new(), null, null, default))); Is(Directory.GetFiles(qs, "w1*").Length == 6 && Directory.GetFiles(qs, "w1*").All(x => H(x) == H(w1)) && Directory.GetFiles(qs, "w2*").Length == 6 && Left().Length == 0, "six at once with the same names");
+        await Fails(() => Client.SendText(solo, uq, Q.S.Id, new string('x', 9 << 20)), "a text that is too long"); P.Dispose(); Q.Dispose();
+        // 이름: 확장자를 지키고, 그림 글자를 반으로 자르지 않음
+        string ln = Net.SafeName(new string('가', 300) + ".jpeg"); Is(ln.EndsWith(".jpeg") && ln.Length <= 180, "long name keeps its extension"); ln = Net.SafeName(string.Concat(Enumerable.Repeat("😀", 200)) + ".png"); Is(ln.EndsWith("😀.png") && !ln.Contains('\ufffd'), "emoji are not cut in half"); Is(OperatingSystem.IsWindows() || Encoding.UTF8.GetByteCount(Net.SafeName(new string('가', 300) + ".jpeg")) <= 235, "short enough in bytes");
+        // 설정 파일이 깨짐: 바로 전 것으로
+        var set = Settings.Load(); set.Name = "Kept"; set.Trust(_ => new[] { new TrustedPeer("a", "b", "c", null) }); set.Save(); string sf = Path.Combine(Settings.Dir, "settings.json"); File.WriteAllBytes(sf, new byte[400]); var back = Settings.Load(); Is(back.Name == "Kept" && back.Trusted.Count == 1 && back.Id == set.Id && File.Exists(sf + ".broken"), "broken settings come back from the copy"); File.Delete(sf); Is(Settings.Load().Name == "Kept", "also when the file is gone");
+    }
+
     // ───── 달라진 곳만 ─────
     for (int k = 0; k < 60; k++)
     {
@@ -200,6 +236,8 @@ return bad == 0 ? 0 : 1;
 /// <summary>앞쪽에서 limit 바이트를 넘기면 모든 연결을 끊고 더 받지 않음 (길 하나가 사라진 것처럼)</summary>
 sealed class CutProxy
 {
+    /// <summary>이만큼 지난 곳의 한 바이트를 한 번 바꿈 · 끊지 않고 매달려 있기만 함</summary>
+    public int Bend; public bool Hang; public void Stop() { _l.Stop(); lock (_all) foreach (var x in _all) x.Close(); }
     readonly TcpListener _l = new(IPAddress.Loopback, 0); readonly int _limit; int _n; readonly List<TcpClient> _all = new(); public int Passed => _n; public string Url;
     public CutProxy(int to, int limit)
     {
@@ -209,6 +247,6 @@ sealed class CutProxy
     async Task Pump(TcpClient a, TcpClient b, bool count)
     {
         var buf = new byte[65536];
-        try { while (true) { int n = await a.GetStream().ReadAsync(buf); if (n <= 0) { b.Client.Shutdown(SocketShutdown.Send); return; } await b.GetStream().WriteAsync(buf.AsMemory(0, n)); if (count && Interlocked.Add(ref _n, n) > _limit) { _l.Stop(); lock (_all) foreach (var x in _all) x.Client.Close(0); return; } } } catch { }
+        try { while (true) { int n = await a.GetStream().ReadAsync(buf); if (n <= 0) { b.Client.Shutdown(SocketShutdown.Send); return; } if (count && Bend > 0 && _n + n > Bend) { buf[n / 2] ^= 1; Bend = 0; } await b.GetStream().WriteAsync(buf.AsMemory(0, n)); if (count && Interlocked.Add(ref _n, n) > _limit && _limit > 0) { if (Hang) { await Task.Delay(-1); } _l.Stop(); lock (_all) foreach (var x in _all) x.Client.Close(0); return; } } } catch { }
     }
 }

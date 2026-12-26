@@ -87,6 +87,7 @@ public static class Net
 
     public static string NiceSize(long b) => b < 1024 ? b + " B" : b < 1 << 20 ? (b / 1024.0).ToString("0.#") + " KB" : b < 1L << 30 ? (b / 1048576.0).ToString("0.#") + " MB" : (b / 1073741824.0).ToString("0.##") + " GB";
 
+    static readonly int MaxNameBytes = OperatingSystem.IsWindows() ? 540 : 230;
     /// <summary>받은 파일 이름: 경로 · 금지 문자 제거, 겹치면 (2) (3) …</summary>
     public static string SafeName(string name)
     {
@@ -94,7 +95,11 @@ public static class Net
         foreach (var c in Path.GetInvalidFileNameChars().Concat(new[] { '<', '>', ':', '"', '|', '?', '*' })) name = name.Replace(c, '_');
         name = name.Trim().TrimEnd('.', ' ');
         if (name.Length == 0 || name == "." || name == "..") name = "file";
-        if (name.Length > 180) { string e = Path.GetExtension(name); name = name[..120].TrimEnd('.', ' ') + (e.Length <= 40 ? e : ""); }
+        // 너무 긴 이름: 확장자는 남기고 줄임. Linux · 폰은 글자가 아니라 바이트(255)로 재므로 한글은 80자쯤에서 막힘 (" (2)" · ".part" 가 붙을 자리도 남김)
+        string e = Path.GetExtension(name); if (e.Length > 40) e = "";
+        string stem = name[..(name.Length - e.Length)]; int cut = Math.Min(stem.Length, 180 - e.Length);
+        while (cut > 1 && (System.Text.Encoding.UTF8.GetByteCount(stem.AsSpan(0, cut)) + System.Text.Encoding.UTF8.GetByteCount(e) > MaxNameBytes || char.IsHighSurrogate(stem[cut - 1]))) cut--;
+        if (cut < stem.Length) name = stem[..cut].TrimEnd('.', ' ') + e;
         if (IsReserved(name)) name = "_" + name;
         return name;
     }
@@ -113,6 +118,13 @@ public static class Net
         string p = Path.Combine(parent, name);
         for (int i = 2; Directory.Exists(p) || File.Exists(p); i++) p = Path.Combine(parent, $"{name} ({i})");
         return Path.GetFileName(p);
+    }
+
+    /// <summary>그 폴더가 있는 저장 장치 (Linux · macOS 는 가장 안쪽 마운트)</summary>
+    public static DriveInfo DriveOf(string dir)
+    {
+        dir = Path.GetFullPath(dir); if (OperatingSystem.IsWindows()) return new DriveInfo(Path.GetPathRoot(dir));
+        return DriveInfo.GetDrives().Where(d => dir == d.Name || dir.StartsWith(d.Name.TrimEnd('/') + "/")).OrderByDescending(d => d.Name.Length).First();
     }
 
     /// <summary>남은 시간 "12초" · "3분 5초"</summary>

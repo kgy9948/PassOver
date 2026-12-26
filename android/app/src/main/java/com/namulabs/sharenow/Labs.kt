@@ -30,15 +30,16 @@ object SysLabs {
     /** 보내기 · 받기 시작 (짝: end) */
     fun begin(c: Context): Unit = synchronized(this) {
         ctx = c.applicationContext; busy++; h.removeCallbacks(release)
-        if (Store.lab("lab.wifiLock")) acquire()
+        acquire(Store.lab("lab.wifiLock"))
     }
     fun end(): Unit = synchronized(this) { busy = maxOf(0, busy - 1); if (busy == 0) h.postDelayed(release, 10_000) }
 
     @Suppress("DEPRECATION")
-    private fun acquire() {
+    private fun acquire(wifi: Boolean) {
         val c = ctx ?: return
         try {
             if (wake?.isHeld != true) wake = (c.getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PassOver:transfer").apply { setReferenceCounted(false); acquire(2 * 60 * 60_000L) }
+            if (!wifi) return   // CPU 는 주고받는 동안 늘 깨워 둠 (화면을 꺼도 끝까지 보낸다고 했으므로). Wi-Fi 고성능은 실험실을 켰을 때만
             val wm = c.getSystemService(Context.WIFI_SERVICE) as WifiManager
             // HIGH_PERF: Android 13 까지 화면이 꺼져도 Wi-Fi 절전 끔 · LOW_LATENCY: 앱이 화면에 있을 때 지연 최소 (14+ 는 이것만 효과)
             if (wifiHp?.isHeld != true) wifiHp = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "PassOver:hp").apply { setReferenceCounted(false); acquire() }

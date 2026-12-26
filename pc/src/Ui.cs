@@ -209,9 +209,9 @@ public class FlatButton : Button
             int x = (Width - (tw + 24)) / 2;
             TextRenderer.DrawText(g, Glyph, Pal.Icon, new Rectangle(x, 0, 20, Height), fg, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
             r = new Rectangle(x + 24, 0, tw + 2, Height);
-            TextRenderer.DrawText(g, Text, Font, r, fg, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, Text, Font, r, fg, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
         }
-        else TextRenderer.DrawText(g, Text, Font, r, fg, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
+        else TextRenderer.DrawText(g, Text, Font, r, fg, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
         if (Focused && ShowFocusCues) using (var pen = new Pen(p.Accent, 1.5f)) g.DrawPath(pen, Pal.Round(new RectangleF(1.5f, 1.5f, Width - 3.5f, Height - 3.5f), 7));
     }
 }
@@ -334,7 +334,10 @@ public static class Ui
     public static Label Sub(string t, Padding? m = null) => Text(t, Pal.Body, Pal.Cur.SubText, m ?? new Padding(0, 2, 0, 4));
 
     /// <summary>입력 칸 색을 팔레트에 맞춤</summary>
-    public static T Input<T>(T c) where T : Control { c.BackColor = Pal.Cur.Input; c.ForeColor = Pal.Cur.Text; c.Font = Pal.Body; return c; }
+    public static T Input<T>(T c) where T : Control { c.BackColor = Pal.Cur.Input; c.ForeColor = Pal.Cur.Text; c.Font = Pal.Body; if (c is TextBox or ListBox) DarkScroll(c); if (c is ComboBox b) b.FlatStyle = FlatStyle.Flat; /* 안 그러면 어두운 테마에서도 흰 칸 */ return c; }
+    [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string app, string id);
+    /// <summary>어두운 테마에서 굴림 막대도 어둡게</summary>
+    public static void DarkScroll(Control c) { if (!Pal.Cur.Dark) return; void Set() { try { SetWindowTheme(c.Handle, "DarkMode_Explorer", null); } catch { } } if (c.IsHandleCreated) Set(); c.HandleCreated += (_, _) => Set(); }
 
     // Segoe Fluent Icons / MDL2 글리프
     public const string GHome = "", GPhone = "", GCode = "", GBell = "", GTheme = "", GInfo = "",

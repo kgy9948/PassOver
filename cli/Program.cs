@@ -44,7 +44,7 @@ try
         default: Err(L("모르는 명령: ", "Unknown command: ") + cmd); Help(); return 2;
     }
 }
-catch (Exception ex) { Err(ex.Message); return 1; }
+catch (Exception ex) { Err(Client.Why(ex)); return 1; }
 
 // 1.11.2 보안 고침 뒤 한 번: 짝지은 기기를 살펴보라고 알림
 void LookAtPairs()
@@ -182,23 +182,20 @@ async Task<(string url, string id, string name)> Target(string to)
 async Task<int> Send()
 {
     string to = Opt("--to"), title = Net.OneLine(Opt("--title"), 80), note = Net.Clip(Opt("--note"), 1000); bool wait = Flag("--wait");
-    var files = new List<string>(); var names = new List<string>();
+    var list = new FolderList(); var files = list.Files; var names = list.Names;
     foreach (var a in argv)
     {
-        if (Directory.Exists(a))
-        {
-            // 폴더째: 받는 쪽에 "폴더/하위/파일" 로 알려 같은 구조로 저장
-            string root = Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), top = Path.GetFileName(root);
-            foreach (var f in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Take(5000)) { files.Add(f); names.Add((top + "/" + Path.GetRelativePath(root, f)).Replace('\\', '/')); }
-        }
+        if (Directory.Exists(a)) list.Add(a);   // 폴더째: 받는 쪽에 "폴더/하위/파일" 로 알려 같은 구조로 저장
         else if (File.Exists(a)) { files.Add(Path.GetFullPath(a)); names.Add(Path.GetFileName(a)); }
         else throw new FileNotFoundException(L("파일이 없습니다: ", "No such file: ") + a);
     }
-    if (files.Count == 0) throw new ArgumentException(L("보낼 파일을 적으세요", "Give files to send"));
+    if (files.Count == 0) throw new ArgumentException(argv.Count == 0 ? L("보낼 파일을 적으세요", "Give files to send") : L("보낼 파일이 없습니다 (빈 폴더)", "There is no file to send (empty folder)"));
+    foreach (var x in list.Links) Console.Error.WriteLine(L("  바로가기라 보내지 않음: ", "  a link, not sent: ") + x);
+    foreach (var x in list.Skipped) Err(L("열 수 없어 빠짐: ", "left out, can't be opened: ") + x);
     var (url, id, name) = wait ? await WaitFor(to, files) : await Target(to);
     Console.WriteLine(L($"→ {name} 로 {files.Count}개 ({Net.NiceSize(files.Sum(f => new FileInfo(f).Length))})", $"→ {name}: {files.Count} file(s) ({Net.NiceSize(files.Sum(f => new FileInfo(f).Length))})"));
     var sw = Stopwatch.StartNew();
-    var info = new SendInfo { Title = title, Note = note };
+    var info = new SendInfo { Title = title, Note = note, Dirs = list.Empty };
     using var stop = new CancellationTokenSource(); ConsoleCancelEventHandler onStop = (_, e) => { e.Cancel = true; stop.Cancel(); }; Console.CancelKeyPress += onStop;
     try { await Client.Deliver(S, url, id, files, names, info, (d, t, what) => Bar(d, t, what, sw), m => Console.Error.WriteLine("\n" + m), stop.Token); }
     catch (Exception) when (stop.IsCancellationRequested) { throw new OperationCanceledException(L("취소했습니다", "Cancelled")); }
@@ -206,6 +203,8 @@ async Task<int> Send()
     if (info.Token == null || !info.Can.Contains("recall")) try { File.Delete(LastPath()); } catch { }   // 옛 버전 · 거두기를 끈 기기로 보냄: 그 전에 보낸 것을 잘못 거두지 않게
     else SaveLast(new JsonObject { ["xid"] = info.Xid, ["t"] = info.Token, ["peer"] = id, ["name"] = name, ["url"] = url, ["title"] = title ?? (files.Count == 1 ? Path.GetFileName(files[0]) : L($"{files.Count}개 파일", $"{files.Count} files")) });
     Console.WriteLine();
+    if (list.Empty.Count > 0 && !info.Can.Contains("dirs")) Console.WriteLine(L($"  빈 폴더 {list.Empty.Count}개는 만들지 못했습니다 (상대가 옛 버전)", $"  {list.Empty.Count} empty folder(s) were not created (older version over there)"));
+    if (list.Skipped.Count > 0) { Err(L($"{files.Count}개는 보냈지만 {list.Skipped.Count}개 폴더는 열 수 없어 빠졌습니다", $"{files.Count} sent, but {list.Skipped.Count} folder(s) could not be opened and are missing")); return 1; }
     Console.WriteLine(L($"✓ 보냈습니다 ({sw.Elapsed.TotalSeconds:0.0}초)", $"✓ Sent ({sw.Elapsed.TotalSeconds:0.0}s)"));
     return 0;
 }
@@ -365,8 +364,9 @@ async Task<int> Recv(bool daemon)
     };
     node.TextReceived += m =>
     {
-        Console.WriteLine(L($"✉ {m.FromName}: ", $"✉ {m.FromName}: ") + m.Text);
-        if (m.Clip && Clipboard.Set(m.Text)) Console.WriteLine(L("  (클립보드에 넣었습니다)", "  (copied to clipboard)"));
+        // 클립보드에는 비밀번호가 지나갈 수 있음: 데몬의 기록(journal)에 내용을 남기지 않음
+        if (m.Clip) { Console.WriteLine($"✉ {m.FromName}: " + (Clipboard.Set(m.Text) ? L($"클립보드에 넣었습니다 ({m.Text.Length}자)", $"copied to the clipboard ({m.Text.Length} characters)") : L("클립보드를 쓸 수 없어 버렸습니다", "discarded, the clipboard is not available"))); return; }
+        Console.WriteLine($"✉ {m.FromName}: " + m.Text);
     };
     node.Paired += t => Console.WriteLine(L($"🔗 {t.Name} 와 짝지었습니다", $"🔗 Paired with {t.Name}"));
     node.Recalled += (g, n) => Console.WriteLine(L($"↩ {g.FromName} 가 보낸 것 {n}개를 거두어 갔습니다", $"↩ {g.FromName} took back {n} file(s)"));

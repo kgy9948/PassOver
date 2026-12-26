@@ -96,7 +96,7 @@ public sealed class Settings
         var s = new Settings();
         try
         {
-            if (File.Exists(FilePath) && JsonNode.Parse(File.ReadAllText(FilePath)) is JsonObject o)
+            if (JsonFile.Read(FilePath) is JsonObject o)
             {
                 s.Id = (string)o["id"] ?? s.Id;
                 s.Name = (string)o["name"] ?? s.Name;
@@ -137,10 +137,7 @@ public sealed class Settings
                 ["peerAddrs"] = new JsonObject(PeerAddrs.Select(x => KeyValuePair.Create(x.Key, (JsonNode)new JsonArray(x.Value.Select(v => (JsonNode)v).ToArray())))), ["gistToken"] = Secret.Protect(GistToken), ["theme"] = Theme, ["lang"] = Lang,
                 ["labs"] = new JsonObject(Labs.Where(x => x.Value).Select(x => KeyValuePair.Create(x.Key, (JsonNode)true)))
             };
-            string tmp = FilePath + ".tmp";
-            File.WriteAllText(tmp, o.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
-            File.Move(tmp, FilePath, true);
-            if (!OperatingSystem.IsWindows()) try { File.SetUnixFileMode(FilePath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+            JsonFile.Write(FilePath, o, true);
         }
         catch { }
     }

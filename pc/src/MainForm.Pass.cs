@@ -25,6 +25,12 @@ public sealed partial class MainForm
         if (t != null && _bFolder.Checked) { string d = Net.SafeName(t); for (int i = 0; i < files.Count; i++) names[i] = d + "/" + (names[i] ?? Path.GetFileName(files[i])); }
         ShowBundle(false); return (t, n);
     }
+    /// <summary>올려 둔 것과 함께 갈 것: 묶음 이름 · 메모 · 빈 폴더 · 빠진 폴더 (올려 둔 것을 비우기 전에 부를 것)</summary>
+    SendInfo TakeInfo(List<string> files, List<string> names)
+    {
+        string d = Net.OneLine(_bTitle.Text, 80) is { } b && _bFolder.Checked && files.Count > 0 ? Net.SafeName(b) + "/" : "";
+        var i = new SendInfo { Dirs = _app.StagedDirs.Select(x => d + x).ToList(), Missing = _app.StagedMissing.ToList() }; (i.Title, i.Note) = TakeBundle(files, names); return i;
+    }
 
     // ───────────── 보안 업데이트 뒤 한 번: 짝지은 기기 살펴보기 ─────────────
     void BuildLook(FlowLayoutPanel page)
@@ -57,16 +63,16 @@ public sealed partial class MainForm
         foreach (var t in S.Trusted.Where(t => peers.All(p => p.Id != t.Id)).Take(8))
         {
             var tile = new TargetTile(Ui.GPc, t.Name, L("켜지면 보내기", "Send when it's on"), dim: true);
-            tile.Click += (_, _) => Later(t, TakeOrPick());
-            tile.Dropped += f => { _app.Stage(f); Later(t, _app.Staged.ToList()); };
+            tile.Click += async (_, _) => Later(t, await TakeOrPick());
+            tile.Dropped += async f => { await _app.Stage(f); Later(t, await TakeOrPick()); };
             _targets.Controls.Add(tile);
         }
     }
     void Later(TrustedPeer t, List<string> files)
     {
         string text = _sendText.Text.Trim(); if (files.Count == 0 && text.Length == 0) return;
-        var names = files.Select(f => _app.StagedName.TryGetValue(f, out var n) ? n : null).ToList(); var (title, note) = TakeBundle(files, names);
-        _app.Wait.Add(t.Id, t.Name, files, names, title, note, text.Length > 0 ? text : null);
+        var names = files.Select(f => _app.StagedName.TryGetValue(f, out var n) ? n : null).ToList(); var info = TakeInfo(files, names);
+        _app.Wait.Add(t.Id, t.Name, files, names, info.Title, info.Note, text.Length > 0 ? text : null, info.Dirs);
         _app.ClearStaged(); _sendText.Text = ""; _app.WaitTick(true); RefreshAll(); if (_waitCard.Visible) _pages[0].page.ScrollControlIntoView(_waitCard);
     }
     void RefreshWait()

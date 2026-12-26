@@ -12,9 +12,22 @@ public sealed class SendInfo
     public string Title, Note, Token;
     public HashSet<string> Can = new();
     public Action Asked;
-    internal bool NoteSent;
+    /// <summary>빈 폴더 ("폴더/빈 폴더"). 받는 쪽이 1.11.3 이상이면 만들어 줌</summary>
+    public List<string> Dirs = new();
+    /// <summary>열 수 없어 빠진 폴더 (보냈다고 알릴 때 함께 알림)</summary>
+    public List<string> Missing = new();
+    internal bool NoteSent; internal long Grace; /* 이번 요청의 본문을 다 보내고 답을 기다리는 중 */ internal volatile bool Written;
     /// <summary>달라진 곳을 셈하는 중: 한동안 보내는 것이 없어도 끊긴 것이 아님</summary>
     internal volatile bool Counting;
+}
+
+/// <summary>보내는 쪽 원본의 문제: 끊긴 것이 아니므로 길을 다시 찾지 않음</summary>
+public sealed class SourceError : Exception
+{
+    SourceError(string m) : base(m) { }
+    public static SourceError Changed(string n) => new(Net.T($"보내는 사이 원본이 바뀌어 멈췄습니다: {n}", $"Stopped, because the original changed while it was being sent: {n}"));
+    public static SourceError Gone(string n) => new(Net.T($"원본을 찾을 수 없습니다: {n}", $"The original is gone: {n}"));
+    public static SourceError Closed(string n) => new(Net.T($"읽을 수 없는 파일이 있어 보내지 못했습니다 (다른 프로그램이 쓰는 중이거나 권한이 없음): {n}", $"Not sent, because this can't be read (in use by another program, or no permission): {n}"));
 }
 
 /// <summary>거두기 답: 거둠(거둘 수 있음) · 열어 봄 · 바뀜 · 그 자리에 없음</summary>
@@ -96,8 +109,13 @@ public static partial class Client
     }
 
     /// <summary>다시 보내 볼 만한 오류 (연결 끊김 · 시간 초과). 받는 쪽의 거절 · 공간 부족 같은 답은 아님</summary>
-    public static bool IsNetError(Exception ex) => ex is HttpRequestException or SocketException or TimeoutException or Stalled || ex is IOException and not FileNotFoundException and not DirectoryNotFoundException
-        || (ex is TaskCanceledException tc && tc.InnerException is TimeoutException) || (ex.InnerException != null && IsNetError(ex.InnerException));
+    public static bool IsNetError(Exception ex) => !FromSource(ex) && (ex is HttpRequestException or SocketException or TimeoutException or Stalled || ex is IOException and not FileNotFoundException and not DirectoryNotFoundException
+        || (ex is TaskCanceledException tc && tc.InnerException is TimeoutException) || (ex.InnerException != null && IsNetError(ex.InnerException)));
+    static bool FromSource(Exception e) { for (; e != null; e = e.InnerException) if (e is SourceError or Damaged) return true; return false; }
+    /// <summary>받은 내용이 보낸 것과 다르다고 받는 쪽이 답함</summary>
+    sealed class Damaged : Exception { public Damaged(string m) : base(m) { } }
+    /// <summary>사람에게 보일 까닭</summary>
+    public static string Why(Exception ex) => ex is Stalled or TimeoutException || !IsNetError(ex) ? ex.Message : Net.T("상대 기기에 닿지 않습니다 (꺼져 있거나, 다른 망이거나, 방화벽이 막음)", "The other device can't be reached (it is off, on another network, or blocked by a firewall)");
     sealed class Stalled : Exception { public Stalled() : base(Net.T("연결이 멈췄습니다", "The connection stalled")) { } }
 
     /// <summary>
@@ -106,15 +124,23 @@ public static partial class Client
     /// </summary>
     public static async Task Deliver(Settings s, string url, string peerId, IReadOnlyList<string> files, IReadOnlyList<string> names, SendInfo info, Action<long, long, string> progress, Action<string> status, CancellationToken ct, bool resume = false, Func<string> seen = null)
     {
-        int doneFiles = 0, tries = 0; long doneBytes = 0, total = files.Sum(f => new FileInfo(f).Length), best = -1; bool paired = s.Trusted.Any(t => t.Id == peerId); DateTime since = DateTime.UtcNow;
+        bool paired = s.Trusted.Any(t => t.Id == peerId);
+        var bad = await Task.Run(() => Unreadable(files, ct), ct); if (bad.Count > 0) throw SourceError.Closed(FolderList.Some(bad));   // 반쯤 보낸 뒤가 아니라 처음에 앎
+        var sizes = files.Select(f => { var i = new FileInfo(f); return i.Exists ? i.Length : throw SourceError.Gone(i.Name); }).ToList();
+        int doneFiles = 0, tries = 0, broken = 0; long doneBytes = 0, total = sizes.Sum(), best = -1; DateTime since = DateTime.UtcNow, beat = DateTime.UtcNow;
         try
         {
             while (true)
             {
                 var part = files.Skip(doneFiles).ToList(); var partNames = names?.Skip(doneFiles).ToList(); int start = doneFiles; long baseBytes = doneBytes;
                 using var link = CancellationTokenSource.CreateLinkedTokenSource(ct); long lastMove = Environment.TickCount64, lastAt = -1; bool asking = true, stalled = false;
-                // 연결은 살아 있는데 한 바이트도 안 가는 경우 (Wi-Fi 가 바뀜): 30초 뒤 끊고 길을 다시 찾음
-                using var watch = new Timer(_ => { if (info.Counting) lastMove = Environment.TickCount64; else if (!asking && info.Can.Contains("part") && paired && Environment.TickCount64 - lastMove > 30_000 && lastAt < total) { stalled = true; try { link.Cancel(); } catch (ObjectDisposedException) { } } }, null, 5000, 5000);
+                // 연결은 살아 있는데 한 바이트도 안 가는 경우 (Wi-Fi 가 바뀜): 끊고 길을 다시 찾음. 다 보내고 답을 기다릴 때도 끝없이 기다리지 않음
+                using var watch = new Timer(_ =>
+                {
+                    var now = DateTime.UtcNow; if ((now - beat).TotalSeconds > 20) since = now; beat = now;   // 이 PC 가 잠들었다 깸: 그동안은 '못 찾은 2분' 에 넣지 않음
+                    if (info.Counting || asking) lastMove = Environment.TickCount64;
+                    else if (Environment.TickCount64 - Math.Max(lastMove, info.Grace) > (!paired || !info.Can.Contains("part") ? 120_000 : info.Written || lastAt >= total ? 90_000 : 30_000)) { stalled = true; try { link.Cancel(); } catch (ObjectDisposedException) { } }
+                }, null, 5000, 5000);
                 try
                 {
                     await SendFiles(s, url, peerId, part, (d, t, what) =>
@@ -122,11 +148,14 @@ public static partial class Client
                         long now = baseBytes + d; if (now != lastAt) { lastAt = now; lastMove = Environment.TickCount64; }
                         if (now > best && d > 0) { best = now; since = DateTime.UtcNow; }
                         if (d > 0) asking = false; progress?.Invoke(now, total, what);
-                    }, link.Token, partNames, k => { doneFiles = start + k + 1; doneBytes += new FileInfo(files[start + k]).Length; }, resume || tries > 0, info);
+                    }, link.Token, partNames, k => { doneFiles = start + k + 1; doneBytes += sizes[start + k]; }, resume || tries > 0, info);
                     return;
                 }
+                catch (NotThem) when (tries == 0 && !ct.IsCancellationRequested) { tries++; if (await FindRoute(s, peerId, null, true) is not { } real) throw; url = real.url; }   // 보이는 주소가 틀렸을 뿐일 수 있음: 열쇠로 확인되는 다른 주소를 찾음
+                catch (Damaged) when (paired && info.Can.Contains("part") && broken < 2 && !ct.IsCancellationRequested) { broken++; tries++; status?.Invoke(Net.T("오는 길에 내용이 달라져 그 파일을 다시 보내는 중", "It was damaged on the way, sending that file again")); }
                 catch (Exception ex) when (!ct.IsCancellationRequested && (stalled || IsNetError(ex)))
                 {
+                    if ((DateTime.UtcNow - beat).TotalSeconds > 20) since = DateTime.UtcNow;
                     bool smart = paired && info.Can.Contains("part") && (DateTime.UtcNow - since).TotalMinutes < 2, lab = s.Lab("lab.autoRetry") && tries < 3;
                     if (!smart && !lab) { if (stalled) throw new Stalled(); throw; }
                     tries++; status?.Invoke(smart ? Net.T("끊겨서 길을 다시 찾는 중", "Connection lost, looking for a way") : Net.T($"끊겨서 다시 보내는 중 ({tries}/3)", $"Connection lost, retrying ({tries}/3)"));
@@ -140,7 +169,16 @@ public static partial class Client
                 }
             }
         }
+        catch (SourceError) { if (paired && info.Can.Contains("part")) await Drop(s, url, peerId, info.Xid); throw; }
         catch (Exception) when (ct.IsCancellationRequested) { if (paired && info.Can.Contains("part")) await Drop(s, url, peerId, info.Xid); throw; }
+    }
+
+    static List<string> Unreadable(IReadOnlyList<string> files, CancellationToken ct)
+    {
+        var bad = new System.Collections.Concurrent.ConcurrentBag<string>();
+        Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = ct }, f =>
+        { try { using var x = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1); } catch (Exception e) when (e is IOException or UnauthorizedAccessException && e is not (FileNotFoundException or DirectoryNotFoundException)) { bad.Add(Path.GetFileName(f)); } });
+        return bad.Order().ToList();
     }
 
     /// <summary>실험실: 받는 쪽에 옛 파일이 있으면 달라진 곳만 보냄. 안 되면 false (보통 방법으로)</summary>

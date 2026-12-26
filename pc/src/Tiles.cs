@@ -65,8 +65,8 @@ sealed class TargetTile : Control
         var circle = new Rectangle(14, (Height - 40) / 2, 40, 40);
         using (var b = new SolidBrush(Color.FromArgb(p.Dark ? 60 : 30, Dim ? p.SubText : p.Accent))) g.FillEllipse(b, circle);
         TextRenderer.DrawText(g, Glyph, Pal.Icon, circle, Dim ? p.SubText : p.Accent, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-        TextRenderer.DrawText(g, Title, Pal.Bold, new Rectangle(64, 18, Width - 70, 22), Dim ? p.SubText : p.Text, TextFormatFlags.EndEllipsis);
-        TextRenderer.DrawText(g, Desc, Pal.Small, new Rectangle(64, 42, Width - 70, 20), p.SubText, TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(g, Title, Pal.Bold, new Rectangle(64, 18, Width - 70, 22), Dim ? p.SubText : p.Text, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        TextRenderer.DrawText(g, Desc, Pal.Small, new Rectangle(64, 42, Width - 70, 20), p.SubText, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         if (Badge) using (var b = new SolidBrush(p.Good)) g.FillEllipse(b, Width - 18, 10, 8, 8);
     }
 }

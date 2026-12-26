@@ -31,7 +31,7 @@ public sealed partial class MainForm : Form
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         AllowDrop = true;
         DragEnter += (_, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
-        DragDrop += (_, e) => { if (e.Data.GetData(DataFormats.FileDrop) is string[] f) { _app.Stage(f); ShowPage("home"); } };
+        DragDrop += (_, e) => { if (e.Data.GetData(DataFormats.FileDrop) is string[] f) { _ = _app.Stage(f); ShowPage("home"); } };
 
         Controls.Add(_content); Controls.Add(_side);
         _side.BackColor = P.Sidebar; _nav.BackColor = P.Sidebar; _sideStatus.BackColor = P.Sidebar; _sideStatus.ForeColor = P.SubText;
@@ -53,6 +53,7 @@ public sealed partial class MainForm : Form
         Shown += (_, _) => NowBoot.Play(this);
 
         _app.Changed += MarkDirty;
+        FormClosing += (_, _) => { _app.DraftText = _sendText.Text; KeepMemo(); };
         FormClosed += (_, _) => _app.Changed -= MarkDirty;
         var t = new System.Windows.Forms.Timer { Interval = 600 };
         t.Tick += (_, _) => { if (_dirty) { _dirty = false; RefreshAll(); } };
@@ -61,6 +62,15 @@ public sealed partial class MainForm : Form
     }
 
     void MarkDirty() => _dirty = true;
+    /// <summary>테마 · 언어를 바꿔 창을 새로 만들 때 쓰던 글을 옮겨 담음 (Windows 가 저녁에 스스로 어두워질 때도)</summary>
+    internal void CarryFrom(MainForm o)
+    {
+        void T(string page, Func<MainForm, TextBox> f) { var a = f(o); if (a == null || a.Text.Length == 0) return; if (_later.Remove(page, out var build)) build(_pages.First(p => p.key == page).page); f(this).Text = a.Text; }
+        if (o._bundle.Visible || o._bTitle.TextLength + o._bNote.TextLength > 0) { ShowBundle(true); _bFolder.Checked = o._bFolder.Checked; }
+        T("home", x => x._sendText); T("home", x => x._bTitle); T("home", x => x._bNote); T("devices", x => x._pairAddr); T("devices", x => x._pairPin); T("devices", x => x._addr); T("devices", x => x._name); T("links", x => x._shareText); T("memo", x => x._memo);
+        if (_memo != null) { _memoName = o._memoName; _memoWas = o._memoWas; }
+        if (o._sendText.TextLength == 0) _sendText.Text = ""; o._sendText.Text = _sendText.Text;
+    }
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Pal.DarkTitle(Handle, P.Dark); }
 
     void AddPage(string key, string glyph, string title, Action<FlowLayoutPanel> build)
@@ -142,12 +152,12 @@ public sealed partial class MainForm : Form
         var c = Card(page, L("보낼 것", "What to send"));
         _drop = c.Add(new DropZone { Tag = "fill" });
         _drop.Click += (_, _) => PickFiles();
-        _drop.Dropped += f => _app.Stage(f);
+        _drop.Dropped += f => _ = _app.Stage(f);
         _staged = c.Add(Ui.Sub(""));
         _clear = Btn(L("비우기", "Clear"), (_, _) => { _app.ClearStaged(); MarkDirty(); }, glyph: Ui.GDelete);
         c.Add(new Row(Btn(L("파일 고르기", "Choose files"), (_, _) => PickFiles(), glyph: Ui.GAdd), Btn(L("폴더 고르기", "Choose a folder"), (_, _) => PickFolder(), glyph: Ui.GFolder), _clear));
         c.Add(Ui.Sub(L("보낼 글 · 링크 (선택) — 기기를 누르면 파일과 함께 보냅니다", "Text or link to send (optional) — sent along when you click a device"), new Padding(0, 8, 0, 0)));
-        _sendText = c.Add(Ui.Input(new TextBox { Multiline = true, Height = 54, BorderStyle = BorderStyle.FixedSingle, Tag = "fill", ScrollBars = ScrollBars.Vertical, Margin = new Padding(0, 2, 0, 2) }));
+        _sendText = c.Add(Ui.Input(new TextBox { Text = _app.DraftText, Multiline = true, Height = 54, BorderStyle = BorderStyle.FixedSingle, Tag = "fill", ScrollBars = ScrollBars.Vertical, Margin = new Padding(0, 2, 0, 2) }));
         BuildBundle(c);
 
         var t = Card(page, L("보낼 곳", "Send to"), L("누르면 올려 둔 파일을 보냅니다 (없으면 고르기). 타일에 파일을 바로 끌어다 놓아도 됩니다.", "Click to send the staged files (or choose some first). You can also drop files right onto a tile."));
@@ -160,48 +170,57 @@ public sealed partial class MainForm : Form
             Btn(L("기록 지우기", "Clear history"), (_, _) => { History.Clear(); MarkDirty(); }, glyph: Ui.GDelete)));
     }
 
-    public void PickFiles()
+    public void PickFiles() => _ = Pick();
+    async Task Pick()
     {
         using var d = new OpenFileDialog { Multiselect = true, Title = L("보낼 파일", "Files to send") };
-        if (d.ShowDialog(this) == DialogResult.OK) _app.Stage(d.FileNames);
+        if (d.ShowDialog(this) == DialogResult.OK) await _app.Stage(d.FileNames);
     }
     void PickFolder()
     {
         using var d = new FolderBrowserDialog { Description = L("보낼 폴더 (안의 파일을 모두 보냅니다)", "Folder to send (every file inside is sent)") };
-        if (d.ShowDialog(this) == DialogResult.OK) _app.Stage(new[] { d.SelectedPath });
+        if (d.ShowDialog(this) == DialogResult.OK) _ = _app.Stage(new[] { d.SelectedPath });
     }
-    List<string> TakeOrPick()
+    async Task<List<string>> TakeOrPick()
     {
-        if (_app.Staged.Count == 0 && _sendText.Text.Trim().Length == 0) PickFiles();
+        if (_app.Staged.Count == 0 && _sendText.Text.Trim().Length == 0) await Pick();
+        while (_app.Staging > 0 && !IsDisposed) await Task.Delay(100);   // 폴더를 아직 읽는 중: 다 읽은 뒤에 보냄
         return _app.Staged.ToList();
     }
 
     void RefreshHome()
     {
-        long size = _app.Staged.Sum(f => { try { return new FileInfo(f).Length; } catch { return 0L; } });
-        _staged.Text = _app.Staged.Count == 0 ? L("올려 둔 파일이 없습니다", "Nothing staged yet") : L($"{_app.Staged.Count}개", $"{_app.Staged.Count} files") + $" · {Net.NiceSize(size)} — " + string.Join(", ", _app.Staged.Take(4).Select(Path.GetFileName)) + (_app.Staged.Count > 4 ? " …" : "");
+        long size = _app.StagedBytes;
+        _staged.Text = _app.Staging > 0 ? L("폴더를 읽는 중…", "Reading the folder…") : _app.Staged.Count == 0 ? L("올려 둔 파일이 없습니다", "Nothing staged yet") : L($"{_app.Staged.Count}개", $"{_app.Staged.Count} files") + $" · {Net.NiceSize(size)} — " + string.Join(", ", _app.Staged.Take(4).Select(Path.GetFileName)) + (_app.Staged.Count > 4 ? " …" : "") + (_app.StagedMissing.Count > 0 ? L($"\n⚠ 열 수 없어 빠지는 폴더 {_app.StagedMissing.Count}개: ", $"\n⚠ {_app.StagedMissing.Count} folder(s) can't be opened and will be missing: ") + FolderList.Some(_app.StagedMissing) : "");
         _clear.Visible = _app.Staged.Count > 0;
         _drop.Title = _app.Staged.Count == 0 ? L("여기에 파일 · 폴더를 끌어다 놓으세요", "Drop files or folders here") : L($"{_app.Staged.Count}개 올려 둠 · 더 놓아도 됩니다", $"{_app.Staged.Count} staged · drop more anytime");
         _drop.Sub = _app.Staged.Count == 0 ? L("또는 눌러서 고르기", "or click to choose") : L("아래 '보낼 곳'을 누르세요", "Then click a place under 'Send to'");
         _drop.Invalidate();
 
+        // 바뀐 것이 있을 때만 새로 만듦 (주고받는 동안 0.6초마다 다시 만들면 누른 것이 사라지고 깜빡임)
+        var peers = _app.Node.Disc.Peers; string tsig = string.Join("|", peers.Select(p => p.Id + p.Name + p.BaseUrl + p.Via + S.Trusted.Any(x => x.Id == p.Id))) + "·" + string.Join("|", S.Trusted.Select(t => t.Id + t.Name));
+        if (tsig != _targetSig) { _targetSig = tsig; BuildTargets(peers); }
+        RefreshWait(); RefreshHistory();
+    }
+    string _targetSig, _histSig; readonly Dictionary<HistItem, (DateTime at, bool all, bool any)> _there = new();
+    void BuildTargets(List<Peer> peers)
+    {
         _targets.SuspendLayout();
         Clear(_targets);
-        var peers = _app.Node.Disc.Peers;
         foreach (var peer in peers)
         {
             bool paired = S.Trusted.Any(x => x.Id == peer.Id);
             string via = peer.Via switch { "" => "", "인터넷" => L(" · 인터넷 (UPnP)", " · internet (UPnP)"), var v => " · " + v };
             var tile = new TargetTile(peer.Os switch { "android" => Ui.GPhone, "linux" => Ui.GCode, _ => Ui.GPc }, peer.Name, (paired ? L("짝지음 · ", "Paired · ") : "") + peer.Addr + via, paired);
             var p = peer;
-            tile.Click += (_, _) => Send(p, TakeOrPick());
-            tile.Dropped += f => { _app.Stage(f); Send(p, _app.Staged.ToList()); };
+            tile.Click += async (_, _) => Send(p, await TakeOrPick());
+            tile.Dropped += async f => { await _app.Stage(f); Send(p, await TakeOrPick()); };
             _targets.Controls.Add(tile);
         }
         AddAsleep(peers);
         var qr = new TargetTile(Ui.GQr, L("QR · 링크", "QR · Link"), L("앱 없이 브라우저로", "In a browser, no app"));
-        qr.Click += (_, _) => { var f = TakeOrPick(); if (f.Count > 0) MakeShare(f, null); else if (_sendText.Text.Trim().Length > 0) { MakeShare(null, _sendText.Text.Trim()); _sendText.Text = ""; } };
-        qr.Dropped += f => { _app.Stage(f); MakeShare(_app.Staged.ToList(), null); };
+        qr.Click += async (_, _) => { var f = await TakeOrPick(); if (f.Count > 0) MakeShare(f, null); else if (_sendText.Text.Trim().Length > 0) { MakeShare(null, _sendText.Text.Trim()); _sendText.Text = ""; } };
+        qr.Dropped += async f => { await _app.Stage(f); if (_app.Staged.Count > 0) MakeShare(_app.Staged.ToList(), null); };
         var web = new TargetTile(Ui.GGlobe, L("인터넷 (웹)", "Internet (web)"), L("다른 망 · 어디서나", "Other networks · anywhere"));
         web.Click += (_, _) => App.OpenUrl(WebUrl);
         web.Dropped += _ => App.OpenUrl(WebUrl);
@@ -211,21 +230,27 @@ public sealed partial class MainForm : Form
         if (peers.Count >= 2)
         {
             var many = new TargetTile(Ui.GPc, L("여러 기기로…", "Several devices…"), L("골라서 한 번에", "Pick, send at once"));
-            many.Click += (_, _) => SendMany(TakeOrPick());
-            many.Dropped += f => { _app.Stage(f); SendMany(_app.Staged.ToList()); };
+            many.Click += async (_, _) => SendMany(await TakeOrPick());
+            many.Dropped += async f => { await _app.Stage(f); SendMany(_app.Staged.ToList()); };
             _targets.Controls.Add(many);
         }
         var hs = new TargetTile(Ui.GShare, L("Wi-Fi 없이 (핫스팟)", "No Wi-Fi (hotspot)"), L("이 PC 가 Wi-Fi 를 엶", "This PC opens a Wi-Fi"));
         hs.Click += (_, _) => HotspotSend(_app.Staged.ToList());
-        hs.Dropped += f => { _app.Stage(f); HotspotSend(_app.Staged.ToList()); };
+        hs.Dropped += async f => { await _app.Stage(f); HotspotSend(_app.Staged.ToList()); };
         _targets.Controls.AddRange(new Control[] { qr, hs, web, bt });
         if (peers.Count == 0 && S.Trusted.Count == 0)
             _targets.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(600, 0), ForeColor = P.SubText, Margin = new Padding(0, 10, 0, 4), Text = L("주변에 PassOver 기기가 아직 없습니다. 상대 기기에서 PassOver 를 켜거나(폰 · PC · Linux), 앱이 없으면 'QR · 링크'를 쓰세요. 다른 망(Tailscale)이면 '받기 · 기기'에서 주소를 추가합니다.", "No PassOver devices nearby yet. Open PassOver on the other device (phone, PC or Linux), or use 'QR · Link' if it has no app. For other networks (Tailscale), add the address under 'Receive · Devices'.") });
         _targets.ResumeLayout();
-        RefreshWait();
+    }
 
-        _history.SuspendLayout();
-        Clear(_history);
+    /// <summary>기록에 적힌 파일이 지금도 있는지 (5초 동안 기억: 화면을 새로 그릴 때마다 디스크를 뒤지지 않게)</summary>
+    (bool all, bool any) There(HistItem h)
+    {
+        if (_there.TryGetValue(h, out var x) && (DateTime.Now - x.at).TotalSeconds < 5) return (x.all, x.any);
+        var some = h.Paths.Take(100).Select(File.Exists).ToList(); if (_there.Count > 400) _there.Clear(); _there[h] = (DateTime.Now, some.All(z => z), some.Any(z => z)); return (some.All(z => z), some.Any(z => z));
+    }
+    void RefreshHistory()
+    {
         // 지금 주고받는 것 (진행 · 취소) 위에, 끝난 것은 저장된 기록에서 (다시 보내기 · 열기)
         var rows = new List<(DateTime t, string text, Color c, OutXfer cancel, HistItem h)>();
         foreach (var o in _app.Outgoing.Where(o => o.Active).Take(10))
@@ -234,9 +259,18 @@ public sealed partial class MainForm : Form
             rows.Add((i.Started, $"↓ {i.Title} ← {i.FromName} · " + (i.State == XferState.Asking ? L("묻는 중", "Asking") : L("받는 중 ", "Receiving ") + Pct(i.Received, i.Total) + Rate(i.Speed, i.EtaSec)), P.Accent, null, null));
         foreach (var hi in History.Items.Take(15))
             rows.Add((hi.T, (hi.Out ? $"↑ {hi.Title} → {hi.Peer}" : $"↓ {hi.Title} ← {hi.Peer}") + $" · {hi.State}" + (hi.Ok && hi.Bytes > 0 ? " · " + Net.NiceSize(hi.Bytes) : "") + (hi.Note != null ? "\n      “" + App.Short(hi.Note) + "”" : ""), hi.Ok ? P.Text : P.Danger, null, hi));
-        foreach (var r in rows.Take(20))
+        rows = rows.Take(20).ToList(); string When(DateTime t) => t.Date == DateTime.Today ? t.ToString("HH:mm") : t.ToString("M/d HH:mm");
+        string sig = string.Join("|", rows.Select(r => r.cancel != null ? "c" + r.cancel.GetHashCode() : r.h == null ? "i" + r.t.Ticks : $"h{r.h.GetHashCode()}{r.h.CanTake && DateTime.Now - r.h.T < Node.RecallFor}{r.h.CanGoOn}{There(r.h)}")) + "·" + rows.Count;
+        if (sig == _histSig)
         {
-            var lbl = new Label { AutoSize = true, Text = $"{(r.t.Date == DateTime.Today ? r.t.ToString("HH:mm") : r.t.ToString("M/d HH:mm"))}  {r.text}", ForeColor = r.c, Margin = new Padding(0, 3, 0, 3), MaximumSize = new Size(560, 0), UseMnemonic = false };
+            // 줄은 그대로이고 글(진행률)만 바뀜
+            for (int k = 0; k < rows.Count && k < _history.Controls.Count; k++) if (_history.Controls[k].Controls.OfType<Label>().FirstOrDefault() is { } l) { string t = $"{When(rows[k].t)}  {rows[k].text}"; if (l.Text != t) l.Text = t; if (l.ForeColor != rows[k].c) l.ForeColor = rows[k].c; }
+            return;
+        }
+        _histSig = sig; _history.SuspendLayout(); Clear(_history);
+        foreach (var r in rows)
+        {
+            var lbl = new Label { AutoSize = true, Text = $"{When(r.t)}  {r.text}", ForeColor = r.c, Margin = new Padding(0, 3, 0, 3), MaximumSize = new Size(560, 0), UseMnemonic = false };
             if (r.cancel != null)
             {
                 var x = r.cancel;
@@ -248,11 +282,11 @@ public sealed partial class MainForm : Form
                 acts.Add(Btn(L("거두기…", "Take back…"), (_, _) => TakeBack(h), glyph: Ui.GSwap));
             if (h != null && h.Out && h.CanGoOn && h.Paths.Count > 0)
                 acts.Add(Btn(L("켜지면 이어 보내기", "Continue when it's back"), (_, _) => { _app.GoOnLater(h); MarkDirty(); }, glyph: Ui.GSync));
-            if (h != null && h.Out && h.Paths.Count > 0 && h.Paths.All(File.Exists))
-                acts.Add(Btn(L("다시 보내기", "Send again"), (_, _) => { _app.Stage(h.Paths); if (h.Names != null) for (int k = 0; k < h.Paths.Count && k < h.Names.Count; k++) if (h.Names[k] != null) _app.StagedName[h.Paths[k]] = h.Names[k]; MarkDirty(); }, glyph: Ui.GAdd));
+            if (h != null && h.Out && h.Paths.Count > 0 && There(h).all)
+                acts.Add(Btn(L("다시 보내기", "Send again"), async (_, _) => { if (h.Paths.FirstOrDefault(x => !File.Exists(x)) is { } lost) { Dlg.Say(this, L("다시 보내기", "Send again"), L("원본이 그 자리에 없습니다: ", "The original is no longer there: ") + Path.GetFileName(lost)); return; } await _app.Stage(h.Paths); if (h.Names != null) for (int k = 0; k < h.Paths.Count && k < h.Names.Count; k++) if (h.Names[k] != null) _app.StagedName[h.Paths[k]] = h.Names[k]; MarkDirty(); }, glyph: Ui.GAdd));
             if (h != null && h.Out && h.Text != null)
-                acts.Add(Btn(L("다시 쓰기", "Reuse"), (_, _) => { _sendText.Text = h.Text; }, glyph: Ui.GCopy));
-            if (h != null && !h.Out && h.Ok && h.Paths.Count > 0 && h.Paths.Any(File.Exists))
+                acts.Add(Btn(L("다시 쓰기", "Reuse"), (_, _) => { _sendText.Text = h.Text.Replace("\r\n", "\n").Replace("\n", "\r\n"); }, glyph: Ui.GCopy));
+            if (h != null && !h.Out && h.Ok && h.Paths.Count > 0 && There(h).any)
                 acts.Add(Btn(L("열기", "Open"), (_, _) => { var f = h.Paths.First(File.Exists); _app.Node.Ledger.Opened(h.Paths); if (h.Paths.Count == 1) Process.Start("explorer.exe", $"/select,\"{f}\""); else App.OpenFolder(Path.GetDirectoryName(f)); }, glyph: Ui.GOpen));
             if (h != null && !h.Out && h.Text != null)
                 acts.Add(Btn(L("복사", "Copy"), (_, _) => { try { Clipboard.SetText(h.Text); } catch { } }, glyph: Ui.GCopy));
@@ -270,10 +304,10 @@ public sealed partial class MainForm : Form
         string text = _sendText.Text.Trim();
         if (files.Count == 0 && text.Length == 0) return;
         var names = files.Select(f => _app.StagedName.TryGetValue(f, out var n) ? n : null).ToList();
-        var (title, note) = TakeBundle(files, names);
+        var info = TakeInfo(files, names);
         _app.ClearStaged(); _sendText.Text = ""; MarkDirty();
-        if (text.Length > 0) await _app.SendText(p.BaseUrl, p.Id, p.Name, text);
-        if (files.Count > 0) await _app.SendTo(p.BaseUrl, p.Id, p.Name, files, names, new SendInfo { Title = title, Note = note });
+        if (text.Length > 0 && !await _app.SendText(p.BaseUrl, p.Id, p.Name, text) && !IsDisposed && _sendText.Text.Length == 0) _sendText.Text = text;   // 못 보낸 글은 도로 넣어 둠
+        if (files.Count > 0) await _app.SendTo(p.BaseUrl, p.Id, p.Name, files, names, info);
     }
 
     /// <summary>여러 기기에 한 번에: 기기를 고르는 작은 창 → 기기마다 동시에 보냄</summary>
@@ -285,9 +319,9 @@ public sealed partial class MainForm : Form
         var pick = PickPeers(peers);
         if (pick.Count == 0) return;
         var names = files.Select(f => _app.StagedName.TryGetValue(f, out var n) ? n : null).ToList();
-        var (title, note) = TakeBundle(files, names);
+        var info = TakeInfo(files, names);
         _app.ClearStaged(); _sendText.Text = ""; MarkDirty();
-        await _app.SendMany(pick, files, names, text, title, note);
+        await _app.SendMany(pick, files, names, text, info);
     }
 
     List<Peer> PickPeers(List<Peer> peers)
@@ -398,7 +432,7 @@ public sealed partial class MainForm : Form
         catch (Exception ex) { _pairMsg.Text = L("실패: ", "Failed: ") + ex.Message; }
     }
 
-    string _qrFor;
+    string _qrFor, _devSig, _shareSig, _clipSig;
     void RefreshDevices()
     {
         string url = _app.Node.MainUrl();
@@ -407,6 +441,8 @@ public sealed partial class MainForm : Form
         _pin.Text = _app.Node.CurrentPin();
         _upnp.Text = !S.Upnp ? "" : _app.Node.Upnp.Status is { Length: > 0 } us ? us : L("공유기를 찾는 중…", "Looking for the router…");
         var peers = _app.Node.Disc.Peers;
+        string dsig = string.Join("|", S.Trusted.Select(t => t.Id + t.Name + peers.Any(p => p.Id == t.Id))) + "·" + string.Join("|", S.ManualPeers.Select(x => x + peers.Any(p => p.Manual && Net.ToBaseUrl(x).Contains(p.Addr))));
+        if (dsig == _devSig) { RefreshRules(); RefreshPairs(); return; } _devSig = dsig;
         _paired.SuspendLayout();
         Clear(_paired);
         foreach (var t in S.Trusted.ToList())
@@ -440,7 +476,7 @@ public sealed partial class MainForm : Form
         _life.Items.AddRange(new object[] { L("10분", "10 min"), L("1시간", "1 hour"), L("하루", "1 day") }); _life.SelectedIndex = 1;
         c.Add(new Row(_life,
             Btn(L("글 링크 만들기", "Make a text link"), (_, _) => { if (_shareText.Text.Trim().Length > 0) { MakeShare(null, _shareText.Text); _shareText.Text = ""; } }, FlatButton.Kind.Primary, Ui.GLink),
-            Btn(L("파일 링크 만들기…", "Make a file link…"), (_, _) => { var f = TakeOrPick(); if (f.Count > 0) MakeShare(f, null); }, glyph: Ui.GAdd)));
+            Btn(L("파일 링크 만들기…", "Make a file link…"), async (_, _) => { var f = await TakeOrPick(); if (f.Count > 0) MakeShare(f, null); }, glyph: Ui.GAdd)));
         _shares = Card(page, L("지금 공유 중", "Shared now")).Add(List());
     }
 
@@ -501,6 +537,7 @@ public sealed partial class MainForm : Form
 
     void RefreshLinks()
     {
+        string ssig = _app.Node.MainUrl() + string.Join("|", _app.Node.Shares.Select(s => $"{s.Token}{(int)(s.Expires - DateTime.Now).TotalMinutes}{s.Downloads}")); if (ssig == _shareSig) return; _shareSig = ssig;
         _shares.SuspendLayout();
         Clear(_shares);
         foreach (var sh in _app.Node.Shares.OrderByDescending(s => s.Expires))
@@ -538,6 +575,7 @@ public sealed partial class MainForm : Form
 
     void RefreshClip()
     {
+        string csig = string.Join("|", _app.Node.Disc.Peers.Select(p => p.Id + p.Name + p.BaseUrl)) + "·" + _app.Node.Inbox.Count + (_app.Node.Inbox.FirstOrDefault()?.Time.Ticks ?? 0); if (csig == _clipSig) return; _clipSig = csig;
         _clipTargets.SuspendLayout();
         Clear(_clipTargets);
         foreach (var peer in _app.Node.Disc.Peers)
@@ -558,7 +596,7 @@ public sealed partial class MainForm : Form
         foreach (var m in _app.Node.Inbox.Take(30).ToList())
         {
             string one = m.Text.Replace("\r", "").Replace('\n', ' ');
-            var l = new Label { AutoSize = true, Cursor = Cursors.Hand, Margin = new Padding(0, 4, 0, 4), ForeColor = P.Text, Text = $"{m.Time:HH:mm}  {m.FromName}{(m.Clip ? " (클립보드)" : "")}:  {(one.Length > 120 ? one[..120] + "…" : one)}" };
+            var l = new Label { AutoSize = true, Cursor = Cursors.Hand, Margin = new Padding(0, 4, 0, 4), ForeColor = P.Text, Text = $"{m.Time:HH:mm}  {m.FromName}{(m.Clip ? L(" (클립보드)", " (clipboard)") : "")}:  {(one.Length > 120 ? one[..120] + "…" : one)}" };
             var mm = m; l.Click += (_, _) => { try { Clipboard.SetText(mm.Text); l.ForeColor = P.Good; } catch { } };
             _inbox.Controls.Add(l);
         }
