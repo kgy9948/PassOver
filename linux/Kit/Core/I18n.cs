@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 
 namespace NowKit
 {
-    public static class I18n
+    public static partial class I18n
     {
         public static string Pref { get; private set; } = "auto";
         public static bool En { get; private set; }

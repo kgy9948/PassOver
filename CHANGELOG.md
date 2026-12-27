@@ -1,5 +1,17 @@
 # 변경 기록 · Changelog
 
+## 1.11.4-2 (리눅스 파일만 다시 · Linux files only, 2026-12-27)
+- **켤 때 나오는 로고에 흰 줄이 뒤엉켜 보이던 것을 고쳤습니다**
+- **KDE Plasma 의 작업 표시줄과 앱 메뉴에 아이콘이 비어 보이던 것을 고쳤습니다.** 한 번 켜면 이미 있던 메뉴 항목도 고쳐집니다
+- 글자 칸에 커서가 있는 동안 CPU 를 2% 쯤 쓰던 것을 고쳤습니다. 한글 입력기(ibus · fcitx)를 데스크톱이 알려 주지 않아도 찾습니다
+- 1.11.4 의 리눅스 파일을 바꿔 올린 것이라 먼저 받은 것은 스스로 알아채지 못합니다. 새 NowDock L 이 업데이트로 보여 주고, 아니면 한 번 직접 받아 주세요. rpm 은 `sudo dnf install ./파일.rpm`
+
+---
+- **The logo at start is no longer a tangle of white lines**
+- **The icon no longer stays empty in the KDE Plasma task bar and app menu.** Opening the app once also repairs the existing menu entry
+- A window with the cursor in a text box no longer uses about 2% CPU. The input method (ibus, fcitx) is found even if the desktop does not announce it
+- The Linux files of 1.11.4 were replaced, which an earlier download cannot notice. The new NowDock L shows it as an update; otherwise please download it once. For the rpm: `sudo dnf install ./file.rpm`
+
 ## 1.11.4 (2026-12-27) — 클립보드 내용이 기록에 남던 것 · Clipboard text in the history
 - **함께 쓰는 클립보드의 글이 기록에 남던 것을 고쳤습니다.** 보내는 쪽만 '클립보드 함께 쓰기' 를 켜 두었으면, 받은 쪽의 기록 · 알림 · 데몬 기록에 복사한 글이 내용째 남았습니다 (Windows · 명령줄 · 리눅스). 이제 글자 수만 남습니다.
 - **옛 기록을 정리합니다.** 1.11.2 까지 클립보드 글로 적힌 기록은 업데이트한 뒤 처음 켤 때 내용을 지웁니다 (Windows · Android). 받는 쪽이 클립보드를 꺼 두어 보통 '받은 글' 로 적힌 것은 직접 보낸 글과 가려낼 수 없어 그대로 둡니다. 걱정되면 기록 아래의 **기록 지우기**를 누르세요. 리눅스 데몬의 옛 기록은 systemd 저널에 있습니다 (`journalctl --user -u passover`).
