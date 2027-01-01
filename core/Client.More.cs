@@ -16,6 +16,8 @@ public sealed class SendInfo
     public List<string> Dirs = new();
     /// <summary>열 수 없어 빠진 폴더 (보냈다고 알릴 때 함께 알림)</summary>
     public List<string> Missing = new();
+    /// <summary>받는 쪽에 같은 이름의 폴더가 있으면 그 안에 더함 ('이미 있는 것은 빼기' 와 함께) · 맡기는 것이면 전해 받을 기기 · 맡았던 것이면 맡긴 기기 이름 (1.12.0~)</summary>
+    public bool Into; public TrustedPeer For; public string Via;
     internal bool NoteSent; internal long Grace; /* 이번 요청의 본문을 다 보내고 답을 기다리는 중 */ internal volatile bool Written;
     /// <summary>달라진 곳을 셈하는 중: 한동안 보내는 것이 없어도 끊긴 것이 아님</summary>
     internal volatile bool Counting;
@@ -62,8 +64,11 @@ public static partial class Client
     static string MetKey(string url, TrustedPeer t) => new Uri(url).Authority + "|" + t.Id + "|" + t.Key;
     sealed class Stale : Exception { public Stale(string m) : base(m) { } }
     /// <summary>짝지은 기기의 아이디를 쓰지만 열쇠로 확인되지 않음</summary>
-    public sealed class NotThem : Exception
-    { public NotThem(string name) : base(Net.T($"그 주소의 기기가 짝지은 '{name}' 인지 확인되지 않아 보내지 않았습니다. 그쪽에서 짝을 끊었거나 다른 기기입니다. 맞는 기기라면 '받기 · 기기' 에서 짝을 끊고 다시 짝지으세요.", $"Not sent: the device at that address could not be confirmed as the paired '{name}'. It unpaired this one, or it is another device. If it is the right one, unpair it under 'Receive · Devices' and pair again.")) { } }
+    public class NotThem : Exception
+    { protected NotThem(string m, bool _) : base(m) { } public NotThem(string name) : base(Net.T($"그 주소의 기기가 짝지은 '{name}' 인지 확인되지 않아 보내지 않았습니다. 그쪽에서 짝을 끊었거나 다른 기기입니다. 맞는 기기라면 '받기 · 기기' 에서 짝을 끊고 다시 짝지으세요.", $"Not sent: the device at that address could not be confirmed as the paired '{name}'. It unpaired this one, or it is another device. If it is the right one, unpair it under 'Receive · Devices' and pair again.")) { } }
+    /// <summary>잠긴 길로 주고받던 기기가 갑자기 잠글 줄 모른다고 함: 사이에 끼어든 누가 잠금을 벗기려는 것일 수 있음</summary>
+    public sealed class NotLocked : NotThem
+    { public NotLocked(string name) : base(Net.T($"암호화해 주고받던 '{name}' 이(가) 지금은 암호화할 수 없다고 해 보내지 않았습니다. 그 기기에 PassOver 1.12.0 이전 버전을 다시 설치했다면 짝을 끊고 다시 짝지으세요.", $"Not sent: '{name}' used to talk encrypted and now says it can't. If an older PassOver (before 1.12.0) was installed there again, unpair it and pair again."), true) { } }
 
     /// <summary>
     /// 짝지은 기기와 말하기 전에 부름 (1분 동안 기억). 1.11.2 이상: 열쇠를 보내지 않고 서명으로 · 1.11.0~1: 열쇠로 확인된 뒤에만 열쇠를 보냄.
@@ -77,15 +82,20 @@ public static partial class Client
         try { (info, proven) = await Check(s, url, peerId, TimeSpan.FromSeconds(8)).WaitAsync(ct); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TimeoutException(Net.T("상대 기기가 답하지 않습니다", "The other device does not answer")); }
         if (!proven && (t.Proves || (string)info["id"] != peerId || CanDo(info, "proof"))) throw new NotThem(t.Name);
-        if (proven && !t.Proves) s.Trust(l => l.Select(x => x.Id == t.Id && x.Key == t.Key ? x with { Proves = true } : x));
-        Met[k] = proven && (string)info["chal"] is { Length: > 10 } c ? (Guard.AuthHeader, Guard.Ticket(t.Key, s.Id, c), DateTime.UtcNow.AddMinutes(1)) : ("X-ShareNow-Key", t.Key, DateTime.UtcNow.AddMinutes(1));
+        bool tight = proven && CanDo(info, "lock"); if (t.Locks && !tight) throw new NotLocked(t.Name);
+        if (proven && !t.Proves || tight && !t.Locks) { s.Trust(l => l.Select(x => x.Id == t.Id && x.Key == t.Key ? x with { Proves = true, Locks = x.Locks || tight } : x)); t = s.Trusted.FirstOrDefault(x => x.Id == peerId) ?? t; }
+        Met[k] = tight ? (null, null, DateTime.UtcNow.AddMinutes(1)) : proven && (string)info["chal"] is { Length: > 10 } c ? (Guard.AuthHeader, Guard.Ticket(t.Key, s.Id, c), DateTime.UtcNow.AddMinutes(1)) : ("X-ShareNow-Key", t.Key, DateTime.UtcNow.AddMinutes(1));
     }
     /// <summary>상대를 확인하고 JSON 을 보냄. 상대가 그사이 다시 켜졌으면 한 번 더 확인</summary>
     internal static async Task<JsonObject> Post(Settings s, string url, string path, string peerId, JsonObject o, CancellationToken ct)
     {
         await Meet(s, url, peerId, ct);
         try { return await Call(Req(s, HttpMethod.Post, url + path, peerId, Json(o)), ct); }
-        catch (Stale) { await Meet(s, url, peerId, ct, true); return await Call(Req(s, HttpMethod.Post, url + path, peerId, Json(o)), ct); }
+        catch (Stale)
+        {
+            await Meet(s, url, peerId, ct, true);
+            try { return await Call(Req(s, HttpMethod.Post, url + path, peerId, Json(o)), ct); } catch (Stale) { throw new NotThem(s.Trusted.FirstOrDefault(x => x.Id == peerId)?.Name ?? peerId); }   // 확인은 되는데 잠기지 않음: 진짜 기기의 답을 옮겨 주기만 하는 다른 기기
+        }
     }
 
     public static bool CanDo(JsonObject info, string what) => (info?["can"] as JsonArray)?.Any(x => (string)x == what) == true;

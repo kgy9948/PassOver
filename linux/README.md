@@ -16,7 +16,7 @@ glibc 2.27 이상 (musl 은 안 됨), X11 또는 XWayland.
 - **이름**: `회의 10:30?.txt` 처럼 Windows 만 못 쓰는 이름은 그대로 받습니다. USB 처럼 그런 이름을 못 쓰는 디스크에서는 바꿔서 저장합니다. 같은 이름이 있으면 덮어쓰지 않고 (2) 를 붙입니다.
 - **실행 권한**은 짝지은 리눅스 · macOS 기기끼리만 함께 갑니다. 다른 권한 · 소유자는 옮기지 않습니다. 폴더 바로가기는 따라가지 않고, 파일 바로가기는 가리키는 파일을 보냅니다.
 - **클립보드 함께 쓰기**: 받은 글은 언제나 들어갑니다. Wayland 에서는 데스크톱에 따라 이 창이 앞에 있을 때만 복사한 것을 알 수 있습니다.
-- **암호화하지 않습니다**: 다른 판과 같이, 같은 망에서 오가는 내용은 암호화하지 않습니다. 믿을 수 없는 Wi-Fi 에서는 VPN 을 쓰세요.
+- **암호화**: 짝지은 기기끼리는(양쪽 1.12.0 이상) 모두 암호화합니다. 짝짓지 않은 기기 · 브라우저 · 옛 버전과는 암호화하지 않습니다.
 - **아직 없는 것**: 핫스팟 · 블루투스 (데스크톱 설정에서), 받을 자리 규칙 · 클라우드 메모의 창 (`passover rule` · `passover memo` 로는 됩니다).
 
 설정: `~/.config/passover` (짝 · 기록, 나만 읽을 수 있음) · `~/.config/PassOver` (화면) · 기록 `~/.local/state/PassOver`.
@@ -24,4 +24,4 @@ glibc 2.27 이상 (musl 은 안 됨), X11 또는 XWayland.
 만들기: `bash NowKit/Linux/build.sh ShareNow` 또는 `dotnet publish linux -c Release -r linux-x64`.
 
 ---
-**English.** Send files, text and folders to and from Windows, Android and other Linux machines. Same transfer code as the other versions; the `passover` command line is in the same program. No root needed. Needs glibc 2.27+, X11 or XWayland. If other devices don't show up, look at the firewall: the app shows the ufw / firewalld command for TCP 47290 and UDP 47291 but never runs it. Traffic on the local network is not encrypted. Not in this version: hotspot, Bluetooth, and windows for save rules and cloud memos (use `passover rule` and `passover memo`).
+**English.** Send files, text and folders to and from Windows, Android and other Linux machines. Same transfer code as the other versions; the `passover` command line is in the same program. No root needed. Needs glibc 2.27+, X11 or XWayland. If other devices don't show up, look at the firewall: the app shows the ufw / firewalld command for TCP 47290 and UDP 47291 but never runs it. Traffic between paired devices is encrypted (1.12.0 or newer on both sides); with unpaired devices, browsers and older versions it is not. Not in this version: hotspot, Bluetooth, and windows for save rules and cloud memos (use `passover rule` and `passover memo`).

@@ -141,11 +141,12 @@ public static class Net
     /// <summary>남은 시간 "12초" · "3분 5초"</summary>
     public static string NiceEta(double sec, bool en) => sec < 0 || double.IsNaN(sec) || double.IsInfinity(sec) ? "" : sec < 60 ? (en ? $"{sec:0}s" : $"{sec:0}초") : sec < 3600 ? (en ? $"{(int)sec / 60}m {(int)sec % 60}s" : $"{(int)sec / 60}분 {(int)sec % 60}초") : (en ? $"{(int)sec / 3600}h {(int)sec % 3600 / 60}m" : $"{(int)sec / 3600}시간 {(int)sec % 3600 / 60}분");
 
-    public static string UniquePath(string dir, string name)
+    /// <summary>taken: 지금 저장하는 중이라 아직 디스크에는 없는 이름들</summary>
+    public static string UniquePath(string dir, string name, HashSet<string> taken = null)
     {
         string p = Path.Combine(dir, name);
         string stem = Path.GetFileNameWithoutExtension(name), ext = Path.GetExtension(name);
-        for (int i = 2; File.Exists(p) || File.Exists(p + ".part"); i++) p = Path.Combine(dir, $"{stem} ({i}){ext}");
+        for (int i = 2; File.Exists(p) || File.Exists(p + ".part") || taken?.Contains(p) == true; i++) p = Path.Combine(dir, $"{stem} ({i}){ext}");
         return p;
     }
 }

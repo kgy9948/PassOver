@@ -26,6 +26,12 @@ public sealed class HistItem
     /// <summary>받는 쪽이 거두기를 할 줄 앎 · 끊긴 데부터 이어 보낼 수 있음</summary>
     public bool CanTake { get; set; }
     public bool CanGoOn { get; set; }
+    /// <summary>맡긴 것: 들고 있는 기기의 번호 · 받을 기기 이름 (소식이 오면 Keeper 를 비움). 1.12.0~</summary>
+    public string Keeper { get; set; }
+    public string For { get; set; }
+    /// <summary>찾는 말(여럿이면 모두)이 제목 · 기기 · 메모 · 파일 이름 · 글 어디에든 들어 있는지</summary>
+    public bool Has(string q) => (q ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).All(w => Any(Title, w) || Any(Peer, w) || Any(For, w) || Any(Note, w) || Any(Text, w) || Any(State, w) || (Names ?? new()).Concat(Paths).Any(p => Any(p == null ? null : Path.GetFileName(p), w)));
+    static bool Any(string t, string w) => t != null && t.Contains(w, StringComparison.CurrentCultureIgnoreCase);
 }
 
 /// <summary>형식을 미리 만들어 둠 (안 쓰는 코드를 빼고 배포하는 리눅스 앱에서도 되게)</summary>

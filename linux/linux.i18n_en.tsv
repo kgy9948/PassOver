@@ -93,3 +93,11 @@ PassOver 로 보내기	Send with PassOver
 짝짓지 않은 기기에 보낼 때. 짝지은 기기와는 이 스위치 없이도 이어 보냅니다.	For devices that are not paired. Paired devices continue without this switch.
 주고받는 동안 잠들지 않게	Stay awake during transfers
 systemd-inhibit 로 전송이 끝날 때까지만 막습니다. 배터리로 쓸 때는 더 빨리 닳습니다.	Uses systemd-inhibit, only until the transfer ends. Uses more battery.
+상대에게 이미 똑같이 있는 파일은 빼고 보내기 (짝지은 기기)	Leave out files the other side already has (paired devices)
+도로 물리기	Take back
+더 보기	Show more
+짝지은 기기에만 보이기 (공공 Wi-Fi 에서 권장)	Visible to paired devices only (recommended on public Wi-Fi)
+맡아 주기	Keep things for others
+받을 기기가 꺼져 있을 때, 늘 켜 두는 이 컴퓨터가 대신 받아 두었다가 그 기기가 켜지면 전해 줍니다. 셋이 서로 짝지은 사이일 때만 됩니다.	When the receiving device is off, this always-on computer can take the files and hand them over once it comes on. All three have to be paired with each other.
+짝지은 기기끼리 보내는 것을 맡아 주기	Keep files between my paired devices
+버리기	Throw away

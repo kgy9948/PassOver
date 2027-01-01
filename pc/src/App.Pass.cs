@@ -63,6 +63,13 @@ public sealed partial class App
         w.Xid = h.Xid; w.Started = true; Wait.Save(); History.Update(h.Xid, true, x => x.CanGoOn = false); WaitTick(true);
     }
 
+    /// <summary>맡긴 것을 도로 물림</summary>
+    public async Task<string> TakeKept(HistItem h)
+    {
+        if (await Client.FindRoute(S, h.Keeper, Node.Disc.Peers.Where(p => p.Id == h.Keeper).Select(p => p.BaseUrl).Append(h.Base), true) is not { } way) throw new IOException(L("맡은 기기에 닿지 않습니다. 켜져 있어야 물릴 수 있습니다.", "The keeping device can't be reached. It has to be on."));
+        string st = await Client.TakeKept(S, way.url, h.Keeper, h.Xid); History.Update(h.Xid, true, x => { x.Keeper = null; if (st == "back") { x.State = L("맡긴 것을 도로 물림", "Taken back from the keeper"); x.Ok = false; } }); Changed?.Invoke(); return st;
+    }
+
     /// <summary>보낸 것 거두기: 먼저 물어보고(몇 개나 되는지), 시키면 거둠</summary>
     public async Task<RecallResult> Recall(HistItem h, bool take)
     {

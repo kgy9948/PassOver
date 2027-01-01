@@ -37,7 +37,7 @@ public sealed partial class App : ApplicationContext
     readonly bool _shot;
     System.Windows.Forms.Timer _labTimer;
     /// <summary>지금 보내거나(수락 기다림 포함) 받는 중인지</summary>
-    public bool Busy => Outgoing.Any(x => x.Active) || Node.Transfers.Any(x => x.State == XferState.Receiving);
+    public bool Busy => Outgoing.Any(x => x.Active) || Node.Keeper.Sending || Node.Transfers.Any(x => x.State == XferState.Receiving);
 
     public App(Settings s, string[] args)
     {
@@ -58,6 +58,11 @@ public sealed partial class App : ApplicationContext
         Node.Pairs.Asked += p => Post(() => { Notify(L($"{p.PeerName} 가 폴더 짝을 청했습니다", $"{p.PeerName} wants to pair a folder"), L($"'{p.Name}' · 누르면 이 PC 의 폴더를 고릅니다", $"'{p.Name}' · click to choose this PC's folder"), () => ShowMain("devices")); Changed?.Invoke(); });
         Node.Pairs.Synced += (p, n) => Post(() => { Notify(L("폴더 짝을 맞췄습니다 · ", "Folder pair matched · ") + p.Name, L($"{p.PeerName} 에서 {n}개를 맞췄습니다", $"{n} changes made from {p.PeerName}")); Changed?.Invoke(); });
         Node.Upnp.Changed += () => Post(() => Changed?.Invoke());
+        Node.Keeper.Changed += () => Post(() => Changed?.Invoke());
+        Node.Keeper.News += (xid, st, to, by) => Post(() =>
+        {
+            string t = Keeper.NewsText(st, to, by); History.Update(xid, true, h => { h.State = t; h.Ok = st == "sent"; h.Keeper = null; }); Notify(st == "sent" ? L("맡긴 것을 전해 주었습니다", "What you left was handed over") : L("맡긴 것이 전해지지 않았습니다", "What you left did not get there"), t, () => ShowMain("home")); Changed?.Invoke();
+        });
         if (!_shot)
         {
             try { Node.Start(); } catch (Exception ex) { MessageBox.Show(L("받기 서버를 열지 못했습니다: ", "Could not open the receiver: ") + ex.Message, "PassOver"); }
@@ -247,6 +252,12 @@ public sealed partial class App : ApplicationContext
     readonly HashSet<string> _logged = new();
     void OnIncoming(Incoming inc)
     {
+        if (inc.For != null)
+        {
+            // 다른 기기가 맡긴 것: 이 PC 가 받은 것이 아니므로 기록에 남기지 않음
+            if (inc.State == XferState.Done && _notified.Add(inc.Token)) Notify(L($"{inc.FromName} 가 맡겼습니다", $"{inc.FromName} left something here"), L($"{inc.For.Name} 이(가) 켜지면 전해 줍니다 · {inc.Title} · {Net.NiceSize(inc.Total)}", $"Handed over when {inc.For.Name} comes on · {inc.Title} · {Net.NiceSize(inc.Total)}"), () => ShowMain("devices"));
+            Changed?.Invoke(); return;
+        }
         if (inc.State == XferState.Done && inc.Xid != null && !_logged.Contains(inc.Token)) History.DropFailed(inc.Xid);   // 끊겼다가 이어 받은 것: '실패' 줄을 남기지 않음
         if (inc.State is XferState.Done or XferState.Failed or XferState.Rejected && !inc.Replaced && _logged.Add(inc.Token))
             History.Add(new HistItem { Out = false, Bundle = inc.Bundle, Note = inc.Note, Xid = inc.Xid, Peer = inc.FromName ?? "", PeerId = inc.FromId, Title = inc.Title, Ok = inc.State == XferState.Done, Bytes = inc.Total,
@@ -313,11 +324,18 @@ public sealed partial class App : ApplicationContext
         var origFiles = files.ToList(); var origNames = names?.ToList();
         var x = new OutXfer { Info = info, To = name, Title = info.Title ?? (files.Count == 1 ? Path.GetFileName(files[0]) : L($"{files.Count}개 파일", $"{files.Count} files")), Total = files.Sum(f => { try { return new FileInfo(f).Length; } catch { return 0L; } }), State = L("수락 기다리는 중", "Waiting for them to accept") };
         Outgoing.Insert(0, x); Changed?.Invoke();
-        string zip = null; info.Asked += () => Running.Add(new HistItem { Out = true, Peer = name, PeerId = peerId, Title = x.Title, Bytes = x.Total, Paths = origFiles, Names = origNames, Bundle = info.Title, Note = info.Note, Xid = info.Xid, Token = info.Token, Base = baseUrl, CanGoOn = zip == null && info.Can.Contains("part") && S.Trusted.Any(t => t.Id == peerId) });
+        int left = 0; string zip = null; info.Asked += () => Running.Add(new HistItem { Out = true, Peer = name, PeerId = peerId, Title = x.Title, Bytes = x.Total, Paths = origFiles, Names = origNames, Bundle = info.Title, Note = info.Note, Xid = info.Xid, Token = info.Token, Base = baseUrl, CanGoOn = zip == null && info.For == null && info.Can.Contains("part") && S.Trusted.Any(t => t.Id == peerId) });
         try
         {
+            if (S.SkipSame && !resume && info.For == null && S.Trusted.Any(t => t.Id == peerId))
+            {
+                x.State = L("상대에게 이미 있는 것을 살펴보는 중", "Looking for what is already there"); Changed?.Invoke();
+                (files, names, left) = await Client.LeaveOut(S, baseUrl, peerId, files, names, info, x.Cts.Token);
+                if (left > 0) { origFiles = files.ToList(); origNames = names?.ToList(); x.Total = files.Sum(f => { try { return new FileInfo(f).Length; } catch { return 0L; } }); if (info.Title == null && files.Count > 0) x.Title = files.Count == 1 ? Path.GetFileName(files[0]) : L($"{files.Count}개 파일", $"{files.Count} files"); }
+                x.State = L("수락 기다리는 중", "Waiting for them to accept"); Changed?.Invoke();
+            }
             // 실험실 '여러 파일을 zip 하나로': 10개 이상이면 묶어서 한 번에
-            if (S.Lab("lab.zipMany") && files.Count >= 10)
+            if (info.For == null && !info.Into && S.Lab("lab.zipMany") && files.Count >= 10)
             {
                 x.State = L("zip 으로 묶는 중", "Zipping");
                 Changed?.Invoke();
@@ -327,17 +345,18 @@ public sealed partial class App : ApplicationContext
                 x.State = L("수락 기다리는 중", "Waiting for them to accept"); Changed?.Invoke();
             }
             // 끊기면: 짝지은 1.11.0 이상 기기와는 길을 다시 찾아 받은 데부터 이어서, 그 밖에는 실험실 '끊기면 다시 보내기' 를 켰을 때만 (Client.Deliver)
-            await Client.Deliver(S, baseUrl, peerId, files, names, info, (d, t, what) => Post(() => { if (!x.Active) return; if (d > 0 && x.SendStarted == default) { x.SendStarted = DateTime.Now; x.SentAtStart = d; } x.Sent = d; x.State = d > 0 || info.Token != null ? L("보내는 중", "Sending") : L("수락 기다리는 중", "Waiting for them to accept"); Changed?.Invoke(); }),
+            if (files.Count > 0) await Client.Deliver(S, baseUrl, peerId, files, names, info, (d, t, what) => Post(() => { if (!x.Active) return; if (d > 0 && x.SendStarted == default) { x.SendStarted = DateTime.Now; x.SentAtStart = d; } x.Sent = d; x.State = d > 0 || info.Token != null ? L("보내는 중", "Sending") : L("수락 기다리는 중", "Waiting for them to accept"); Changed?.Invoke(); }),
                 m => Post(() => { if (x.Active) { x.State = m; Changed?.Invoke(); } }), x.Cts.Token, resume, () => Node.Disc.Peers.FirstOrDefault(p => p.Id == peerId)?.BaseUrl);
-            x.Done = true; x.State = info.Missing.Count > 0 ? L($"보냄 · 열 수 없는 폴더 {info.Missing.Count}개는 빠짐 ({FolderList.Some(info.Missing)})", $"Sent · {info.Missing.Count} folder(s) that can't be opened are missing ({FolderList.Some(info.Missing)})") : L("보냄", "Sent"); x.Sent = x.Total;
+            x.Done = true; x.State = info.Missing.Count > 0 ? L($"보냄 · 열 수 없는 폴더 {info.Missing.Count}개는 빠짐 ({FolderList.Some(info.Missing)})", $"Sent · {info.Missing.Count} folder(s) that can't be opened are missing ({FolderList.Some(info.Missing)})") : info.For != null ? L($"{info.For.Name} 에 줄 것을 맡김 · 켜지면 전해 줌", $"Left for {info.For.Name} · handed over when it comes on") : L("보냄", "Sent"); x.Sent = x.Total;
+            if (left > 0) x.State = files.Count == 0 ? L($"{left}개가 이미 똑같이 있어 보낼 것이 없음", $"Nothing to send, all {left} are already there") : x.State + L($" · 이미 있는 {left}개는 뺌", $" · {left} already there, left out");
         }
         catch (Exception) when (x.Cts.IsCancellationRequested) { x.Failed = true; x.State = L("취소함", "Cancelled"); }
         catch (Exception ex) { x.Failed = true; x.NetLost = Client.IsNetError(ex); x.State = L("실패: ", "Failed: ") + Client.Why(ex); }
         finally { Running.Remove(info.Xid); if (zip != null) try { Directory.Delete(Path.GetDirectoryName(zip), true); } catch { } }
         History.Add(new HistItem { Out = true, Peer = name, PeerId = peerId, Title = x.Title, Ok = x.Done, State = x.State, Bytes = x.Total, Paths = origFiles, Names = origNames, Bundle = info.Title, Note = info.Note, Xid = info.Xid, Token = info.Token, Base = baseUrl,
-            CanTake = info.Token != null && info.Can.Contains("recall"), CanGoOn = x.NetLost && zip == null && info.Can.Contains("part") && S.Trusted.Any(t => t.Id == peerId) });
+            Keeper = x.Done && info.For != null ? peerId : null, For = info.For?.Name, CanTake = info.For == null && info.Token != null && info.Can.Contains("recall"), CanGoOn = x.NetLost && zip == null && info.For == null && info.Can.Contains("part") && S.Trusted.Any(t => t.Id == peerId) });
         if (Form == null || !Form.Visible || Form.WindowState == FormWindowState.Minimized || !Form.ContainsFocus)
-            Notify(x.Done ? L($"{name} 에게 보냈습니다", $"Sent to {name}") : L($"{name} 에게 보내지 못했습니다", $"Could not send to {name}"), x.Title + (x.Done ? "" : " · " + x.State), () => ShowMain("home"));
+            Notify(x.Done ? info.For != null ? L($"{name} 에 맡겼습니다", $"Left with {name}") : L($"{name} 에게 보냈습니다", $"Sent to {name}") : L($"{name} 에게 보내지 못했습니다", $"Could not send to {name}"), x.Title + (x.Done ? "" : " · " + x.State), () => ShowMain("home"));
         Changed?.Invoke();
         return x;
     }

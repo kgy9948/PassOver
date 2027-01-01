@@ -83,7 +83,7 @@ public sealed partial class MainForm : Form
         page.Controls.Add(Ui.Sub(PageSub(key), new Padding(2, 0, 0, 14)));
         if (key == "home") build(page); else _later[key] = build;   // 나머지 쪽은 처음 열 때 만듦 (창이 빨리 뜨게)
         page.Resize += (_, _) => FitPage(page);
-        _content.Controls.Add(page);
+        Ui.DarkScroll(page); _content.Controls.Add(page);
         _pages.Add((key, nav, page));
     }
 
@@ -144,7 +144,7 @@ public sealed partial class MainForm : Form
     }
 
     // ───────────── 보내기 ─────────────
-    DropZone _drop; Label _staged; Row _targets; FlowLayoutPanel _history; FlatButton _clear; TextBox _sendText;
+    DropZone _drop; Label _staged; Row _targets; FlowLayoutPanel _history; FlatButton _clear, _more; TextBox _sendText, _find; CheckBox _skip; bool _all;
 
     void BuildHome(FlowLayoutPanel page)
     {
@@ -159,14 +159,18 @@ public sealed partial class MainForm : Form
         c.Add(Ui.Sub(L("보낼 글 · 링크 (선택) — 기기를 누르면 파일과 함께 보냅니다", "Text or link to send (optional) — sent along when you click a device"), new Padding(0, 8, 0, 0)));
         _sendText = c.Add(Ui.Input(new TextBox { Text = _app.DraftText, Multiline = true, Height = 54, BorderStyle = BorderStyle.FixedSingle, Tag = "fill", ScrollBars = ScrollBars.Vertical, Margin = new Padding(0, 2, 0, 2) }));
         BuildBundle(c);
+        _skip = new CheckBox { Text = L("상대에게 이미 똑같이 있는 파일은 빼고 보내기 (짝지은 기기)", "Leave out files the other side already has (paired devices)"), AutoSize = true, Checked = S.SkipSame, ForeColor = P.Text, Margin = new Padding(0, 9, 8, 4), UseMnemonic = false }; _skip.CheckedChanged += (_, _) => { S.SkipSame = _skip.Checked; S.Save(); };
+        c.Add(new Row(_skip));
 
         var t = Card(page, L("보낼 곳", "Send to"), L("누르면 올려 둔 파일을 보냅니다 (없으면 고르기). 타일에 파일을 바로 끌어다 놓아도 됩니다.", "Click to send the staged files (or choose some first). You can also drop files right onto a tile."));
         _targets = t.Add(FillRow());
         BuildWait(page);
 
         var h = Card(page, L("주고받은 기록", "History"));
+        _find = Box(260); _find.PlaceholderText = L("기록에서 찾기 (이름 · 기기 · 글)", "Find in the history (name, device, text)"); _find.AccessibleName = _find.PlaceholderText; _find.TextChanged += (_, _) => { _all = false; MarkDirty(); }; h.Add(new Row(_find));
         _history = h.Add(List());
-        h.Add(new Row(Btn(L("받은 폴더 열기", "Open received folder"), (_, _) => App.OpenFolder(S.SaveDir), glyph: Ui.GOpen),
+        _more = Btn(L("더 보기", "Show more"), (_, _) => { _all = true; MarkDirty(); }); _more.Visible = false;
+        h.Add(new Row(_more, Btn(L("받은 폴더 열기", "Open received folder"), (_, _) => App.OpenFolder(S.SaveDir), glyph: Ui.GOpen),
             Btn(L("기록 지우기", "Clear history"), (_, _) => { History.Clear(); MarkDirty(); }, glyph: Ui.GDelete)));
     }
 
@@ -251,16 +255,17 @@ public sealed partial class MainForm : Form
     }
     void RefreshHistory()
     {
+        string q = _find.Text.Trim(); var found = History.Items.Where(h => q.Length == 0 || h.Has(q)).ToList(); int show = _all ? 200 : 15;
         // 지금 주고받는 것 (진행 · 취소) 위에, 끝난 것은 저장된 기록에서 (다시 보내기 · 열기)
         var rows = new List<(DateTime t, string text, Color c, OutXfer cancel, HistItem h)>();
         foreach (var o in _app.Outgoing.Where(o => o.Active).Take(10))
             rows.Add((o.Time, $"↑ {o.Title} → {o.To} · {o.State} {Pct(o.Sent, o.Total)}{Rate(o.Speed, o.EtaSec)}", P.Accent, o, null));
         foreach (var i in _app.Node.Transfers.Where(i => i.State is XferState.Asking or XferState.Receiving).Take(10))
-            rows.Add((i.Started, $"↓ {i.Title} ← {i.FromName} · " + (i.State == XferState.Asking ? L("묻는 중", "Asking") : L("받는 중 ", "Receiving ") + Pct(i.Received, i.Total) + Rate(i.Speed, i.EtaSec)), P.Accent, null, null));
-        foreach (var hi in History.Items.Take(15))
+            rows.Add((i.Started, (i.For != null ? $"⇪ {i.Title} · {i.FromName} → {i.For.Name} · " : $"↓ {i.Title} ← {i.FromName} · ") + (i.State == XferState.Asking ? L("묻는 중", "Asking") : L("받는 중 ", "Receiving ") + Pct(i.Received, i.Total) + Rate(i.Speed, i.EtaSec)), P.Accent, null, null));
+        foreach (var hi in found.Take(show))
             rows.Add((hi.T, (hi.Out ? $"↑ {hi.Title} → {hi.Peer}" : $"↓ {hi.Title} ← {hi.Peer}") + $" · {hi.State}" + (hi.Ok && hi.Bytes > 0 ? " · " + Net.NiceSize(hi.Bytes) : "") + (hi.Note != null ? "\n      “" + App.Short(hi.Note) + "”" : ""), hi.Ok ? P.Text : P.Danger, null, hi));
-        rows = rows.Take(20).ToList(); string When(DateTime t) => t.Date == DateTime.Today ? t.ToString("HH:mm") : t.ToString("M/d HH:mm");
-        string sig = string.Join("|", rows.Select(r => r.cancel != null ? "c" + r.cancel.GetHashCode() : r.h == null ? "i" + r.t.Ticks : $"h{r.h.GetHashCode()}{r.h.CanTake && DateTime.Now - r.h.T < Node.RecallFor}{r.h.CanGoOn}{There(r.h)}")) + "·" + rows.Count;
+        rows = rows.Take(show + 20).ToList(); bool more = found.Count > show; if (_more.Visible != more) _more.Visible = more; string When(DateTime t) => t.Date == DateTime.Today ? t.ToString("HH:mm") : t.ToString("M/d HH:mm");
+        string sig = string.Join("|", rows.Select(r => r.cancel != null ? "c" + r.cancel.GetHashCode() : r.h == null ? "i" + r.t.Ticks : $"h{r.h.GetHashCode()}{r.h.CanTake && DateTime.Now - r.h.T < Node.RecallFor}{r.h.CanGoOn}{r.h.Keeper}{There(r.h)}")) + "·" + rows.Count + (q.Length > 0);
         if (sig == _histSig)
         {
             // 줄은 그대로이고 글(진행률)만 바뀜
@@ -280,6 +285,8 @@ public sealed partial class MainForm : Form
             var h = r.h; var acts = new List<Control> { lbl };
             if (h != null && h.Out && h.CanTake && DateTime.Now - h.T < Node.RecallFor)
                 acts.Add(Btn(L("거두기…", "Take back…"), (_, _) => TakeBack(h), glyph: Ui.GSwap));
+            if (h is { Out: true, Keeper: not null })
+                acts.Add(Btn(L("도로 물리기", "Take back"), (_, _) => TakeKept(h), glyph: Ui.GSwap));
             if (h != null && h.Out && h.CanGoOn && h.Paths.Count > 0)
                 acts.Add(Btn(L("켜지면 이어 보내기", "Continue when it's back"), (_, _) => { _app.GoOnLater(h); MarkDirty(); }, glyph: Ui.GSync));
             if (h != null && h.Out && h.Paths.Count > 0 && There(h).all)
@@ -292,7 +299,7 @@ public sealed partial class MainForm : Form
                 acts.Add(Btn(L("복사", "Copy"), (_, _) => { try { Clipboard.SetText(h.Text); } catch { } }, glyph: Ui.GCopy));
             _history.Controls.Add(new Entry(lbl, acts.Skip(1)));
         }
-        if (rows.Count == 0) _history.Controls.Add(Ui.Sub(L("아직 주고받은 것이 없습니다", "Nothing sent or received yet")));
+        if (rows.Count == 0) _history.Controls.Add(Ui.Sub(q.Length > 0 ? L("찾는 기록이 없습니다", "Nothing found in the history") : L("아직 주고받은 것이 없습니다", "Nothing sent or received yet")));
         _history.ResumeLayout();
     }
     static string Pct(long a, long b) => b <= 0 ? "" : $"{a * 100 / b}%";
@@ -376,6 +383,8 @@ public sealed partial class MainForm : Form
         var back = c.Add(new Switch(L("보낸 기기가 거둘 수 있게 하기", "Let the sender take files back"), L("받은 지 하루 안에, 아직 열지 않은 파일만 · 거두면 알려 드립니다", "Within a day, only files you haven't opened · you are told when it happens")));
         back.Checked = S.AllowRecall; back.CheckedChanged += (_, _) => { S.AllowRecall = back.Checked; S.Save(); };
         var auto = c.Add(new Switch(L("모든 기기에서 묻지 않고 받기", "Accept from every device without asking"), L("끄면 짝지은 기기만 바로 받고, 나머지는 받을지 묻습니다 (권장)", "When off, paired devices are accepted right away and others are asked first (recommended)")));
+        var hid = new Switch(L("짝지은 기기에만 보이기", "Visible to paired devices only"), L("모르는 기기의 목록에 나오지 않고, 그쪽에서 오는 파일 · 글은 묻지도 않고 거절합니다. PIN 이 떠 있는 동안과 직접 만든 QR · 링크는 열립니다 (카페 · 학교 Wi-Fi 에서 권장)", "Unknown devices don't see this PC, and files or text from them are refused without asking. It stays open while a PIN is shown and for links you make (recommended on public Wi-Fi)"));
+        hid.Checked = S.Hidden; hid.CheckedChanged += (_, _) => { S.Hidden = hid.Checked; S.Save(); _app.Node.Disc.Refresh(); MarkDirty(); }; c.Body.Controls.Add(hid); c.Body.Controls.SetChildIndex(hid, c.Body.Controls.GetChildIndex(auto));
         auto.Checked = S.AutoAccept;
         auto.CheckedChanged += (_, _) => { S.AutoAccept = auto.Checked; S.Save(); };
         var startup = c.Add(new Switch(L("Windows 시작할 때 트레이로 켜기", "Start in the tray when Windows starts"), L("켜 두어야 다른 기기에서 언제든 보낼 수 있습니다", "Keep it running so other devices can send anytime")));
@@ -397,6 +406,7 @@ public sealed partial class MainForm : Form
         _pairMsg = p.Add(Ui.Sub(""));
         _paired = p.Add(List());
 
+        BuildKept(page);
         BuildPairs(page);
 
         var m = Card(page, L("다른 망의 기기 (Tailscale · VPN)", "Devices on other networks (Tailscale · VPN)"), L("멀티캐스트로 찾을 수 없는 기기는 주소를 넣으면 같은 방식으로 주고받습니다 (예: 100.101.102.103 · my-pc.tailnet.ts.net). Tailscale 의 Taildrop 처럼 쓸 수 있습니다.", "Devices that multicast can't find work the same way once you add their address (e.g. 100.101.102.103 · my-pc.tailnet.ts.net). Works like Tailscale's Taildrop."));
@@ -412,7 +422,7 @@ public sealed partial class MainForm : Form
             if (up.Checked == S.Upnp) return;
             if (up.Checked && !LabWarnForm.Ask(this, L("UPnP 로 포트 자동 열기", "Open the port with UPnP"),
                 L($"• 공유기에 'PassOver' 포트 넘기기를 만듭니다: 바깥 TCP {S.Port} → 이 PC 의 {S.Port} (UPnP IGD · AddPortMapping, 1시간마다 갱신).\n• 이 PC 의 바깥 주소를 짝지은 기기에 알려 줍니다.", $"• Adds a 'PassOver' port forward on the router: outside TCP {S.Port} → this PC's {S.Port} (UPnP IGD · AddPortMapping, renewed hourly).\n• Tells paired devices this PC's outside address."),
-                L("• 인터넷의 누구나 이 PC 의 받기 창구에 닿을 수 있습니다. 모르는 기기 · 브라우저가 보내면 여전히 받을지 묻지만, '모든 기기에서 묻지 않고 받기' 를 켰다면 꼭 끄세요.\n• 인터넷 구간은 암호화되지 않습니다. 민감한 파일은 Tailscale 같은 VPN 을 쓰세요.\n• 통신사 공유 주소(CGNAT)인 집 · 회사 망에서는 열어도 닿지 않습니다.", "• Anyone on the internet can reach this PC's receiver. Unknown devices and browsers are still asked first, but turn off 'Accept from every device without asking' if it's on.\n• The internet leg is not encrypted. Use a VPN like Tailscale for sensitive files.\n• Behind a carrier-shared address (CGNAT) it won't be reachable even when open."),
+                L("• 인터넷의 누구나 이 PC 의 받기 창구에 닿을 수 있습니다. 모르는 기기 · 브라우저가 보내면 여전히 받을지 묻지만, '모든 기기에서 묻지 않고 받기' 를 켰다면 꼭 끄세요.\n• 짝지은 1.12.0 이상 기기와는 암호화하지만, 브라우저 · 짝짓지 않은 기기 · 옛 버전과는 암호화하지 않습니다.\n• 통신사 공유 주소(CGNAT)인 집 · 회사 망에서는 열어도 닿지 않습니다.", "• Anyone on the internet can reach this PC's receiver. Unknown devices and browsers are still asked first, but turn off 'Accept from every device without asking' if it's on.\n• Traffic is encrypted with paired devices on 1.12.0 or newer, but not with browsers, unpaired devices or older versions.\n• Behind a carrier-shared address (CGNAT) it won't be reachable even when open."),
                 L("이 스위치를 끄면 공유기에서 바로 닫습니다. PassOver 를 끝내거나 제거할 때도 닫습니다. 남아 있으면 공유기 관리 화면의 UPnP 목록에서 'PassOver' 를 지우세요.", "Turn this switch off and the router closes it right away; quitting or uninstalling PassOver closes it too. If one remains, delete 'PassOver' from the router's UPnP list.")))
             { up.Checked = false; return; }
             _app.Node.SetUpnp(up.Checked); MarkDirty();
@@ -428,7 +438,7 @@ public sealed partial class MainForm : Form
         var peer = peers.FirstOrDefault(x => x.Name.Equals(who, StringComparison.OrdinalIgnoreCase)) ?? peers.FirstOrDefault(x => x.Name.Contains(who, StringComparison.OrdinalIgnoreCase));
         string url = peer?.BaseUrl ?? Net.ToBaseUrl(who);
         _pairMsg.Text = L("짝짓는 중…", "Pairing…");
-        try { var t = await Client.Pair(S, url, pin); _pairMsg.Text = L($"✓ {t.Name} 와 짝지었습니다", $"✓ Paired with {t.Name}"); _pairPin.Text = ""; MarkDirty(); }
+        try { var t = await Client.Pair(S, url, pin); _pairMsg.Text = L($"✓ {t.Name} 와 짝지었습니다", $"✓ Paired with {t.Name}") + (t.Fresh ? L(" · 주고받는 것을 모두 암호화합니다", " · everything between you is encrypted") : L(" · 상대가 옛 버전이라 암호화하지 않습니다. 업데이트한 뒤 다시 짝지으세요.", " · not encrypted, because the other side has an older version. Update it and pair again.")); _pairPin.Text = ""; MarkDirty(); }
         catch (Exception ex) { _pairMsg.Text = L("실패: ", "Failed: ") + ex.Message; }
     }
 
@@ -441,14 +451,14 @@ public sealed partial class MainForm : Form
         _pin.Text = _app.Node.CurrentPin();
         _upnp.Text = !S.Upnp ? "" : _app.Node.Upnp.Status is { Length: > 0 } us ? us : L("공유기를 찾는 중…", "Looking for the router…");
         var peers = _app.Node.Disc.Peers;
-        string dsig = string.Join("|", S.Trusted.Select(t => t.Id + t.Name + peers.Any(p => p.Id == t.Id))) + "·" + string.Join("|", S.ManualPeers.Select(x => x + peers.Any(p => p.Manual && Net.ToBaseUrl(x).Contains(p.Addr))));
-        if (dsig == _devSig) { RefreshRules(); RefreshPairs(); return; } _devSig = dsig;
+        string dsig = string.Join("|", S.Trusted.Select(t => t.Id + t.Name + t.Locks + t.Fresh + peers.Any(p => p.Id == t.Id))) + "·" + string.Join("|", S.ManualPeers.Select(x => x + peers.Any(p => p.Manual && Net.ToBaseUrl(x).Contains(p.Addr))));
+        if (dsig == _devSig) { RefreshRules(); RefreshKept(); RefreshPairs(); return; } _devSig = dsig;
         _paired.SuspendLayout();
         Clear(_paired);
         foreach (var t in S.Trusted.ToList())
         {
             bool online = peers.Any(p => p.Id == t.Id);
-            _paired.Controls.Add(new Row(Ui.Text((online ? "● " : "○ ") + t.Name, Pal.Body, online ? P.Good : P.SubText, new Padding(0, 10, 12, 0)),
+            _paired.Controls.Add(new Row(Ui.Text((online ? "● " : "○ ") + t.Name, Pal.Body, online ? P.Good : P.SubText, new Padding(0, 10, 12, 0)), LockNote(t),
                 Btn(L("짝 끊기", "Unpair"), (_, _) => { S.Trust(l => l.Where(x => x.Id != t.Id)); _app.SyncSendToDevices(); MarkDirty(); }, glyph: Ui.GDelete)));
         }
         if (S.Trusted.Count == 0) _paired.Controls.Add(Ui.Sub(L("짝지은 기기가 없습니다", "No paired devices")));
@@ -463,7 +473,7 @@ public sealed partial class MainForm : Form
                 Btn(L("빼기", "Remove"), (_, _) => { S.ManualPeers.Remove(a); S.Save(); MarkDirty(); }, glyph: Ui.GDelete)));
         }
         _manual.ResumeLayout();
-        RefreshRules(); RefreshPairs();
+        RefreshRules(); RefreshKept(); RefreshPairs();
     }
 
     // ───────────── QR · 링크 ─────────────

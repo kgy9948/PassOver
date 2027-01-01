@@ -1,5 +1,33 @@
 # 변경 기록 · Changelog
 
+## 1.12.0 (2027-01-01) — 짝지은 기기끼리 암호화 · 꺼진 기기에는 맡기기 · Encrypted, and left with a friend
+- **짝지은 기기끼리 주고받는 것을 모두 암호화합니다.** 파일 · 이름 · 글 · 클립보드 · 폴더 짝까지, 같은 Wi-Fi 의 다른 사람이 볼 수 없습니다. 양쪽이 1.12.0 이상이면 저절로 됩니다 (Windows · Android · 리눅스 · 명령줄). 기기 목록에 '암호화' 라고 나옵니다.
+- **짝지을 때 PIN 도 열쇠도 내보내지 않습니다.** 예전에는 짝짓는 순간을 엿본 사람이 열쇠를 가질 수 있었습니다. 전에 짝지은 기기는 한 번 끊고 다시 짝지으면 새 열쇠를 씁니다.
+- **맡기기: 두 기기가 함께 켜져 있지 않아도 됩니다.** 꺼져 있는 기기를 고르면, 지금 켜져 있는 다른 내 PC 에 맡길 수 있습니다. 그 PC 가 들고 있다가 받을 기기가 켜지면 전해 주고 지웁니다. 맡긴 쪽은 꺼도 되고, 전해지면 알려 드립니다. 맡아 줄 PC 에서 '받기 · 기기 › 맡아 주기' 를 켜 두세요 (셋이 서로 짝지은 사이, 7일 · 20 GB 까지). 폰은 맡기기만 됩니다.
+- **이미 있는 것은 빼고 보내기.** 켜 두면 상대에게 똑같은 파일이 있는지 내용까지 견줘 새 것만 보내고, 같은 이름의 폴더 안에 더합니다. 있던 파일은 덮어쓰지 않습니다.
+- **짝지은 기기에만 보이기.** 카페 · 학교 Wi-Fi 에서 모르는 기기의 목록에 나오지 않고, 그쪽에서 오는 것은 묻지도 않고 거절합니다.
+- **기록에서 찾기 · 더 보기.** 15개만 보이던 기록을 200개까지 보고, 이름 · 기기 · 글로 찾습니다.
+- **Windows 업데이트가 받은 파일이 진짜인지 확인합니다.** 릴리스에 적힌 확인값(SHA-256)과 다르거나 확인할 수 없으면 설치하지 않습니다. 30초 동안 아무것도 오지 않으면 멈추고 알려 줍니다.
+- 낯선 기기가 괴롭히지 못하게: 연결이나 긴 글을 쏟아부어 메모리를 채울 수 있던 것, 거절해도 받기 창을 계속 띄울 수 있던 것, 이름에 이상한 글자를 넣어 명령줄 화면을 어지럽힐 수 있던 것을 막았습니다. 짝지은 기기와 이름만 같은 기기는 받기 창에서 알려 줍니다.
+- 작은 파일이 많을 때 받는 속도가 빨라졌습니다 (이 PC 안에서 3000개: 4.8초 → 3.4초). 큰 파일은 암호화하면서도 예전만큼 빠릅니다.
+- Windows: 어두운 테마에서 화면 오른쪽의 흰 굴림 막대를 고쳤습니다.
+- 명령줄: `send --new` · `send --leave-with` · `kept` · `config hidden | keep | new`.
+- 옛 버전과도 예전처럼 주고받습니다. 다만 암호화하지 않고, 새 기능은 나오지 않습니다.
+
+---
+- **Everything between paired devices is encrypted.** Files, their names, text, clipboard and folder pairs can't be seen by others on the same Wi-Fi. It happens by itself when both sides have 1.12.0 or newer (Windows, Android, Linux, command line). The device list says 'Encrypted'.
+- **Pairing no longer sends the PIN or the key.** Somebody listening at that moment could get the key before. Unpair and pair again once to give older pairings a fresh key.
+- **Leave it with another device: the two don't have to be on together.** Pick a device that is off, and you can leave the files with another PC of yours that is on. It hands them over when the receiver comes on, then deletes them. You can switch yours off and are told once it arrived. On the PC that should help, switch on 'Receive · Devices › Keep things for others' (all three paired with each other, up to 7 days and 20 GB). Phones can leave things, but don't keep them.
+- **Leave out what is already there.** When switched on, contents are compared and only new files go, added to the folder of the same name. Nothing is overwritten.
+- **Visible to paired devices only.** On café or school Wi-Fi, unknown devices don't see yours, and what they send is refused without asking.
+- **Find in the history, show more.** See up to 200 entries instead of 15, and search by name, device or text.
+- **The Windows updater checks that the download is the real one.** If it doesn't match the release's SHA-256, or that can't be confirmed, nothing is installed. It also stops and says so if nothing arrives for 30 seconds.
+- Strangers can no longer fill the memory with connections or long texts, keep opening the incoming window after you declined, or disturb the command line with odd characters in a name. The incoming window warns if an unpaired device has the same name as a paired one.
+- Many small files arrive faster (3000 files inside one PC: 4.8 s → 3.4 s). Big files are as fast as before, now encrypted.
+- Windows: fixed the white scroll bar at the right edge in the dark theme.
+- Command line: `send --new`, `send --leave-with`, `kept`, `config hidden | keep | new`.
+- Older versions work as before, but without encryption and without the new functions.
+
 ## 1.11.4-2 (리눅스 파일만 다시 · Linux files only, 2026-12-27)
 - **켤 때 나오는 로고에 흰 줄이 뒤엉켜 보이던 것을 고쳤습니다**
 - **KDE Plasma 의 작업 표시줄과 앱 메뉴에 아이콘이 비어 보이던 것을 고쳤습니다.** 한 번 켜면 이미 있던 메뉴 항목도 고쳐집니다

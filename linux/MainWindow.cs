@@ -17,7 +17,7 @@ sealed class MainWindow : KitWindow
     static string W(string ko, string en) => I18n.Keep(Net.T(ko, en));
     readonly Hub H; Settings S => H.S; Node N => H.Node; ClipWatch _clip;
     // 올려 둔 것 · 쓰던 글 (페이지를 새로 그려도 남음)
-    readonly FolderList _staged = new(); readonly HashSet<string> _have = new(); long _bytes; int _reading; string _text = "", _title = "", _note = "", _pairAt = "", _pairPin = "", _addr = "", _share = ""; bool _bundle, _inFolder = true;
+    readonly FolderList _staged = new(); readonly HashSet<string> _have = new(); long _bytes; int _reading; string _text = "", _title = "", _note = "", _pairAt = "", _pairPin = "", _addr = "", _share = "", _find = ""; bool _all; bool _bundle, _inFolder = true;
     /// <summary>지금 페이지에서 글만 바꿔 끼울 것 (진행률) · 페이지의 짜임이 바뀌었는지</summary>
     readonly List<Action> _live = new(); string _sig; bool _queued;
     (string name, string cmd)? _fw; bool _tray;
@@ -82,8 +82,8 @@ sealed class MainWindow : KitWindow
     }
     string Sig(string page) => page switch
     {
-        "home" => string.Join("|", N.Disc.Peers.Select(p => p.Id + p.Name + p.BaseUrl + Paired(p.Id))) + "·" + string.Join("|", S.Trusted.Select(t => t.Id)) + "·" + _staged.Files.Count + "," + _reading + "·" + string.Join("|", H.Out.Where(x => x.Active).Select(x => x.GetHashCode())) + "·" + string.Join("|", Coming.Select(x => x.Token + x.State)) + "·" + string.Join("|", H.Wait.Items.Select(w => w.Id + w.Hold + w.HoldText + H.WaitSending.Contains(w.Id))) + "·" + string.Join("|", History.Items.Take(15).Select(h => h.GetHashCode() + h.State + h.CanTake + h.CanGoOn)) + S.PairsLooked,
-        "devices" => H.Broken + H.Daemon + N.MainUrl() + N.CurrentPin() + string.Join("|", S.Trusted.Select(t => t.Id + On(t.Id))) + "·" + string.Join("|", S.ManualPeers) + N.Upnp.Status + S.Upnp + N.Receiving + _fw + string.Join("|", N.Pairs.List.Select(p => p.Id + p.State + p.Dir + p.Last.Ticks + p.LastNote)),
+        "home" => string.Join("|", N.Disc.Peers.Select(p => p.Id + p.Name + p.BaseUrl + Paired(p.Id))) + "·" + string.Join("|", S.Trusted.Select(t => t.Id)) + "·" + _staged.Files.Count + "," + _reading + "·" + string.Join("|", H.Out.Where(x => x.Active).Select(x => x.GetHashCode())) + "·" + string.Join("|", Coming.Select(x => x.Token + x.State)) + "·" + string.Join("|", H.Wait.Items.Select(w => w.Id + w.Hold + w.HoldText + H.WaitSending.Contains(w.Id))) + "·" + string.Join("|", History.Items.Take(_all ? 200 : 15).Select(h => h.GetHashCode() + h.State + h.CanTake + h.CanGoOn + h.Keeper)) + S.PairsLooked + _find + _all,
+        "devices" => H.Broken + H.Daemon + N.MainUrl() + N.CurrentPin() + string.Join("|", S.Trusted.Select(t => t.Id + t.Locks + t.Fresh + On(t.Id))) + S.Keep + S.Hidden + string.Join("|", N.Keeper.Items.Select(x => x.Xid + x.Hold)) + "·" + string.Join("|", S.ManualPeers) + N.Upnp.Status + S.Upnp + N.Receiving + _fw + string.Join("|", N.Pairs.List.Select(p => p.Id + p.State + p.Dir + p.Last.Ticks + p.LastNote)),
         "links" => string.Join("|", N.Shares.Select(s => s.Token + s.Downloads)), "texts" => N.Inbox.Count + "·" + string.Join("|", N.Disc.Peers.Select(p => p.Id + p.Name)) + S.ClipSync, _ => page,
     };
     List<Incoming> Coming => N.Transfers.Where(x => x.State is XferState.Receiving).ToList();
@@ -110,7 +110,7 @@ sealed class MainWindow : KitWindow
         c.Full(L.Row(new TButton("파일 고르기", BtnKind.Normal, "file", () => _ = PickFiles()), new TButton("폴더 고르기", BtnKind.Normal, "folder", () => _ = PickFolder()), n > 0 ? new TButton("비우기", BtnKind.Ghost, "close", () => { Clear(); RefreshPage(); }) : null, _bundle ? null : new TButton("묶음 이름 · 메모 붙이기", BtnKind.Ghost, "edit", () => { _bundle = true; RefreshPage(); })));
         c.Full(In(620, W("보낼 글 · 링크 (선택)", "Text or link to send (optional)"), _text, t => _text = t, 3));
         if (_bundle) c.Full(L.Row(In(220, W("묶음 이름 (예: 여름 여행)", "Bundle name (e.g. Summer trip)"), _title, t => _title = t), In(320, W("메모 (받는 쪽에 함께 보임)", "Note (shown to the receiver)"), _note, t => _note = t)), L.Row(Sw("이 이름의 폴더에 담기", _inFolder, v => _inFolder = v), new TButton("빼기", BtnKind.Ghost, null, () => { _bundle = false; _title = _note = ""; RefreshPage(); })));
-        f.Children.Add(c);
+        c.Full(Sw("상대에게 이미 똑같이 있는 파일은 빼고 보내기 (짝지은 기기)", S.SkipSame, v => { S.SkipSame = v; Save(); })); f.Children.Add(c);
         // 보낼 곳
         var to = new TCard("보낼 곳", "누르면 올려 둔 것을 보냅니다."); var g = new TGrid(230); foreach (var p in peers) g.Children.Add(Tile(p.Name, (Paired(p.Id) ? W("짝지음 · ", "Paired · ") : "") + p.Addr + (p.Via.Length > 0 ? " · " + (p.Via == "인터넷" ? W("인터넷", "internet") : p.Via) : ""), p.Os == "android" ? "phone" : "monitor", true, () => _ = SendTo(p)));
         foreach (var t in S.Trusted.Where(t => peers.All(p => p.Id != t.Id)).Take(12)) g.Children.Add(Tile(t.Name, W("켜지면 보내기", "Send when it's on"), "clock", false, () => _ = Later(t))); g.Children.Add(Tile("QR · 링크", W("앱 없이 브라우저로", "In a browser, no app"), "link", true, () => _ = MakeLink()));
@@ -136,7 +136,7 @@ sealed class MainWindow : KitWindow
     {
         var o = H.Out.Where(x => x.Active).ToList(); var i = Coming; if (o.Count + i.Count == 0) return; var c = new TCard("지금 주고받는 것");
         foreach (var x in o) { var t = L.Text("", true); var b = new TProgress(); void Up() { t.Text = x.State + (x.Began != default ? $" · {Pct(x.Sent, x.Total)} · {Net.NiceSize(x.Sent)} / {Net.NiceSize(x.Total)}" + Rate(x.Speed, x.Total - x.Sent) : ""); b.Value = x.Began == default ? -1 : x.Total == 0 ? 1 : (double)x.Sent / x.Total; } Up(); _live.Add(Up); c.Full(L.Split(L.Stack(Raw.Bold("↑ " + x.Title + " → " + x.To), t), new TButton("취소", BtnKind.Normal, "close", () => { x.State = W("취소하는 중", "Cancelling"); x.Cts.Cancel(); Up(); })), b); }
-        foreach (var x in i) { var t = L.Text("", true); var b = new TProgress(); void Up() { t.Text = W("받는 중", "Receiving") + $" · {Pct(x.Received, x.Total)} · {Net.NiceSize(x.Received)} / {Net.NiceSize(x.Total)}" + Rate(x.Speed, x.Total - x.Received); b.Value = x.Total == 0 ? 1 : (double)x.Received / x.Total; } Up(); _live.Add(Up); c.Full(L.Stack(Raw.Bold("↓ " + x.Title + " ← " + x.FromName), t), b); }
+        foreach (var x in i) { var t = L.Text("", true); var b = new TProgress(); void Up() { t.Text = W("받는 중", "Receiving") + $" · {Pct(x.Received, x.Total)} · {Net.NiceSize(x.Received)} / {Net.NiceSize(x.Total)}" + Rate(x.Speed, x.Total - x.Received); b.Value = x.Total == 0 ? 1 : (double)x.Received / x.Total; } Up(); _live.Add(Up); c.Full(L.Stack(Raw.Bold((x.For != null ? "⇪ " + x.Title + " · " + x.FromName + " → " + x.For.Name : "↓ " + x.Title + " ← " + x.FromName)), t), b); }
         f.Children.Add(c);
     }
     static string Rate(double s, long left) => s <= 0 ? "" : $" · {Net.NiceSize((long)s)}/s · " + W("남은 시간 ", "") + Net.NiceEta(left / s, Net.En) + W("", " left");
@@ -154,16 +154,18 @@ sealed class MainWindow : KitWindow
     }
     void History_(StackPanel f)
     {
-        var c = new TCard("주고받은 기록"); var l = History.Items.Take(15).ToList(); if (l.Count == 0) c.Full(Raw.Text(W("아직 주고받은 것이 없습니다", "Nothing sent or received yet"), true));
+        var c = new TCard("주고받은 기록"); var found = History.Items.Where(h => _find.Trim().Length == 0 || h.Has(_find)).ToList(); var l = found.Take(_all ? 200 : 15).ToList();
+        if (History.Items.Count > 3) c.Full(In(300, W("기록에서 찾기 (이름 · 기기 · 글)", "Find in the history (name, device, text)"), _find, t => { _find = t; _all = false; Soon(); }));
+        if (l.Count == 0 && _find.Length > 0) c.Full(Raw.Text(W("찾는 기록이 없습니다", "Nothing found in the history"), true)); else if (l.Count == 0) c.Full(Raw.Text(W("아직 주고받은 것이 없습니다", "Nothing sent or received yet"), true));
         foreach (var h in l)
         {
             var b = new List<Control>(); bool there = h.Paths.Count > 0 && h.Paths.Take(50).All(File.Exists);
             if (h.Out && h.CanGoOn && h.Paths.Count > 0) b.Add(new TButton(h.Token != null ? "켜지면 이어 보내기" : "켜지면 보내기", BtnKind.Normal, "refresh", () => H.GoOnLater(h))); if (h.Out && h.CanTake && h.Ok && DateTime.Now - h.T < Node.RecallFor) b.Add(new TButton("거두기…", BtnKind.Ghost, "back", () => _ = TakeBack(h)));
-            if (h.Out && there) b.Add(new TButton("다시", BtnKind.Ghost, "plus", () => Again(h))); if (h.Out && h.Text != null) b.Add(new TButton("다시 쓰기", BtnKind.Ghost, "edit", () => { _text = h.Text; RefreshPage(); }));
+            if (h is { Out: true, Keeper: not null }) b.Add(new TButton("도로 물리기", BtnKind.Ghost, "back", () => _ = TakeKept(h))); if (h.Out && there) b.Add(new TButton("다시", BtnKind.Ghost, "plus", () => Again(h))); if (h.Out && h.Text != null) b.Add(new TButton("다시 쓰기", BtnKind.Ghost, "edit", () => { _text = h.Text; RefreshPage(); }));
             if (!h.Out && h.Ok && h.Paths.Any(File.Exists)) b.Add(new TButton("열기", BtnKind.Ghost, "folder", () => { N.Ledger.Opened(h.Paths); Kit.Reveal(h.Paths.First(File.Exists)); })); if (!h.Out && h.Text != null) b.Add(new TButton("복사", BtnKind.Ghost, "copy", () => { _ = NowApp.Copy(h.Text); Toast(W("복사했습니다", "Copied")); }));
             string when = h.T.Date == DateTime.Today ? h.T.ToString("HH:mm") : h.T.ToString("M/d HH:mm"); c.Full(L.Split(L.Stack(Raw.Color_((h.Out ? "↑ " : "↓ ") + h.Title + (h.Out ? " → " : " ← ") + h.Peer, h.Ok ? T.Text : T.Danger), Raw.Text(when + " · " + h.State + (h.Ok && h.Bytes > 0 ? " · " + Net.NiceSize(h.Bytes) : "") + (h.Note != null ? "\n“" + Hub.Short(h.Note) + "”" : ""), true)), b.ToArray()));
         }
-        c.Full(L.Row(new TButton("받은 폴더 열기", BtnKind.Normal, "folder", () => OpenDir(S.SaveDir)), l.Count > 0 ? new TButton("기록 지우기", BtnKind.Ghost, "trash", () => { History.Clear(); RefreshPage(); }) : null)); f.Children.Add(c);
+        c.Full(L.Row(new TButton("받은 폴더 열기", BtnKind.Normal, "folder", () => OpenDir(S.SaveDir)), found.Count > l.Count ? new TButton("더 보기", BtnKind.Normal, null, () => { _all = true; RefreshPage(); }) : null, l.Count > 0 ? new TButton("기록 지우기", BtnKind.Ghost, "trash", () => { History.Clear(); RefreshPage(); }) : null)); f.Children.Add(c);
     }
     async Task TakeBack(HistItem h)
     {
@@ -201,7 +203,22 @@ sealed class MainWindow : KitWindow
         if (text.Length > 0 && !await H.SendText(p, text)) { if (_text.Length == 0) { _text = text; RefreshHome(); } if (files.Count == 0) Toast(W("보내지 못했습니다. 글은 그대로 두었습니다.", "Could not be sent. Your text is still there.")); }   // 못 보낸 글은 도로 넣어 둠
         if (files.Count > 0) await H.Send(p.BaseUrl, p.Id, p.Name, files, names, info);
     }
-    async Task Later(TrustedPeer t) { if (await TakeStaged() is not { } x) return; H.Wait.Add(t.Id, t.Name, x.files, x.names, x.info.Title, x.info.Note, x.text.Length > 0 ? x.text : null, x.info.Dirs); _ = H.Waiting(true); }
+    async Task Later(TrustedPeer t)
+    {
+        if (await TakeStaged() is not { } x) return; var keep = x.files.Count > 0 && x.text.Length == 0 ? await Client.Keepers(S, t.Id, N.Disc.Peers) : new();
+        if (keep.Count > 0)
+        {
+            // 지금 켜져 있고 그 기기와도 짝지은 다른 내 기기가 있으면 맡길지 물음
+            int i = await Dialogs.Pick(this, W($"{t.Name} 이(가) 지금 보이지 않습니다. 맡기면 지금 보내 두고 그 기기가 켜질 때 전해 주므로, 이 컴퓨터는 꺼도 됩니다. 맡은 기기에는 파일이 그대로 놓입니다.", $"{t.Name} isn't visible right now. If you leave it with another device, it is sent there now and handed over later, so this computer can be switched off. The files lie on that device as they are."), keep.Select(k => W($"{k.peer.Name} 에 맡기기", $"Leave it with {k.peer.Name}")).Append(W("이 컴퓨터가 기다렸다 보내기", "Wait here and send")).ToList());
+            if (i < 0) { for (int k = 0; k < x.files.Count; k++) Add(x.files[k], x.names[k]); _staged.Empty.AddRange(x.info.Dirs); RefreshHome(); return; }
+            if (i < keep.Count) { x.info.For = t; await H.Send(keep[i].url, keep[i].peer.Id, keep[i].peer.Name, x.files, x.names, x.info); return; }
+        }
+        H.Wait.Add(t.Id, t.Name, x.files, x.names, x.info.Title, x.info.Note, x.text.Length > 0 ? x.text : null, x.info.Dirs); _ = H.Waiting(true);
+    }
+    async Task TakeKept(HistItem h)
+    {
+        try { string st = await H.TakeKept(h); await Dialogs.Info(this, st == "back" ? W("맡은 기기에서 지웠습니다. 전해지지 않습니다.", "Deleted on the keeping device. It will not be handed over.") : st == "sent" ? W("이미 전해 주어 물릴 수 없습니다.", "It was already handed over.") : W("맡아 둔 것이 없습니다. 이미 전해 주었거나 지웠습니다.", "Nothing is kept there. It was already handed over or deleted.")); } catch (Exception e) { await Dialogs.Error(this, Client.Why(e)); }
+    }
     async Task SendMany()
     {
         var peers = N.Disc.Peers; var on = peers.Select(p => new TCheck(p.Name + "  ·  " + p.Addr) { Checked = true, Tag = p }).ToList(); if (await Dialogs.Custom(this, W("여러 기기로 보내기", "Send to several devices"), W("기기마다 따로 보내서, 하나가 실패해도 나머지는 계속 갑니다.", "Each device gets its own transfer, so one failure doesn't stop the rest."), new[] { W("보내기", "Send"), W("취소", "Cancel") }, b => { foreach (var c in on) b.Body.Children.Add(c); }) != 0) return;
@@ -218,6 +235,7 @@ sealed class MainWindow : KitWindow
         int r = await Dialogs.Custom(this, W("파일을 받을까요?", "Receive files?"), null, new[] { W("받기", "Accept"), W("거절", "Decline") }, b =>
         {
             b.Body.Children.Add(Raw.Bold(W($"{inc.FromName} 가 보내려 합니다", $"{inc.FromName} wants to send"))); b.Body.Children.Add(Raw.Text(W($"{inc.Files.Count}개", $"{inc.Files.Count} file(s)") + " · " + Net.NiceSize(inc.Total) + (inc.Browser ? W(" · 브라우저에서", " · from a browser") : "") + (inc.FromIp != null ? " · " + inc.FromIp : ""), true));
+            if (!inc.Trusted) b.Body.Children.Add(inc.Lookalike ? Raw.Color_(W("짝지은 기기와 이름이 같지만 다른 기기입니다. 아는 사람이 보낸 것인지 확인하세요.", "Same name as a paired device, but it is a different one. Check who is sending."), T.Danger, true) : Raw.Text(W("짝짓지 않은 기기", "Not a paired device"), true));
             if (inc.Bundle != null) b.Body.Children.Add(Raw.Bold(inc.Bundle)); if (inc.Note != null) b.Body.Children.Add(Raw.Text("“" + inc.Note + "”")); b.Body.Children.Add(Raw.Text(string.Join("\n", inc.Files.Take(6).Select(x => "• " + x.Name + "  (" + Net.NiceSize(x.Size) + ")")) + (inc.Files.Count > 6 ? W($"\n… 외 {inc.Files.Count - 6}개", $"\n… and {inc.Files.Count - 6} more") : ""), true)); b.Body.Children.Add(where);
             b.Body.Children.Add(new TButton("저장 위치 바꾸기…", BtnKind.Normal, "folder", async () => { if (await Files.Folder(this, W("이번에 받을 폴더", "Folder for this transfer"), dir) is { } d) { inc.BaseDir = dir = N.SaveDirFor(d, inc.FromName); inc.DirChosen = true; where.Text = W("저장: ", "Save to: ") + Tilde(dir); } }));
             long shown = Environment.TickCount64; b.CanClose = _ => Environment.TickCount64 - shown > 1200;   // 글을 쓰던 중에 뜬 창을 Enter 로 받아 버리지 않게
@@ -235,20 +253,29 @@ sealed class MainWindow : KitWindow
         var r = new TCard("이 컴퓨터로 받기", "같은 Wi-Fi 의 폰 · 태블릿 · 다른 컴퓨터는 이 QR 을 찍으면 앱 없이 브라우저로 보낼 수 있습니다."); r.Full(new QrView(url, 168), L.Row(L.Mono(url), new TButton("복사", BtnKind.Ghost, "copy", () => { _ = NowApp.Copy(url); Toast(W("복사했습니다", "Copied")); })));
         var name = In(240, null, S.Name, _ => { }); void Rename() { string v = (name.Text ?? "").Trim(); if (v.Length == 0 || v == S.Name) return; S.Name = v; Save(); N.Disc.Refresh(); Toast(W("이름을 바꿨습니다", "Name changed")); } name.Enter += Rename; r.Row("이 기기 이름", L.Row(name, new TButton("바꾸기", BtnKind.Normal, null, Rename)));
         r.Row("받은 파일 저장 폴더", L.Row(Raw.Text(Tilde(S.SaveDir), true), new TButton("바꾸기…", BtnKind.Normal, "folder", async () => { if (await Files.Folder(this, W("받은 파일 저장 폴더", "Folder for received files"), S.SaveDir) is { } d) { if (!Nix.CanWrite(d)) { await Dialogs.Error(this, W("그 폴더에 쓸 수 없습니다.", "That folder can't be written to.")); return; } S.SaveDir = d; Save(); RefreshPage(); } }), new TButton("열기", BtnKind.Ghost, null, () => OpenDir(S.SaveDir))));
-        r.Full(Sw("보낸 기기별 폴더에 나눠 받기", S.SenderFolders, v => { S.SenderFolders = v; Save(); }), Sw("받을 때마다 저장 위치 묻기", S.AskSaveDir, v => { S.AskSaveDir = v; Save(); }), Sw("보낸 기기가 하루 안에, 아직 열지 않은 파일을 거둘 수 있게 하기", S.AllowRecall, v => { S.AllowRecall = v; Save(); }), Sw("모든 기기에서 묻지 않고 받기 (권장하지 않음)", S.AutoAccept, v => { S.AutoAccept = v; Save(); })); f.Children.Add(r);
+        r.Full(Sw("보낸 기기별 폴더에 나눠 받기", S.SenderFolders, v => { S.SenderFolders = v; Save(); }), Sw("받을 때마다 저장 위치 묻기", S.AskSaveDir, v => { S.AskSaveDir = v; Save(); }), Sw("보낸 기기가 하루 안에, 아직 열지 않은 파일을 거둘 수 있게 하기", S.AllowRecall, v => { S.AllowRecall = v; Save(); }), Sw("짝지은 기기에만 보이기 (공공 Wi-Fi 에서 권장)", S.Hidden, v => { S.Hidden = v; Save(); N.Disc.Refresh(); }), Raw.Text(W("모르는 기기의 목록에 나오지 않고, 그쪽에서 오는 것은 묻지도 않고 거절합니다. PIN 이 떠 있는 동안과 직접 만든 링크는 열립니다.", "Unknown devices don't see this computer and are refused without asking. It stays open while a PIN is shown and for links you make."), true), Sw("모든 기기에서 묻지 않고 받기 (권장하지 않음)", S.AutoAccept, v => { S.AutoAccept = v; Save(); })); f.Children.Add(r);
 
         var p = new TCard("짝짓기", "짝지은 기기끼리는 묻지 않고 받습니다. 상대 기기에서 아래 PIN 을 넣거나, 상대 PIN 을 여기에 넣으세요."); if (!H.Daemon) p.Full(L.Row(new SelectableTextBlock { Text = N.CurrentPin(), FontSize = 30, FontWeight = FontWeight.Bold, Foreground = T.Accent, LetterSpacing = 3 }, new TButton("새 PIN", BtnKind.Ghost, "refresh", () => { N.CurrentPin(true); RefreshPage(); }))); else p.Full(Raw.Text(W("PIN 은 터미널에서 'passover pin' 으로 볼 수 있습니다.", "See the PIN with 'passover pin' in a terminal."), true));
         var at = In(240, W("기기 이름 또는 주소", "Device name or address"), _pairAt, t => _pairAt = t); var pin = In(120, W("PIN 6자리", "6-digit PIN"), _pairPin, t => _pairPin = t); pin.Enter += () => _ = Pair(); p.Full(L.Row(at, pin, new TButton("짝짓기", BtnKind.Primary, "lock", () => _ = Pair())));
-        foreach (var t in S.Trusted) p.Full(L.Split(L.Row(new TIcon("dot", 14, On(t.Id) ? T.Good : T.SubText), Raw.Text(t.Name)), new TButton("짝 끊기", BtnKind.Ghost, "trash", () => Unpair(t)))); f.Children.Add(p);
-        PairsCard(f);
+        foreach (var t in S.Trusted) p.Full(L.Split(L.Row(new TIcon("dot", 14, On(t.Id) ? T.Good : T.SubText), Raw.Text(t.Name), Raw.Color_(t.Fresh ? W("암호화", "encrypted") : t.Locks ? W("암호화 · 다시 짝지으면 새 열쇠를 씁니다", "encrypted · pair again for a fresh key") : W("암호화 안 함 (옛 버전)", "not encrypted (older version)"), t.Locks ? T.SubText : T.Danger)), new TButton("짝 끊기", BtnKind.Ghost, "trash", () => Unpair(t)))); f.Children.Add(p);
+        KeptCard(f); PairsCard(f);
         var m = new TCard("다른 망의 기기 (Tailscale · VPN)", "저절로 보이지 않는 기기는 주소를 넣으세요. 예: 100.101.102.103 · my-pc.tailnet.ts.net"); var a = In(300, W("IP 또는 이름[:포트]", "IP or name[:port]"), _addr, t => _addr = t); void AddAt() { string v = _addr.Trim(); if (v.Length == 0) return; if (!S.ManualPeers.Contains(v)) S.ManualPeers.Add(v); Save(); _addr = ""; N.Disc.Refresh(); RefreshPage(); } a.Enter += AddAt; m.Full(L.Row(a, new TButton("추가", BtnKind.Normal, "plus", AddAt)));
         foreach (var x in S.ManualPeers.ToList()) m.Full(L.Split(Raw.Text(x), new TButton("빼기", BtnKind.Ghost, "trash", () => { S.ManualPeers.Remove(x); Save(); RefreshPage(); })));
-        var up = new TCheck("인터넷에서도 받기 (공유기에 UPnP 로 포트 열기)") { Checked = S.Upnp }; up.CheckedChanged += async (s, e) => { if (up.Checked == S.Upnp) return; if (up.Checked && !await Dialogs.Confirm(this, W("공유기에 바깥에서 이 컴퓨터로 들어오는 포트를 엽니다.\n\n• 인터넷의 누구나 받기 창구에 닿을 수 있습니다. 모르는 기기는 여전히 묻습니다.\n• 인터넷 구간은 암호화되지 않습니다. 민감한 파일은 Tailscale 같은 VPN 을 쓰세요.\n• 끄거나 앱을 끝내면 닫습니다.", "This opens a port on the router that leads from outside to this computer.\n\n• Anyone on the internet can reach the receiver. Unknown devices are still asked first.\n• The internet leg is not encrypted. Use a VPN such as Tailscale for sensitive files.\n• It is closed when you turn this off or quit."), W("켜기", "Turn on"), danger: true)) { up.Checked = false; return; } await Task.Run(() => N.SetUpnp(up.Checked)); Soon(); }; m.Full(up); if (S.Upnp) m.Full(Raw.Text(N.Upnp.Status is { Length: > 0 } us ? us : W("공유기를 찾는 중…", "Looking for the router…"), true)); f.Children.Add(m);
+        var up = new TCheck("인터넷에서도 받기 (공유기에 UPnP 로 포트 열기)") { Checked = S.Upnp }; up.CheckedChanged += async (s, e) => { if (up.Checked == S.Upnp) return; if (up.Checked && !await Dialogs.Confirm(this, W("공유기에 바깥에서 이 컴퓨터로 들어오는 포트를 엽니다.\n\n• 인터넷의 누구나 받기 창구에 닿을 수 있습니다. 모르는 기기는 여전히 묻습니다.\n• 짝지은 1.12.0 이상 기기와는 암호화하지만, 브라우저 · 짝짓지 않은 기기 · 옛 버전과는 암호화하지 않습니다.\n• 끄거나 앱을 끝내면 닫습니다.", "This opens a port on the router that leads from outside to this computer.\n\n• Anyone on the internet can reach the receiver. Unknown devices are still asked first.\n• Traffic is encrypted with paired devices on 1.12.0 or newer, but not with browsers, unpaired devices or older versions.\n• It is closed when you turn this off or quit."), W("켜기", "Turn on"), danger: true)) { up.Checked = false; return; } await Task.Run(() => N.SetUpnp(up.Checked)); Soon(); }; m.Full(up); if (S.Upnp) m.Full(Raw.Text(N.Upnp.Status is { Length: > 0 } us ? us : W("공유기를 찾는 중…", "Looking for the router…"), true)); f.Children.Add(m);
     }
     async Task Pair()
     {
         string who = _pairAt.Trim(), pin = _pairPin.Trim(); if (who.Length == 0 || pin.Length < 6) { Toast(W("기기와 PIN 6자리를 넣으세요", "Enter a device and its 6-digit PIN")); return; } var p = N.Disc.Peers.FirstOrDefault(x => x.Name.Equals(who, StringComparison.OrdinalIgnoreCase)) ?? N.Disc.Peers.FirstOrDefault(x => x.Name.Contains(who, StringComparison.OrdinalIgnoreCase));
-        try { using var c = new CancellationTokenSource(20_000); var t = await Client.Pair(S, p?.BaseUrl ?? Net.ToBaseUrl(who), pin, c.Token); _pairPin = _pairAt = ""; if (H.Daemon) await H.Reload(); Toast(W($"{t.Name} 와 짝지었습니다", $"Paired with {t.Name}")); N.Disc.Refresh(); RefreshPage(); } catch (Exception e) { await Dialogs.Error(this, Client.Why(e)); }
+        try { using var c = new CancellationTokenSource(20_000); var t = await Client.Pair(S, p?.BaseUrl ?? Net.ToBaseUrl(who), pin, c.Token); _pairPin = _pairAt = ""; if (H.Daemon) await H.Reload(); Toast(W($"{t.Name} 와 짝지었습니다", $"Paired with {t.Name}") + (t.Fresh ? W(" · 주고받는 것을 모두 암호화합니다", " · everything between you is encrypted") : W(" · 상대가 옛 버전이라 암호화하지 않습니다", " · not encrypted, older version there"))); N.Disc.Refresh(); RefreshPage(); } catch (Exception e) { await Dialogs.Error(this, Client.Why(e)); }
+    }
+
+    // ── 맡아 주기 ──
+    void KeptCard(StackPanel f)
+    {
+        var c = new TCard("맡아 주기", "받을 기기가 꺼져 있을 때, 늘 켜 두는 이 컴퓨터가 대신 받아 두었다가 그 기기가 켜지면 전해 줍니다. 셋이 서로 짝지은 사이일 때만 됩니다.").Full(Sw("짝지은 기기끼리 보내는 것을 맡아 주기", S.Keep, v => { S.Keep = v; Save(); Soon(); }), Raw.Text(W($"저장 폴더의 숨은 폴더에 {Keeper.Days}일까지, 모두 {Net.NiceSize(Keeper.MaxBytes)}까지 그대로 두었다가 전해 주면 지웁니다", $"Kept as they are in a hidden folder inside the save folder, for up to {Keeper.Days} days and {Net.NiceSize(Keeper.MaxBytes)} in all, and deleted once handed over"), true));
+        if (H.Daemon) c.Full(Raw.Text(W("맡은 것은 터미널에서 'passover kept' 로 볼 수 있습니다.", "See what is kept with 'passover kept' in a terminal."), true));
+        else foreach (var x in N.Keeper.Items) c.Full(L.Split(L.Stack(Raw.Bold(x.Label + " · " + Net.NiceSize(x.Total)), Raw.Color_(x.FromName + " → " + x.ToName + " · " + (x.Hold ?? W("켜지기를 기다리는 중", "waiting for it to come on")), x.Hold != null ? T.Danger : T.SubText)), new TButton("버리기", BtnKind.Ghost, "trash", async () => { if (await Dialogs.Confirm(this, x.Label + " · " + x.FromName + " → " + x.ToName + "\n\n" + W("전해 주지 않고 이 컴퓨터에서 지웁니다. 맡긴 기기에 알립니다.", "It is deleted from this computer without handing it over. The device it came from is told."), W("버리기", "Throw away"), danger: true)) N.Keeper.Throw(x); })));
+        f.Children.Add(c);
     }
 
     // ── 폴더 짝 ──

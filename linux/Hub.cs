@@ -26,7 +26,7 @@ public sealed class Hub
     public string Broken; public bool Daemon;
     Timer _tick; bool _busyWait; readonly Dictionary<string, DateTime> _next = new(); public readonly HashSet<string> WaitSending = new(); readonly HashSet<string> _seen = new();
     static void Ui(Action a) => Dispatcher.UIThread.Post(a); void Tell() => Ui(() => Changed?.Invoke());
-    public bool Busy => Out.Any(x => x.Active) || Node.Transfers.Any(x => x.State == XferState.Receiving);
+    public bool Busy => Out.Any(x => x.Active) || Node.Keeper.Sending || Node.Transfers.Any(x => x.State == XferState.Receiving);
 
     public Hub()
     {
@@ -37,6 +37,7 @@ public sealed class Hub
         Node.Recalled += (g, n) => { History.Update(g.Xid, false, h => { h.State = Net.T($"보낸 쪽이 {n}개를 거두어 감", $"Sender took back {n}"); h.Paths.RemoveAll(p => !File.Exists(p)); }); Notice(Net.T($"{g.FromName} 가 보낸 것을 거두어 갔습니다", $"{g.FromName} took files back"), Net.T($"아직 열지 않은 파일 {n}개가 저장 폴더에서 빠졌습니다", $"{n} unopened file(s) were removed from the save folder")); Tell(); };
         Node.Pairs.Asked += p => { Notice(Net.T($"{p.PeerName} 가 폴더 짝을 청했습니다", $"{p.PeerName} wants to pair a folder"), Net.T($"'{p.Name}' · 받기 · 기기에서 이 컴퓨터의 폴더를 고르세요", $"'{p.Name}' · choose this computer's folder under Receive · Devices")); Tell(); };
         Node.Pairs.Synced += (p, n) => { Notice(Net.T("폴더 짝을 맞췄습니다 · ", "Folder pair matched · ") + p.Name, Net.T($"{p.PeerName} 에서 {n}개를 맞췄습니다", $"{n} changes made from {p.PeerName}")); Tell(); }; Node.Pairs.Changed += Tell;
+        Node.Keeper.Changed += Tell; Node.Keeper.News += (xid, st, to, by) => { string t = Keeper.NewsText(st, to, by); History.Update(xid, true, h => { h.State = t; h.Ok = st == "sent"; h.Keeper = null; }); Notice(st == "sent" ? Net.T("맡긴 것을 전해 주었습니다", "What you left was handed over") : Net.T("맡긴 것이 전해지지 않았습니다", "What you left did not get there"), t); Tell(); };
         _ = Task.Run(() => History.Items);   // 옛 기록에 남은 클립보드 글을 바로 지움
         foreach (var h in Running.TakeLeft()) { h.State = Net.T("보내는 중에 PassOver 가 꺼져 멈췄습니다", "Stopped, because PassOver was closed while sending"); h.CanGoOn &= S.Trusted.Any(t => t.Id == h.PeerId); History.Add(h); }
     }
@@ -65,6 +66,8 @@ public sealed class Hub
     // ── 받은 것 ──
     void Came(Incoming inc)
     {
+        // 다른 기기가 맡긴 것: 이 컴퓨터가 받은 것이 아니므로 기록에 남기지 않음
+        if (inc.For != null) { if (inc.State == XferState.Done && _seen.Add(inc.Token)) NoticeAway(Net.T($"{inc.FromName} 가 맡겼습니다", $"{inc.FromName} left something here"), Net.T($"{inc.For.Name} 이(가) 켜지면 전해 줍니다 · {inc.Title} · {Net.NiceSize(inc.Total)}", $"Handed over when {inc.For.Name} comes on · {inc.Title} · {Net.NiceSize(inc.Total)}")); Pace(); Changed?.Invoke(); return; }
         if (inc.State == XferState.Done && inc.Xid != null && !_seen.Contains(inc.Token)) History.DropFailed(inc.Xid);
         if (inc.State is XferState.Done or XferState.Failed or XferState.Rejected && !inc.Replaced && _seen.Add(inc.Token))
         {
@@ -109,17 +112,30 @@ public sealed class Hub
     {
         if (files.Count == 0) return null; var x = new Sending { Info = info, To = name, Title = info.Title ?? (files.Count == 1 ? Path.GetFileName(files[0]) : Net.T($"{files.Count}개 파일", $"{files.Count} files")) }; x.Total = await Task.Run(() => files.Sum(f => { try { return new FileInfo(f).Length; } catch (IOException) { return 0L; } }));
         Out.Insert(0, x); if (Out.Count > 40) Out.RemoveAll(o => !o.Active); Pace(); Changed?.Invoke(); bool pair = S.Trusted.Any(t => t.Id == id);
-        info.Asked += () => Running.Add(new HistItem { Out = true, Peer = name, PeerId = id, Title = x.Title, Bytes = x.Total, Paths = files, Names = names, Bundle = info.Title, Note = info.Note, Xid = info.Xid, Token = info.Token, Base = url, CanGoOn = pair && info.Can.Contains("part") });
+        info.Asked += () => Running.Add(new HistItem { Out = true, Peer = name, PeerId = id, Title = x.Title, Bytes = x.Total, Paths = files, Names = names, Bundle = info.Title, Note = info.Note, Xid = info.Xid, Token = info.Token, Base = url, CanGoOn = pair && info.For == null && info.Can.Contains("part") });
+        int left = 0;
         try
         {
-            await Client.Deliver(S, url, id, files, names, info, (d, t, w) => Ui(() => { if (!x.Active) return; if (d > 0 && x.Began == default) { x.Began = DateTime.Now; x.First = d; } x.Sent = d; if (d > 0 || info.Token != null) x.State = Net.T("보내는 중", "Sending"); Changed?.Invoke(); }), m => Ui(() => { if (x.Active) { x.State = m; Changed?.Invoke(); } }), x.Cts.Token, resume, () => Node.Disc.Peers.FirstOrDefault(p => p.Id == id)?.BaseUrl);
-            x.Done = true; x.Sent = x.Total; x.State = info.Missing.Count > 0 ? Net.T($"보냄 · 열 수 없는 {info.Missing.Count}개는 빠짐 ({FolderList.Some(info.Missing)})", $"Sent · {info.Missing.Count} that can't be opened are missing ({FolderList.Some(info.Missing)})") : Net.T("보냄", "Sent");
+            if (S.SkipSame && !resume && info.For == null && pair)
+            {
+                x.State = Net.T("상대에게 이미 있는 것을 살펴보는 중", "Looking for what is already there"); Changed?.Invoke(); (files, names, left) = await Task.Run(() => Client.LeaveOut(S, url, id, files, names, info, x.Cts.Token));
+                if (left > 0) { var some = files; x.Total = await Task.Run(() => some.Sum(f => { try { return new FileInfo(f).Length; } catch (IOException) { return 0L; } })); if (info.Title == null && files.Count > 0) x.Title = files.Count == 1 ? Path.GetFileName(files[0]) : Net.T($"{files.Count}개 파일", $"{files.Count} files"); } x.State = Net.T("수락 기다리는 중", "Waiting for them to accept"); Changed?.Invoke();
+            }
+            if (files.Count > 0) await Client.Deliver(S, url, id, files, names, info, (d, t, w) => Ui(() => { if (!x.Active) return; if (d > 0 && x.Began == default) { x.Began = DateTime.Now; x.First = d; } x.Sent = d; if (d > 0 || info.Token != null) x.State = Net.T("보내는 중", "Sending"); Changed?.Invoke(); }), m => Ui(() => { if (x.Active) { x.State = m; Changed?.Invoke(); } }), x.Cts.Token, resume, () => Node.Disc.Peers.FirstOrDefault(p => p.Id == id)?.BaseUrl);
+            x.Done = true; x.Sent = x.Total; x.State = info.Missing.Count > 0 ? Net.T($"보냄 · 열 수 없는 {info.Missing.Count}개는 빠짐 ({FolderList.Some(info.Missing)})", $"Sent · {info.Missing.Count} that can't be opened are missing ({FolderList.Some(info.Missing)})") : info.For != null ? Net.T($"{info.For.Name} 에 줄 것을 맡김 · 켜지면 전해 줌", $"Left for {info.For.Name} · handed over when it comes on") : Net.T("보냄", "Sent");
+            if (left > 0) x.State = files.Count == 0 ? Net.T($"{left}개가 이미 똑같이 있어 보낼 것이 없음", $"Nothing to send, all {left} are already there") : x.State + Net.T($" · 이미 있는 {left}개는 뺌", $" · {left} already there, left out");
         }
         catch (Exception) when (x.Cts.IsCancellationRequested) { x.Failed = true; x.State = Net.T("취소함", "Cancelled"); }
         catch (Exception e) { x.Failed = true; x.NetLost = Client.IsNetError(e); x.State = Net.T("실패: ", "Failed: ") + Client.Why(e); }
         finally { Running.Remove(info.Xid); }
-        History.Add(new HistItem { Out = true, Peer = name, PeerId = id, Title = x.Title, Ok = x.Done, State = x.State, Bytes = x.Total, Paths = files, Names = names, Bundle = info.Title, Note = info.Note, Xid = info.Xid, Token = info.Token, Base = url, CanTake = info.Token != null && info.Can.Contains("recall"), CanGoOn = x.NetLost && pair && (info.Token == null || info.Can.Contains("part")) });
-        NoticeAway(x.Done ? Net.T($"{name} 에게 보냈습니다", $"Sent to {name}") : Net.T($"{name} 에게 보내지 못했습니다", $"Could not send to {name}"), x.Title + (x.Done ? "" : " · " + x.State)); Pace(); Changed?.Invoke(); return x;
+        History.Add(new HistItem { Out = true, Peer = name, PeerId = id, Title = x.Title, Ok = x.Done, State = x.State, Bytes = x.Total, Paths = files, Names = names, Bundle = info.Title, Note = info.Note, Xid = info.Xid, Token = info.Token, Base = url, Keeper = x.Done && info.For != null ? id : null, For = info.For?.Name, CanTake = info.For == null && info.Token != null && info.Can.Contains("recall"), CanGoOn = x.NetLost && pair && info.For == null && (info.Token == null || info.Can.Contains("part")) });
+        NoticeAway(x.Done ? info.For != null ? Net.T($"{name} 에 맡겼습니다", $"Left with {name}") : Net.T($"{name} 에게 보냈습니다", $"Sent to {name}") : Net.T($"{name} 에게 보내지 못했습니다", $"Could not send to {name}"), x.Title + (x.Done ? "" : " · " + x.State)); Pace(); Changed?.Invoke(); return x;
+    }
+    /// <summary>맡긴 것을 도로 물림</summary>
+    public async Task<string> TakeKept(HistItem h)
+    {
+        if (await Client.FindRoute(S, h.Keeper, Node.Disc.Peers.Where(p => p.Id == h.Keeper).Select(p => p.BaseUrl).Append(h.Base), true) is not { } way) throw new IOException(Net.T("맡은 기기에 닿지 않습니다. 켜져 있어야 물릴 수 있습니다.", "The keeping device can't be reached. It has to be on."));
+        string st = await Client.TakeKept(S, way.url, h.Keeper, h.Xid); History.Update(h.Xid, true, x => { x.Keeper = null; if (st == "back") { x.State = Net.T("맡긴 것을 도로 물림", "Taken back from the keeper"); x.Ok = false; } }); Tell(); return st;
     }
     public async Task<RecallResult> Recall(HistItem h, bool take)
     {

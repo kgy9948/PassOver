@@ -61,6 +61,16 @@ object SaveTo {
         else java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), Store.folder + "/" + rel).mkdirs()
     } catch (_: Exception) {} }
 
+    class Kid(val name: String, val size: Long, val uri: Uri)
+    /** 저장 위치 안 그 폴더의 파일들 (기본 위치에서는 이 앱이 받은 것만 보임) */
+    fun list(c: Context, rel: String): List<Kid> = try {
+        val t = tree(c); val out = ArrayList<Kid>(); val segs = rel.split('/').filter { it.isNotBlank() }
+        if (t != null && usable(c)) { var p: String? = DocumentsContract.getTreeDocumentId(t); for (s in segs) p = p?.let { child(c, t, it, s) }
+            p?.let { d -> c.contentResolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(t, d), arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_SIZE, Document.COLUMN_MIME_TYPE), null, null, null)?.use { q -> while (q.moveToNext()) if (q.getString(3) != Document.MIME_TYPE_DIR) out += Kid(q.getString(1) ?: "", q.getLong(2), DocumentsContract.buildDocumentUriUsingTree(t, q.getString(0))) } } }
+        else c.contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME, MediaStore.Downloads.SIZE), MediaStore.Downloads.RELATIVE_PATH + "=?", arrayOf(Environment.DIRECTORY_DOWNLOADS + "/" + Store.folder + segs.joinToString("") { "/$it" } + "/"), null)?.use { q -> while (q.moveToNext()) out += Kid(q.getString(1) ?: "", q.getLong(2), android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, q.getLong(0))) }
+        out
+    } catch (_: Exception) { emptyList() }
+
     /** 끊겼던 파일의 뒤에 이어 씀 */
     fun append(c: Context, p: Ledger.Part): Out? = try { val u = Uri.parse(p.uri); Out(u, c.contentResolver.openOutputStream(u, "wa")!!, p.saf, p.pending) } catch (_: Exception) { null }
 

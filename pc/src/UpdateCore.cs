@@ -41,7 +41,9 @@ namespace NamuLabs
 
     public sealed class UpdateRelease
     {
-        public Version Ver; public string Notes = "", FileUrl, FileName, Error; public long Size;
+        public Version Ver; public string Tag = "", Notes = "", FileUrl, FileName, Error; public long Size;
+        /// <summary>릴리스에 적힌 파일의 SHA-256 (소문자 16진, 모르면 null)</summary>
+        public string Sha;
         public string VerText => Ver?.ToString(3) ?? "";
     }
 
@@ -64,11 +66,11 @@ namespace NamuLabs
                 if (Http.DefaultRequestHeaders.UserAgent.Count == 0) Http.DefaultRequestHeaders.UserAgent.ParseAdd("NAMU.LABS-" + i.App + "/" + i.Version);
                 var j = await SiteReleases.Latest(Http, i.App)   // 사이트 releases.json 먼저 (GitHub 한도에 덜 걸림)
                         ?? JsonNode.Parse(await Http.GetStringAsync("https://api.github.com/repos/kgy9948/" + i.App + "/releases/latest", ct.Token));
-                r.Ver = Parse((string)j?["tag_name"]); r.Notes = (string)j?["body"] ?? "";
+                r.Tag = (string)j?["tag_name"] ?? ""; r.Ver = Parse(r.Tag); r.Notes = (string)j?["body"] ?? "";
                 var ok = i.Asset ?? (n => n.StartsWith(i.App + "-", StringComparison.OrdinalIgnoreCase) && n.EndsWith(i.Portable ? "-Portable.zip" : "-Setup.exe", StringComparison.OrdinalIgnoreCase));
                 if (j?["assets"] is JsonArray a)
                     foreach (var x in a)
-                        if ((string)x?["name"] is { } n && ok(n)) { r.FileName = n; r.FileUrl = (string)x["browser_download_url"]; r.Size = (long?)x["size"] ?? 0; break; }
+                        if ((string)x?["name"] is { } n && ok(n)) { r.FileName = n; r.FileUrl = (string)x["browser_download_url"]; r.Size = (long?)x["size"] ?? 0; r.Sha = Digest((string)x["digest"]); break; }
                 if (r.Ver == null) r.Error = i.English ? "Could not read the latest version" : "최신 버전 번호를 읽지 못했습니다";
             }
             catch (OperationCanceledException) { r.Error = i.English ? "The server did not answer in time" : "서버가 제때 답하지 않았습니다"; }
@@ -76,11 +78,42 @@ namespace NamuLabs
             return r;
         }
 
-        public static async Task<string> Download(UpdateInfo i, UpdateRelease r, IProgress<double> progress, CancellationToken ct)
+        // ── 받은 파일이 정말 이 앱이 낸 것인지: 이 저장소의 릴리스 주소 + 릴리스에 적힌 SHA-256 이 맞을 때만 실행 (값을 알 수 없어도 실행하지 않음) ──
+        public static string Digest(string s) { var m = Regex.Match(s ?? "", "^sha256:([0-9a-fA-F]{64})$"); return m.Success ? m.Groups[1].Value.ToLowerInvariant() : null; }
+        internal static bool Ours(string app, string url) => Regex.IsMatch(url ?? "", "^https://github\\.com/kgy9948/" + Regex.Escape(app) + @"/releases/download/[^/?#\\]+/[^/?#\\]+$", RegexOptions.IgnoreCase) && !url.Contains("..");
+        /// <summary>릴리스 목록에 확인값이 없을 때: GitHub 에 그 태그를 묻고, 안 되면 사이트 목록에서 같은 주소의 것을 찾음</summary>
+        internal static async Task<string> FindDigest(string app, string tag, string url, Func<string, Task<string>> get)
+        {
+            string In(JsonNode a) => (a as JsonArray)?.Where(x => string.Equals((string)x?["browser_download_url"], url, StringComparison.OrdinalIgnoreCase)).Select(x => Digest((string)x["digest"])).FirstOrDefault(d => d != null);
+            try { if (In(JsonNode.Parse(await get("https://api.github.com/repos/kgy9948/" + app + "/releases/tags/" + Uri.EscapeDataString(tag)))?["assets"]) is { } d) return d; } catch (Exception e) when (e is not OutOfMemoryException) { }
+            try { return (JsonNode.Parse(await get("https://kgy9948.github.io/releases.json"))?["repos"]?[app] as JsonArray)?.Select(r => In(r?["assets"])).FirstOrDefault(d => d != null); } catch (Exception e) when (e is not OutOfMemoryException) { return null; }
+        }
+        static string Unsure(UpdateInfo i) => i.English ? "This release can't be confirmed as the real one right now, so it was not installed. Please try again in a while." : "이 릴리스의 파일이 진짜인지 지금은 확인할 수 없어 설치하지 않았습니다. 잠시 뒤 다시 해 보세요.";
+        static FileStream _hold;
+        /// <summary>크기와 SHA-256 을 견줌. 맞으면 실행할 때까지 아무도 바꿔치기하지 못하게 붙잡아 둠. 다르면 까닭</summary>
+        internal static string Wrong(UpdateInfo i, UpdateRelease r, string path)
+        {
+            _hold?.Dispose(); _hold = null; if (r.Sha == null) return Unsure(i); if (!File.Exists(path)) return i.English ? "The file is missing" : "파일이 없습니다";
+            var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if ((r.Size <= 0 || s.Length == r.Size) && Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(s)).ToLowerInvariant() == r.Sha) { _hold = s; return null; }
+            s.Dispose(); return i.English ? "The downloaded file is not the one that was released, so it was deleted." : "받은 파일이 릴리스의 파일과 달라 지웠습니다.";
+        }
+        /// <summary>이만큼 아무것도 오지 않으면 받기를 멈춤 (초)</summary>
+        public static int StallSeconds = 30;
+
+        public static async Task<string> Download(UpdateInfo i, UpdateRelease r, IProgress<double> progress, CancellationToken cancel)
+        {
+            if (!Ours(i.App, r.FileUrl)) throw new IOException(Unsure(i));
+            r.Sha ??= await FindDigest(i.App, r.Tag, r.FileUrl, u => Http.GetStringAsync(u, cancel).WaitAsync(TimeSpan.FromSeconds(20), cancel)); if (r.Sha == null) throw new IOException(Unsure(i));
+            using var quiet = CancellationTokenSource.CreateLinkedTokenSource(cancel); void Alive() => quiet.CancelAfter(TimeSpan.FromSeconds(StallSeconds)); Alive();
+            try { return await Download0(i, r, progress, quiet.Token, Alive); }
+            catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { throw new IOException(i.English ? $"Nothing arrived for {StallSeconds} seconds, so the download was stopped. Check the connection and try again." : $"{StallSeconds}초 동안 아무것도 오지 않아 받기를 멈췄습니다. 연결을 확인하고 다시 해 보세요."); }
+        }
+        static async Task<string> Download0(UpdateInfo i, UpdateRelease r, IProgress<double> progress, CancellationToken ct, Action alive)
         {
             string dir = Path.Combine(Path.GetTempPath(), "NAMU.LABS", "update"); Directory.CreateDirectory(dir);
             string path = Path.Combine(dir, r.VerText + "-" + Path.GetFileName(r.FileName)), part = path + ".part";
-            if (r.Size > 0 && File.Exists(path) && new FileInfo(path).Length == r.Size) { progress?.Report(1); return path; }
+            if (File.Exists(path) && Wrong(i, r, path) == null) { progress?.Report(1); return path; }
             using (var resp = await Http.GetAsync(r.FileUrl, HttpCompletionOption.ResponseHeadersRead, ct))
             {
                 resp.EnsureSuccessStatusCode();
@@ -91,13 +124,14 @@ namespace NamuLabs
                     var buf = new byte[1 << 16]; int n;
                     while ((n = await src.ReadAsync(buf, ct)) > 0)
                     {
-                        await dst.WriteAsync(buf.AsMemory(0, n), ct); done += n;
+                        alive(); await dst.WriteAsync(buf.AsMemory(0, n), ct); done += n;
                         if (total > 0 && (int)(done * 100 / total) is var p && p != last) { last = p; progress?.Report(done / (double)total); }
                     }
                 }
                 if (total > 0 && done != total) throw new IOException(i.English ? "The download is incomplete" : "받은 크기가 맞지 않습니다 (" + done + " / " + total + ")");
             }
             File.Move(part, path, true);
+            if (Wrong(i, r, path) is { } bad) { try { File.Delete(path); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } throw new IOException(bad); }
             return path;
         }
 
@@ -126,6 +160,7 @@ namespace NamuLabs
         {
             if (i.Apply != null) { i.Apply(file); return; }
             string exe = Path.GetFullPath(Environment.ProcessPath ?? Application.ExecutablePath);
+            if (_hold == null || !_hold.Name.Equals(Path.GetFullPath(file), StringComparison.OrdinalIgnoreCase)) throw new IOException(Unsure(i));   // 확인하고 붙잡아 둔 그 파일만
             if (file.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) { SwapPortable(file, exe, i.Relaunch); return; }
             bool all = ForAll(exe);
             var psi = new ProcessStartInfo(file, SetupArgs(exe, i.Relaunch)) { UseShellExecute = true, WorkingDirectory = Path.GetTempPath() };

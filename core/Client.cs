@@ -7,12 +7,22 @@ namespace ShareNow;
 /// <summary>다른 ShareNow 로 보내기</summary>
 public static partial class Client
 {
-    static readonly HttpClient Http = new(new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(6), UseProxy = false }) { Timeout = Timeout.InfiniteTimeSpan };
+    // 답은 64 MB 까지만 읽음 (아무 기기나 끝없는 답으로 메모리를 채우지 못하게)
+    static readonly HttpClient Http = new(new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(6), UseProxy = false }) { Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = 64 << 20 };
+    /// <summary>잠긴 길로 가는 요청 (Tunnel). 연결마다 새로 잠그고 다시 쓰지 않음</summary>
+    static readonly HttpClient Tight = new(new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(10), UseProxy = false, PooledConnectionLifetime = TimeSpan.Zero, ConnectCallback = async (c, ct) => c.InitialRequestMessage.Options.TryGetValue(LockTo, out var to) ? await Tunnel.Connect(c.DnsEndPoint, to.me, to.peer, ct) : throw new InvalidOperationException("lock") }) { Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = 64 << 20 };
+    static readonly HttpRequestOptionsKey<(string me, TrustedPeer peer)> LockTo = new("passover-lock");
+    static async Task<HttpResponseMessage> Go(HttpRequestMessage r, HttpCompletionOption o, CancellationToken ct)
+    {
+        try { return await (r.Options.TryGetValue(LockTo, out _) ? Tight : Http).SendAsync(r, o, ct); }
+        catch (HttpRequestException e) when (e.InnerException is Tunnel.Refused) { throw new Stale(Net.T("짝지은 기기인지 다시 확인해야 합니다", "Pairing has to be checked again")); }
+    }
 
-    public static async Task<JsonObject> Info(string baseUrl, TimeSpan timeout)
+    /// <summary>s: 짝지은 기기에만 보이기를 켠 상대도 답하게, 누가 묻는지 알림</summary>
+    public static async Task<JsonObject> Info(string baseUrl, TimeSpan timeout, Settings who = null)
     {
         using var cts = new CancellationTokenSource(timeout);
-        var s = await Http.GetStringAsync(baseUrl + "/api/info", cts.Token);
+        var s = await Http.GetStringAsync(baseUrl + "/api/info" + (who == null ? "" : "?who=" + Uri.EscapeDataString(who.Id)), cts.Token);
         return JsonNode.Parse(s) as JsonObject ?? throw new InvalidDataException();
     }
 
@@ -23,7 +33,7 @@ public static partial class Client
         var r = new HttpRequestMessage(m, url) { Content = body };
         // 짝지은 기기라는 표시는 그 주소를 열쇠로 확인한 뒤(Meet)에만 붙음
         var t = s.Trusted.FirstOrDefault(x => x.Id == peerId);
-        if (t != null && Met.TryGetValue(MetKey(url, t), out var g) && DateTime.UtcNow < g.until) r.Headers.Add(g.header, g.value);
+        if (t != null && Met.TryGetValue(MetKey(url, t), out var g) && DateTime.UtcNow < g.until) { if (g.header == null) r.Options.Set(LockTo, (s.Id, t)); else r.Headers.Add(g.header, g.value); }
         return r;
     }
 
@@ -31,13 +41,13 @@ public static partial class Client
     /// <summary>본문을 흘려 읽는 요청 (파일 받기)</summary>
     internal static async Task<HttpResponseMessage> Open(HttpRequestMessage r, CancellationToken ct)
     {
-        var res = await Http.SendAsync(r, HttpCompletionOption.ResponseHeadersRead, ct); if (res.IsSuccessStatusCode) return res;
+        var res = await Go(r, HttpCompletionOption.ResponseHeadersRead, ct); if (res.IsSuccessStatusCode) return res;
         string t = await res.Content.ReadAsStringAsync(ct); int code = (int)res.StatusCode; res.Dispose(); string e = null; try { e = (string)JsonNode.Parse(t)?["error"]; } catch { }
         throw new InvalidOperationException(e ?? $"HTTP {code}");
     }
     internal static async Task<JsonObject> Call(HttpRequestMessage r, CancellationToken ct)
     {
-        using var res = await Http.SendAsync(r, ct);
+        using var res = await Go(r, HttpCompletionOption.ResponseContentRead, ct);
         string txt = await res.Content.ReadAsStringAsync(ct);
         JsonObject o = null; try { o = JsonNode.Parse(txt) as JsonObject; } catch { }
         if (res.StatusCode == System.Net.HttpStatusCode.Unauthorized && (bool?)o?["stale"] == true) throw new Stale((string)o["error"]);
@@ -60,7 +70,7 @@ public static partial class Client
         string NameOf(int i) => names != null && i < names.Count && !string.IsNullOrEmpty(names[i]) ? names[i].Replace('\\', '/') : infos[i].Name;
         var ask = new JsonObject { ["from"] = From(s), ["files"] = new JsonArray(infos.Select((f, i) => (JsonNode)new JsonObject { ["name"] = NameOf(i), ["size"] = f.Length, ["m"] = Ledger.Ms(f.LastWriteTimeUtc), ["x"] = !OperatingSystem.IsWindows() && (f.UnixFileMode & UnixFileMode.UserExecute) != 0 ? true : null }).Select(Lean).ToArray()) };
         if (resume) ask["resume"] = true;   // 끊긴 뒤 이어 보내기: 받는 쪽(짝지은 기기)이 같은 폴더에 이어 담음
-        if (info != null) { ask["xid"] = info.Xid; if (info.Title != null) ask["title"] = info.Title; if (info.Note != null) ask["note"] = info.Note; if (info.Dirs.Count > 0) ask["dirs"] = new JsonArray(info.Dirs.Select(x => (JsonNode)x).ToArray()); }
+        if (info != null) { ask["xid"] = info.Xid; if (info.Title != null) ask["title"] = info.Title; if (info.Note != null) ask["note"] = info.Note; if (info.Dirs.Count > 0) ask["dirs"] = new JsonArray(info.Dirs.Select(x => (JsonNode)x).ToArray()); if (info.Into) ask["into"] = true; if (info.For != null) ask["for"] = new JsonObject { ["id"] = info.For.Id, ["name"] = info.For.Name }; if (info.Via != null) ask["via"] = new JsonObject { ["name"] = info.Via }; }
         // 1.11.2 까지의 받는 쪽은 5000개 · 목록 1 MB 까지만: 잘라 보내지 않고 알려 줌
         if ((infos.Count > FolderList.OldMax || ask.ToJsonString(Plain).Length > 300_000 && Encoding.UTF8.GetByteCount(ask.ToJsonString(Plain)) >= 1 << 20) && !CanDo(await Info(baseUrl, TimeSpan.FromSeconds(8)), "many"))
             throw new InvalidOperationException(Net.T($"상대 기기의 PassOver 가 옛 버전이라 파일 {infos.Count}개를 한 번에 받지 못합니다. 상대도 업데이트하거나, 나누어 또는 압축해서 보내세요.", $"The other device has an older PassOver that can't take {infos.Count} files at once. Update it, or send them in parts or as an archive."));
@@ -124,12 +134,27 @@ public static partial class Client
         try { return await f(t.Token); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TimeoutException(Net.T("상대 기기가 답하지 않습니다", "The other device does not answer")); }
     }
 
-    /// <summary>받는 쪽이 보여 주는 PIN 으로 짝짓기 → 서로 믿는 기기</summary>
+    /// <summary>받는 쪽이 보여 주는 PIN 으로 짝짓기 → 서로 믿는 기기. 양쪽이 1.12.0 이상이면 PIN 도 열쇠도 망에 내보내지 않음 (Pake)</summary>
     public static async Task<TrustedPeer> Pair(Settings s, string baseUrl, string pin, CancellationToken ct = default)
     {
-        var me = From(s); if (s.Port != Settings.DefaultPort) me["port"] = s.Port;   // 받는 포트를 바꿔 쓰는 기기: 상대가 나중에 이쪽을 찾을 수 있게
-        var o = await Call(new HttpRequestMessage(HttpMethod.Post, baseUrl + "/api/pair") { Content = new StringContent(new JsonObject { ["from"] = me, ["pin"] = pin.Trim() }.ToJsonString(), Encoding.UTF8, "application/json") }, ct);
-        var tp = new TrustedPeer((string)o["id"], (string)o["name"], (string)o["key"], new Uri(baseUrl).Authority);
+        pin = pin.Trim().Replace(" ", ""); var me = From(s); if (s.Port != Settings.DefaultPort) me["port"] = s.Port;   // 받는 포트를 바꿔 쓰는 기기: 상대가 나중에 이쪽을 찾을 수 있게
+        HttpRequestMessage Ask(string path, JsonObject b) => new(HttpMethod.Post, baseUrl + path) { Content = Json(b) };
+        var info = await Info(baseUrl, TimeSpan.FromSeconds(8), s); string there = (string)info["id"]; TrustedPeer tp;
+        if (there == s.Id) throw new InvalidOperationException(Net.T("이 기기 자신의 주소입니다", "That is this device's own address"));
+        if (CanDo(info, "pake") && Node.GoodId(there))
+        {
+            string sid = Node.NewToken(12); using var k = Tunnel.NewKey(); string yc = Tunnel.B64(await Task.Run(() => Pake.Share(k, Pake.Base(pin, sid, s.Id, there)), ct));
+            var o = await InTime(20, ct, c => Call(Ask("/api/pair2", new JsonObject { ["from"] = me.DeepClone(), ["sid"] = sid, ["y"] = yc }), c)); string ys = (string)o["y"];
+            var r = Pake.Finish(k, Tunnel.UnB64(ys, 32), sid, s.Id, there, yc, ys) ?? throw new InvalidOperationException("pair2");
+            o = await InTime(20, ct, c => Call(Ask("/api/pair2", new JsonObject { ["sid"] = sid, ["c"] = r.FromClient }), c));
+            if (!Proof.Same((string)o["m"], r.FromServer)) throw new InvalidOperationException(Net.T("상대 기기를 확인하지 못해 짝짓지 않았습니다", "Not paired: the other device could not be confirmed"));
+            tp = new TrustedPeer(there, Net.OneLine((string)o["name"], 60) ?? there, r.Key, new Uri(baseUrl).Authority) { Proves = true, Locks = true, Fresh = true };
+        }
+        else
+        {
+            var o = await InTime(20, ct, c => Call(Ask("/api/pair", new JsonObject { ["from"] = me, ["pin"] = pin }), c));
+            tp = new TrustedPeer((string)o["id"], Net.OneLine((string)o["name"], 60) ?? (string)o["id"], (string)o["key"], new Uri(baseUrl).Authority);
+        }
         s.Trust(l => l.Where(x => x.Id != tp.Id).Append(tp));
         return tp;
     }
@@ -192,13 +217,21 @@ public static partial class Client
         public ProgressContent(Stream s, long len, Action<long> p, long limit = 0, CancellationToken ct = default) { _s = s; _len = len; _p = p; _limit = limit; _ct = ct; }
         protected override async Task SerializeToStreamAsync(Stream target, System.Net.TransportContext c)
         {
-            var buf = new byte[1 << 16]; long sent = 0; int n; var sw = System.Diagnostics.Stopwatch.StartNew(); long last = -1000;
-            while ((n = await _s.ReadAsync(buf, _ct)) > 0)
+            // 읽기 · 확인값 셈과 암호화 · 내보내기를 나란히: 칸 둘을 번갈아 씀
+            byte[] buf = new byte[Math.Clamp(_len, 1 << 16, 1 << 17)], next = new byte[buf.Length]; long sent = 0; int n; var sw = System.Diagnostics.Stopwatch.StartNew(); long last = -1000;
+            async Task<int> Fill(byte[] b) { int got = 0; for (int k; got < b.Length && (k = await _s.ReadAsync(b.AsMemory(got), _ct)) > 0;) got += k; return got; }
+            var coming = Fill(buf);
+            try
             {
-                await target.WriteAsync(buf.AsMemory(0, n), _ct); sent += n;
+            while ((n = await coming) > 0)
+            {
+                var to = next; coming = n < buf.Length ? Task.FromResult(0) : Task.Run(() => Fill(to));
+                await target.WriteAsync(buf.AsMemory(0, n), _ct); sent += n; (buf, next) = (next, buf);
                 if (_limit > 0) { long ahead = sent * 1000 / _limit - sw.ElapsedMilliseconds; if (ahead > 5) await Task.Delay((int)Math.Min(ahead, 2000), _ct); }
                 if (sw.ElapsedMilliseconds - last > 200) { last = sw.ElapsedMilliseconds; _p(sent); }
             }
+            }
+            catch { try { await coming; } catch (Exception e) when (e is SourceError) { throw; } catch { } throw; }   // 읽던 것이 끝난 뒤에 파일을 닫게 · 원본의 문제면 그 까닭으로
             _p(sent); if (Info != null) Info.Written = true;
         }
         public SendInfo Info;

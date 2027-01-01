@@ -56,6 +56,15 @@ internal fun LookCard() {
     }
 }
 
+/** 받을 기기가 꺼져 있을 때: 맡길 기기를 고르거나, 이 폰이 기다렸다 보냄 (null) */
+@Composable
+internal fun KeepDialog(to: Trusted, l: List<Target>, close: () -> Unit, pick: (Target?) -> Unit) = AlertDialog(onDismissRequest = close, title = { Text(L("${to.name} 이(가) 지금 보이지 않습니다", "${to.name} isn't visible right now")) },
+    text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(L("맡기면 지금 보내 두고 그 기기가 켜질 때 전해 주므로, 이 폰은 꺼도 됩니다. 맡은 기기에는 파일이 그대로 놓입니다.", "If you leave it with another device, it is sent there now and handed over later, so this phone can be switched off. The files lie on that device as they are."))
+        l.forEach { k -> Btn(L("${k.name} 에 맡기기", "Leave it with ${k.name}"), Icons.Outlined.MoveToInbox, primary = true, modifier = Modifier.fillMaxWidth()) { pick(k) } }
+        Btn(L("이 폰이 기다렸다 보내기", "Wait here and send"), Icons.Outlined.Schedule, modifier = Modifier.fillMaxWidth()) { pick(null) } } },
+    confirmButton = {}, dismissButton = { TextButton(close) { Text(L("그만두기", "Cancel")) } })
+
 /** 켜지면 보낼 것 */
 @Composable
 internal fun WaitCard() {

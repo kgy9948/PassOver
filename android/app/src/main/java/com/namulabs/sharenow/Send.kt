@@ -29,14 +29,16 @@ fun shortText(t: String) = (if (t.length > 40) t.take(40) + "…" else t).replac
 // ───────────── 주고받은 기록 (files/history.json, 최근 200개) ─────────────
 class Hist(val at: Long = System.currentTimeMillis(), val out: Boolean, val peer: String, val peerId: String? = null, val base: String? = null, val title: String,
            val ok: Boolean, val state: String, val bytes: Long = 0, val uris: List<String> = emptyList(), val names: List<String> = emptyList(), val text: String? = null,
-           /** 1.11.0~: 묶음 이름 · 메모 · 번호 · 표, 거둘 수 있음 · 이어 보낼 수 있음 */ val bundle: String? = null, val note: String? = null, val xid: String? = null, val token: String? = null, val canTake: Boolean = false, val canGoOn: Boolean = false) {
-    fun with(state: String = this.state, uris: List<String> = this.uris, canTake: Boolean = this.canTake, canGoOn: Boolean = this.canGoOn) = Hist(at, out, peer, peerId, base, title, ok, state, bytes, uris, names, text, bundle, note, xid, token, canTake, canGoOn)
+           /** 1.11.0~: 묶음 이름 · 메모 · 번호 · 표, 거둘 수 있음 · 이어 보낼 수 있음 */ val bundle: String? = null, val note: String? = null, val xid: String? = null, val token: String? = null, val canTake: Boolean = false, val canGoOn: Boolean = false, /** 맡긴 것: 들고 있는 기기 번호 (1.12.0~) */ val keeper: String? = null) {
+    /** 찾는 말이 모두 제목 · 기기 · 메모 · 파일 이름 · 글 어디에든 들어 있는지 */
+    fun has(q: String) = q.split(' ').filter { it.isNotBlank() }.all { w -> (listOf(title, peer, note, text, state) + names).any { it?.contains(w, true) == true } }
+    fun with(state: String = this.state, uris: List<String> = this.uris, canTake: Boolean = this.canTake, canGoOn: Boolean = this.canGoOn, ok: Boolean = this.ok, keeper: String? = this.keeper) = Hist(at, out, peer, peerId, base, title, ok, state, bytes, uris, names, text, bundle, note, xid, token, canTake, canGoOn, keeper)
     fun json() = JSONObject().put("at", at).put("out", out).put("peer", peer).put("peerId", peerId ?: "").put("base", base ?: "").put("title", title).put("ok", ok).put("state", state)
-        .put("bytes", bytes).put("uris", JSONArray(uris)).put("names", JSONArray(names)).apply { if (text != null) put("text", text); bundle?.let { put("bundle", it) }; note?.let { put("note", it) }; xid?.let { put("xid", it) }; token?.let { put("t", it) }; if (canTake) put("canTake", true); if (canGoOn) put("canGoOn", true) }
+        .put("bytes", bytes).put("uris", JSONArray(uris)).put("names", JSONArray(names)).apply { if (text != null) put("text", text); bundle?.let { put("bundle", it) }; note?.let { put("note", it) }; xid?.let { put("xid", it) }; token?.let { put("t", it) }; if (canTake) put("canTake", true); if (canGoOn) put("canGoOn", true); keeper?.let { put("keeper", it) } }
     companion object {
         fun of(o: JSONObject) = Hist(o.optLong("at"), o.optBoolean("out"), o.optString("peer"), o.optString("peerId").ifEmpty { null }, o.optString("base").ifEmpty { null }, o.optString("title"),
             o.optBoolean("ok"), o.optString("state"), o.optLong("bytes"), o.optJSONArray("uris").strings(), o.optJSONArray("names").strings(), if (o.has("text")) o.optString("text") else null,
-            o.strOrNull("bundle"), o.strOrNull("note"), o.strOrNull("xid"), o.strOrNull("t"), o.optBoolean("canTake"), o.optBoolean("canGoOn"))
+            o.strOrNull("bundle"), o.strOrNull("note"), o.strOrNull("xid"), o.strOrNull("t"), o.optBoolean("canTake"), o.optBoolean("canGoOn"), o.strOrNull("keeper"))
         private fun JSONArray?.strings() = if (this == null) emptyList() else (0 until length()).map { getString(it) }
     }
 }
@@ -135,15 +137,19 @@ object Known {
 enum class SState { Asking, Sending, Done, Failed, Cancelled }
 class Target(val id: String?, val name: String, val base: String)
 
-class SendJob(val target: Target, val items: List<SharedItem>, val text: String?, val info: SendInfo = SendInfo(), val again: Boolean = false) {
+class SendJob(val target: Target, items: List<SharedItem>, val text: String?, val info: SendInfo = SendInfo(), val again: Boolean = false) {
     /** 연결이 끊겨 실패함 */
     @Volatile var netLost = false; var sent0 = 0L
     val key = next++
+    /** 보낼 것 (이미 있는 것을 빼면 줄어듦) */
+    var items = items; private set
+    var total by mutableLongStateOf(items.sumOf { it.size }); private set
+    var left = 0; private set
+    fun keep(l: List<SharedItem>) { left = items.size - l.size; items = l; total = l.sumOf { it.size }; if (left > 0) info.into = true }
     val sender = Sender()
     var state by mutableStateOf(SState.Asking)
     var msg by mutableStateOf(L("받는 쪽이 수락하기를 기다리는 중", "Waiting for them to accept"))
     var sent by mutableLongStateOf(0L)
-    val total = items.sumOf { it.size }
     var t0 = 0L
     val title = info.title ?: when { items.size == 1 -> items[0].name; items.isNotEmpty() -> L("${items.size}개 파일", "${items.size} files"); else -> "✉ " + shortText(text ?: "") }
     val active get() = state == SState.Asking || state == SState.Sending
@@ -158,9 +164,9 @@ object Sends {
     val active get() = jobs.any { it.active }
 
     /** targets 마다 따로 보냄. 받는 쪽 수락 · 전송은 SendService 가 앱 밖에서도 붙잡고 있음 */
-    fun start(c: Context, targets: List<Target>, items: List<SharedItem>, text: String?, title: String? = null, note: String? = null, dirs: List<String> = emptyList(), missing: List<String> = emptyList()) {
+    fun start(c: Context, targets: List<Target>, items: List<SharedItem>, text: String?, title: String? = null, note: String? = null, dirs: List<String> = emptyList(), missing: List<String> = emptyList(), keepFor: Trusted? = null) {
         val ac = c.applicationContext
-        val list = targets.map { SendJob(it, items, text?.takeIf { t -> t.isNotBlank() }, SendInfo(title = title, note = note, dirs = dirs, missing = missing)) }
+        val list = targets.map { SendJob(it, items, text?.takeIf { t -> t.isNotBlank() }, SendInfo(title = title, note = note, dirs = dirs, missing = missing).also { i -> i.keepFor = keepFor }) }
         jobs.removeAll { !it.active && jobs.size > 6 }
         list.forEach { jobs.add(0, it) }
         SendService.start(c, items.map { it.uri })
@@ -176,19 +182,21 @@ object Sends {
     private suspend fun run(c: Context, j: SendJob, textDone: (() -> Unit)? = null) {
         try {
             j.text?.let { Client.sendText(j.target.base, j.target.id, it, s = j.sender); textDone?.invoke() }
+            if (Store.skipSame.value && !j.again && j.info.keepFor == null && j.items.isNotEmpty() && Store.trusted.any { it.id == j.target.id }) { j.msg = L("상대에게 이미 있는 것을 살펴보는 중", "Looking for what is already there")
+                try { Client.missing(c, j.target.base, j.target.id, j.items, j.sender) } catch (e: java.io.IOException) { if (j.sender.cancelled) throw e; null }?.let { j.keep(it) } }
             if (j.items.isNotEmpty()) Client.sendFiles(c, j.target.base, j.target.id, j.items, j.sender, { s -> j.msg = s }, j.info, j.again) { d, _ ->
                 if (j.t0 == 0L) { j.t0 = System.currentTimeMillis(); j.sent0 = d }
                 j.state = SState.Sending; j.sent = d; j.msg = L("보내는 중", "Sending")
             }
-            j.sent = j.total; j.state = SState.Done; j.msg = if (j.info.missing.isEmpty()) L("보냈습니다", "Sent") else L("보냈습니다 · 열 수 없는 폴더 ${j.info.missing.size}개는 빠짐", "Sent · ${j.info.missing.size} folder(s) that can't be opened are missing")
+            j.sent = j.total; j.state = SState.Done; j.msg = if (j.info.keepFor != null) L("${j.info.keepFor!!.name} 에 줄 것을 맡김 · 켜지면 전해 줌", "Left for ${j.info.keepFor!!.name} · handed over when it comes on") else if (j.left > 0) (if (j.items.isEmpty()) L("${j.left}개가 이미 똑같이 있어 보낼 것이 없음", "Nothing to send, all ${j.left} are already there") else L("보냈습니다 · 이미 있는 ${j.left}개는 뺌", "Sent · ${j.left} already there, left out")) else if (j.info.missing.isEmpty()) L("보냈습니다", "Sent") else L("보냈습니다 · 열 수 없는 폴더 ${j.info.missing.size}개는 빠짐", "Sent · ${j.info.missing.size} folder(s) that can't be opened are missing")
         } catch (e: Exception) {
             if (j.sender.cancelled) { j.state = SState.Cancelled; j.msg = L("취소했습니다", "Cancelled") }
             else { j.netLost = e is java.io.IOException && e !is Client.PeerError && e !is java.io.FileNotFoundException; j.state = SState.Failed; j.msg = L("보내지 못했습니다: ", "Could not send: ") + (e.message ?: e.javaClass.simpleName) }
         }
         History.add(c, Hist(out = true, peer = j.target.name, peerId = j.target.id, base = j.target.base, title = j.title, ok = j.state == SState.Done, state = j.msg, bytes = j.total,
             uris = j.items.map { it.uri.toString() }, names = j.items.map { it.name }, text = j.text?.takeIf { it.length <= 200_000 },
-            bundle = j.info.title, note = j.info.note, xid = j.info.xid, token = j.info.token, canTake = j.info.token != null && "recall" in j.info.can,
-            canGoOn = j.netLost && !j.again && "part" in j.info.can && Store.trusted.any { it.id == j.target.id } && j.items.all { Waits.lasting(c, it.uri) }))
+            bundle = j.info.title, note = j.info.note, xid = j.info.xid, token = j.info.token, keeper = if (j.state == SState.Done && j.info.keepFor != null) j.target.id else null, canTake = j.info.keepFor == null && j.info.token != null && "recall" in j.info.can,
+            canGoOn = j.netLost && j.info.keepFor == null && !j.again && "part" in j.info.can && Store.trusted.any { it.id == j.target.id } && j.items.all { Waits.lasting(c, it.uri) }))
         withContext(Dispatchers.Main) { SendService.tick(c) }
     }
 

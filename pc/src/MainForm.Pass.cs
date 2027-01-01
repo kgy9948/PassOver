@@ -68,9 +68,10 @@ public sealed partial class MainForm
             _targets.Controls.Add(tile);
         }
     }
-    void Later(TrustedPeer t, List<string> files)
+    async void Later(TrustedPeer t, List<string> files)
     {
         string text = _sendText.Text.Trim(); if (files.Count == 0 && text.Length == 0) return;
+        if (files.Count > 0 && text.Length == 0 && await LeaveWith(t, files)) return;
         var names = files.Select(f => _app.StagedName.TryGetValue(f, out var n) ? n : null).ToList(); var info = TakeInfo(files, names);
         _app.Wait.Add(t.Id, t.Name, files, names, info.Title, info.Note, text.Length > 0 ? text : null, info.Dirs);
         _app.ClearStaged(); _sendText.Text = ""; _app.WaitTick(true); RefreshAll(); if (_waitCard.Visible) _pages[0].page.ScrollControlIntoView(_waitCard);

@@ -31,7 +31,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** PC · CLI(core/Settings.cs) 와 같은 값 · 같은 프로토콜 (DESIGN.md) */
-const val VERSION = "1.11.4"
+const val VERSION = "1.12.0"
 const val DEFAULT_PORT = 47290
 /** 한 번에 주고받을 수 있는 파일 수 · 1.11.2 까지의 받는 쪽이 받는 수 */
 const val MAX_FILES = 50_000
@@ -40,8 +40,8 @@ const val UDP_PORT = 47291
 const val MCAST = "239.255.72.91"
 const val WEB_URL = "https://kgy9948.github.io/PassOver/app/"
 
-/** proves: 열쇠로 자기를 증명한 적이 있음 (1.11.0~). 다음부터는 증명 없이는 보내지 않음 */
-data class Trusted(val id: String, val name: String, val key: String, val addr: String?, val proves: Boolean = false)
+/** proves: 열쇠로 자기를 증명한 적이 있음 (1.11.0~). 다음부터는 증명 없이는 보내지 않음 · locks: 잠긴 길로 주고받은 적 있음 (1.12.0~), 다음부터는 잠그지 않고는 보내지 않음 · fresh: 짝 열쇠가 망을 지나간 적 없음 */
+data class Trusted(val id: String, val name: String, val key: String, val addr: String?, val proves: Boolean = false, val locks: Boolean = false, val fresh: Boolean = false)
 
 object Store {
     private lateinit var p: android.content.SharedPreferences
@@ -52,6 +52,8 @@ object Store {
     var saveTree by androidx.compose.runtime.mutableStateOf<String?>(null)
     /** 보낸 기기가 아직 열지 않은 파일을 하루 안에 거둘 수 있게 · 받을 자리 규칙 */
     val allowRecall = mutableStateOf(true)
+    /** 짝지은 기기에만 보이기 · 보낼 때 상대에게 이미 똑같이 있는 파일은 빼기 (1.12.0~) */
+    val hidden = mutableStateOf(false); val skipSame = mutableStateOf(false)
     val rules = mutableStateListOf<SaveRule>()
     val trusted = mutableStateListOf<Trusted>()
     val manual = mutableStateListOf<String>()
@@ -69,15 +71,15 @@ object Store {
         name = p.getString("name", null) ?: (Build.MODEL ?: "Android")
         autoAccept = p.getBoolean("autoAccept", false); theme = p.getString("theme", "auto")!!; gistToken = p.getString("gist", "")!!
         setupDone = p.getBoolean("setupDone", false); saveTree = p.getString("saveTree", null)
-        allowRecall.value = p.getBoolean("allowRecall", true)
+        allowRecall.value = p.getBoolean("allowRecall", true); hidden.value = p.getBoolean("hidden", false); skipSame.value = p.getBoolean("skipSame", false)
         try { JSONArray(p.getString("rules", "[]")).let { a -> for (i in 0 until a.length()) rules += SaveRule.of(a.getJSONObject(i)) } } catch (_: Exception) {}
-        JSONArray(p.getString("trusted", "[]")).let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { trusted += Trusted(it.getString("id"), it.getString("name"), it.getString("key"), it.optString("addr").ifEmpty { null }, it.optBoolean("proves")) } }
+        JSONArray(p.getString("trusted", "[]")).let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { trusted += Trusted(it.getString("id"), it.getString("name"), it.getString("key"), it.optString("addr").ifEmpty { null }, it.optBoolean("proves"), it.optBoolean("locks"), it.optBoolean("fresh")) } }
         if (p.contains("pairsLooked")) pairsLooked.value = p.getBoolean("pairsLooked", true) else if (trusted.isEmpty()) looked() else pairsLooked.value = false
         JSONArray(p.getString("manual", "[]")).let { a -> for (i in 0 until a.length()) manual += a.getString(i) }
     }
     fun save() {
-        p.edit().putString("name", name).putBoolean("autoAccept", autoAccept).putString("theme", theme).putString("gist", gistToken).putBoolean("setupDone", setupDone).putString("saveTree", saveTree).putBoolean("allowRecall", allowRecall.value).putString("rules", JSONArray(rules.map { it.json() }).toString())
-            .putString("trusted", JSONArray(trusted.map { JSONObject().put("id", it.id).put("name", it.name).put("key", it.key).put("addr", it.addr ?: "").put("proves", it.proves) }).toString())
+        p.edit().putString("name", name).putBoolean("autoAccept", autoAccept).putString("theme", theme).putString("gist", gistToken).putBoolean("setupDone", setupDone).putString("saveTree", saveTree).putBoolean("allowRecall", allowRecall.value).putBoolean("hidden", hidden.value).putBoolean("skipSame", skipSame.value).putString("rules", JSONArray(rules.map { it.json() }).toString())
+            .putString("trusted", JSONArray(trusted.map { JSONObject().put("id", it.id).put("name", it.name).put("key", it.key).put("addr", it.addr ?: "").put("proves", it.proves).put("locks", it.locks).put("fresh", it.fresh) }).toString())
             .putString("manual", JSONArray(manual.toList()).toString()).apply()
     }
     /** 실험실 (Labs): SharedPreferences "lab.이름", 모두 기본 꺼짐 */
@@ -124,7 +126,7 @@ fun viaOf(host: String): String {
 
 // ───────────── 작은 HTTP/1.1 서버 (PC MiniHttp 와 같은 동작: Connection: close · CORS) ─────────────
 class Req(val method: String, val path: String, val q: Map<String, String>, val h: Map<String, String>, val body: InputStream, val length: Long, val remote: String,
-          /** 연결을 끊음 · 상대가 끊었는지 (받을지 묻는 동안 보낸 쪽이 취소함) */ val abort: () -> Unit = {}, val gone: () -> Boolean = { false }) {
+          /** 연결을 끊음 · 상대가 끊었는지 (받을지 묻는 동안 보낸 쪽이 취소함) */ val abort: () -> Unit = {}, val gone: () -> Boolean = { false }, /** 잠긴 길로 온 짝지은 기기 */ val peer: Trusted? = null) {
     fun text(max: Int = 8 shl 20): String { if (length > max) throw IOException(L("너무 깁니다 (한 번에 ${niceSize(max.toLong())} 까지)", "Too long (up to ${niceSize(max.toLong())} at once)")); return String(body.readNBytesCompat(length.toInt()), Charsets.UTF_8) }
     fun json(max: Int = 8 shl 20): JSONObject { val t = text(max); return try { JSONObject(t) } catch (e: Exception) { JSONObject() } }
 }
@@ -163,25 +165,39 @@ fun homeName(host: String?): Boolean {
 class MiniHttp(private val handler: suspend (Req, Res) -> Unit) {
     private var ss: ServerSocket? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    /** 한꺼번에 열어 둘 수 있는 연결 (주소 하나 · 모두): 같은 Wi-Fi 의 누가 연결만 잔뜩 열지 못하게 */
+    private val open = HashMap<String, Int>(); private var all = 0
+    private fun enter(a: String) = synchronized(open) { val n = open[a] ?: 0; if (n >= 32 || all >= 120) false else { open[a] = n + 1; all++; true } }
+    private fun leave(a: String) = synchronized(open) { all--; val n = (open[a] ?: 1) - 1; if (n <= 0) open.remove(a) else open[a] = n }
     var port = 0; private set
     fun start(want: Int): Int {
         for (p in want until want + 20) {
             try { ss = ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(p)) }; port = p; break } catch (_: IOException) {}
         }
         val s = ss ?: throw IOException("no port")
-        scope.launch { while (isActive) { val c = try { s.accept() } catch (e: Exception) { break }; launch { serve(c) } } }
+        scope.launch { while (isActive) { val c = try { s.accept() } catch (e: Exception) { if (s.isClosed) break; delay(50); continue }; val a = c.inetAddress?.hostAddress ?: ""
+            if (!enter(a)) { try { c.setSoLinger(true, 0); c.close() } catch (_: Exception) {}; continue }; launch { try { serve(c) } finally { leave(a) } } } }
         return port
     }
     fun stop() { try { ss?.close() } catch (_: Exception) {}; scope.cancel() }
     private suspend fun serve(c: Socket) = c.use {
         try {
             c.soTimeout = 20_000   // 연결만 해 놓고 말이 없는 상대
-            val ins = BufferedInputStream(c.getInputStream(), 64 * 1024); val out = BufferedOutputStream(c.getOutputStream(), 64 * 1024)
+            var ins: InputStream = BufferedInputStream(c.getInputStream(), 64 * 1024); var out: OutputStream = BufferedOutputStream(c.getOutputStream(), 64 * 1024); var peer: Trusted? = null; val began = System.currentTimeMillis()
             fun line(): String? { val sb = StringBuilder(); while (true) { val b = ins.read(); if (b < 0) return if (sb.isEmpty()) null else sb.toString(); if (b == '\n'.code) return sb.toString().trimEnd('\r'); sb.append(b.toChar()); if (sb.length > 16384) return null } }
+            var parts: List<String>; var h: HashMap<String, String>
+            while (true) {
             val first = line() ?: return@use
-            val parts = first.split(' '); if (parts.size < 2) return@use
-            val h = HashMap<String, String>()
-            while (true) { val l = line() ?: break; if (l.isEmpty()) break; val i = l.indexOf(':'); if (i > 0) h[l.substring(0, i).trim().lowercase()] = String(l.substring(i + 1).trim().toByteArray(Charsets.ISO_8859_1), Charsets.UTF_8) }
+            parts = first.split(' '); if (parts.size < 2) return@use
+            h = HashMap()
+            while (true) { val l = line() ?: break; if (l.isEmpty()) break; if (h.size > 100 || System.currentTimeMillis() - began > 30_000) return@use; val i = l.indexOf(':'); if (i > 0) h[l.substring(0, i).trim().lowercase()] = String(l.substring(i + 1).trim().toByteArray(Charsets.ISO_8859_1), Charsets.UTF_8) }
+            if (peer != null || parts[0] != "GET" || parts[1].substringBefore('?') != Tunnel.PATH) break
+            // 잠긴 길: 열쇠를 나누고, 같은 연결에서 잠근 채로 여느 요청을 읽음
+            val lq = parts[1].substringAfter('?', "").split('&').associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8") }; val t = Store.trusted.toList().firstOrNull { it.id == lq["who"] }; val e = Tunnel.unB64(lq["e"], 65)
+            if (t == null || e == null || !ownPage("GET", Tunnel.PATH, h)) { Res(out).json(JSONObject().put("ok", false), 403); return@use }
+            val k = Tunnel.newKey(); val es = Tunnel.b64(Tunnel.pub(k)); val ks = Tunnel.derive(t.key, try { Tunnel.agree(k, e) } catch (_: IOException) { Res(out).json(JSONObject().put("ok", false), 403); return@use }, t.id, Store.id, lq["e"]!!, es)
+            Res(out).json(JSONObject().put("ok", true).put("e", es).put("m", Tunnel.b64(ks.seal))); ins = LockedIn(ins, ks.toServer); out = BufferedOutputStream(LockedOut(out, ks.toClient), 64 * 1024); peer = t
+            }
             val target = parts[1]; val qi = target.indexOf('?')
             val path = URLDecoder.decode(if (qi < 0) target else target.substring(0, qi), "UTF-8")
             val q = if (qi < 0) emptyMap() else target.substring(qi + 1).split('&').filter { it.contains('=') }.associate { URLDecoder.decode(it.substringBefore('='), "UTF-8") to URLDecoder.decode(it.substringAfter('='), "UTF-8") }
@@ -196,8 +212,9 @@ class MiniHttp(private val handler: suspend (Req, Res) -> Unit) {
             // 다른 사이트의 웹 페이지가 브라우저를 시켜 보낸 요청은 받지 않음 (PC core/Guard.cs 와 같음)
             if (parts[0] == "OPTIONS" || !ownPage(parts[0], path, h)) { res.json(JSONObject().put("ok", false).put("error", L("다른 웹 사이트에서 온 요청은 받지 않습니다", "Requests from other web sites are refused")), 403); return@use }
             try { handler(Req(parts[0], path, q, h, body, len, (c.inetAddress as? InetAddress)?.hostAddress ?: "", { try { c.setSoLinger(true, 0); c.close() } catch (_: Exception) {} },
-                { try { c.soTimeout = 200; ins.read() < 0 } catch (e: SocketTimeoutException) { false } catch (e: IOException) { true } finally { try { c.soTimeout = 90_000 } catch (_: Exception) {} } }), res) }
-            catch (e: Exception) { if (!res.sent) res.json(JSONObject().put("ok", false).put("error", e.message ?: "error"), 500) }
+                { try { c.soTimeout = 200; ins.read() < 0 } catch (e: SocketTimeoutException) { false } catch (e: IOException) { true } finally { try { c.soTimeout = 90_000 } catch (_: Exception) {} } }, peer), res) }
+            catch (e: Exception) { if ((ins as? LockedIn)?.broken == true) { c.setSoLinger(true, 0); return@use }; if (!res.sent) res.json(JSONObject().put("ok", false).put("error", e.message ?: "error"), 500) }
+            if ((ins as? LockedIn)?.broken == true) { c.setSoLinger(true, 0); return@use }   // 오는 길에 바뀜: 답을 지어내지 않고 끊음
             out.flush()
             // 본문을 다 읽지 않고 답함(거절 · 공간 부족): 바로 끊으면 상대가 까닭을 못 읽음 → 조금 더 읽어 버림
             if (body.left > 0) { c.soTimeout = 3000; val sink = ByteArray(64 * 1024); var n = 0L; while (n < (64L shl 20)) { val k = body.read(sink, 0, sink.size); if (k <= 0) break; n += k } }
@@ -216,6 +233,8 @@ class Incoming(val token: String, val fromId: String?, val fromName: String, val
     /** 사람에게 묻는 중 · 빈 폴더 · 받고 있는 연결 · 마지막으로 바이트가 온 때 · 실패가 이 폰 탓(공간 부족 등) */
     val asks = mutableStateOf(false); var dirs: List<String> = emptyList(); val live: MutableSet<Req> = ConcurrentHashMap.newKeySet(); val open = java.util.concurrent.atomic.AtomicInteger(); @Volatile var last = System.currentTimeMillis(); @Volatile var local = false
     val left = java.util.concurrent.atomic.AtomicInteger(files.size)
+    /** 대신 전해 준 기기가 있으면 원래 보낸 기기 이름 · 짝지은 기기와 이름만 같은 낯선 기기 */
+    var via: String? = null; var twin = false
     val title get() = bundle ?: if (files.size == 1) files[0].name else L("${files.size}개 파일", "${files.size} files")
     var recvStarted = 0L; var baseDir = ""
     /** 받는 속도 (바이트/초) · 남은 초 */
@@ -227,7 +246,7 @@ class TextMsg(val fromName: String, val text: String, val at: Long = System.curr
 class SharedItem(val uri: Uri, val name: String, val size: Long, val mime: String)
 class Share(val token: String, val items: List<SharedItem>, val text: String?, val expires: Long)
 
-data class Peer(val id: String, val name: String, val os: String, val addr: String, val port: Int, val manual: Boolean = false, val seen: Long = System.currentTimeMillis(), val via: String = "") {
+data class Peer(val id: String, val name: String, val os: String, val addr: String, val port: Int, val manual: Boolean = false, val seen: Long = System.currentTimeMillis(), val via: String = "", val ver: String = "") {
     val base get() = "http://" + (if (addr.contains(':')) "[$addr]" else addr) + ":" + port
 }
 
@@ -270,8 +289,22 @@ object Node {
         val s = Share(Store.rndUrl(9), items, text, System.currentTimeMillis() + hours * 3600_000L); shares[s.token] = s; return s
     }
 
+    /** PIN 을 띄운 동안은 새로 짝지을 수 있게 모두에게 보임 */
+    val hiding get() = Store.hidden.value && !(pin.value != null && System.currentTimeMillis() < pinUntil)
+    fun goodId(s: String?) = s != null && s.length in 1..64 && s.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' }
+    private val noStrangers get() = JSONObject().put("ok", false).put("error", L("그 기기는 짝지은 기기에서만 받습니다", "That device only receives from paired devices"))
+    /** 10분 안에 그 주소에서 일어난 횟수 */
+    private fun count(m: ConcurrentHashMap<String, MutableList<Long>>, a: String, add: Boolean): Int { val now = System.currentTimeMillis(); if (m.size > 500) m.entries.removeAll { e -> synchronized(e.value) { e.value.all { now - it > 600_000 } } }
+        val l = m[a] ?: if (add && m.size < 2000) m.getOrPut(a) { ArrayList() } else return 0; synchronized(l) { l.removeAll { now - it > 600_000 }; if (add) l += now; return l.size } }
+    private val declined = ConcurrentHashMap<String, MutableList<Long>>(); private val textsOf = ConcurrentHashMap<String, MutableList<Long>>()
+    /** 짝지은 기기라는 표시가 아무것도 없는 요청 */
+    private fun unknown(r: Req) = r.peer == null && r.h[Auth.HEADER] == null && r.h["x-sharenow-key"] == null
+    /** 낯선 기기가 짝지은 기기의 번호를 베껴 적었으면 쓰지 않음 */
+    private fun stranger(id: String?) = id?.takeIf { goodId(it) && Store.trusted.none { t -> t.id == it } }
+
     private fun trustedFrom(r: Req, id: String?): Trusted? {
         if (id.isNullOrEmpty()) return null
+        r.peer?.let { p -> return if (p.id == id) Store.trusted.toList().firstOrNull { it.id == id && it.key == p.key } else null }
         if (r.h[Auth.HEADER] != null) return Auth.who(r)?.takeIf { it.id == id }
         val key = r.h["x-sharenow-key"] ?: return null
         val t = Store.trusted.firstOrNull { it.id == id } ?: return null
@@ -284,8 +317,11 @@ object Node {
         if (r.method == "POST" && p.startsWith("/api/") && r.h["content-type"]?.substringBefore(';')?.trim()?.equals("application/json", true) != true) return w.json(JSONObject().put("ok", false).put("error", "application/json"), 415)
         // 표가 있는데 맞지 않음 (받기를 다시 켬 · 짝이 끊김): 다시 확인하게 함
         if (r.h[Auth.HEADER] != null && Auth.who(r) == null) return w.json(JSONObject().put("ok", false).put("stale", true).put("error", L("짝지은 기기인지 다시 확인해야 합니다", "Pairing has to be checked again")), 401)
+        if (r.method == "GET" && (p == "/" || p == "/index.html") && hiding) return w.bytes(403, "text/plain; charset=utf-8", "이 기기는 짝지은 기기에서만 받습니다 · This device only receives from paired devices.".toByteArray())
+        if (r.method == "GET" && p == "/api/info" && hiding && Store.trusted.toList().none { it.id == r.q["who"] }) return w.json(JSONObject().put("app", "ShareNow").put("hid", true).put("error", L("짝지은 기기에만 보이는 기기입니다", "This device is visible to paired devices only")), 403)
         if (r.method == "GET" && (p == "/" || p == "/index.html")) return w.html(asset("node.html").replace("{{NAME}}", Store.name.replace("<", "&lt;")))
-        if (r.method == "GET" && p == "/api/info") return w.json(JSONObject().put("app", "ShareNow").put("id", Store.id).put("name", Store.name).put("os", "android").put("ver", VERSION).put("port", port).put("addrs", myAddrs(port)).put("can", canList()).apply {
+        if (r.method == "GET" && p == "/api/info") return w.json(JSONObject().put("app", "ShareNow").put("id", Store.id).put("name", if (hiding) "PassOver" else Store.name).put("os", "android").put("ver", VERSION).put("port", port).put("addrs", myAddrs(port)).put("can", canList()).apply {
+            if (hiding) put("hid", true)
             val n = r.q["n"]; val who = Store.trusted.toList().firstOrNull { it.id == r.q["who"] }
             if (n != null && n.length in 16..64 && who != null) put("proof", Proof.make(who.key, n, Store.id)).put("chal", Auth.chal(r.remote)) })
         if (r.method == "GET" && p.startsWith("/s/")) {
@@ -301,10 +337,13 @@ object Node {
         if (r.method == "POST" && p == "/api/ask") return ask(r, w)
         if (r.method == "PUT" && p == "/api/upload") return upload(r, w)
         if (r.method == "POST" && p == "/api/text") {
-            val o = r.json(); val fid = o.optJSONObject("from")?.optString("id"); val tp = trustedFrom(r, fid)
+            val tooMuch = { JSONObject().put("ok", false).put("error", L("짝짓지 않은 기기에서는 글을 1 MB 까지, 10분에 30번까지 보낼 수 있습니다", "Unpaired devices can send up to 1 MB of text, 30 times in 10 minutes")) }; val cold = unknown(r)
+            if (cold) { if (hiding) return w.json(noStrangers, 403); if (r.length > (1 shl 20) || count(textsOf, r.remote, true) > 30) return w.json(tooMuch(), 429) }
+            val o = r.json(); val fid0 = o.optJSONObject("from")?.optString("id"); val tp = trustedFrom(r, fid0); val fid = if (tp != null) fid0 else stranger(fid0)
+            if (tp == null && hiding) return w.json(noStrangers, 403); if (tp == null && !cold && (r.length > (1 shl 20) || count(textsOf, r.remote, true) > 30)) return w.json(tooMuch(), 429)
             val t = o.optString("text"); if (t.isEmpty()) return w.json(JSONObject().put("ok", false), 400)
-            val m = TextMsg(tp?.name ?: o.optJSONObject("from")?.optString("name")?.ifEmpty { null } ?: r.remote, t, trusted = tp != null)
-            withContext(Dispatchers.Main) { texts.add(0, m); onText?.invoke(m, o.optBoolean("clip") && tp != null) }
+            val m = TextMsg(tp?.name ?: oneLine(o.optJSONObject("from")?.optString("name"), 60) ?: r.remote, t, trusted = tp != null)
+            withContext(Dispatchers.Main) { texts.add(0, m); while (texts.size > 200 || texts.size > 1 && texts.sumOf { it.text.length.toLong() } > (8 shl 20)) texts.removeAt(texts.size - 1); onText?.invoke(m, o.optBoolean("clip") && tp != null) }
             // 함께 쓰는 클립보드에는 비밀번호가 지나갈 수 있음: 내용을 기록 파일에 남기지 않음
             History.add(ctx, if (o.optBoolean("clip") && tp != null) Hist(out = false, peer = m.fromName, peerId = fid, title = L("클립보드 글 ${m.text.length}자", "Clipboard text, ${m.text.length} characters"), ok = true, state = L("클립보드에 넣음", "Copied to the clipboard"))
                 else Hist(out = false, peer = m.fromName, peerId = fid, title = "✉ " + shortText(m.text), ok = true, state = L("받은 글", "Text"), text = m.text.takeIf { it.length <= 200_000 }))
@@ -315,14 +354,20 @@ object Node {
             val now = System.currentTimeMillis()
             val ok = synchronized(this) {
                 if (now > pinWindow) { pinFails = 0; pinWindow = now + 10 * 60_000 }
-                val good = pinFails < 5 && pin.value != null && now < pinUntil && pinIn == pin.value && id.isNotEmpty()
+                val good = pinFails < 5 && pin.value != null && now < pinUntil && pinIn == pin.value && goodId(id) && id != Store.id
                 if (!good) pinFails++ else pin.value = null; good
             }
             if (!ok) return w.json(JSONObject().put("ok", false).put("error", "PIN 이 맞지 않습니다"), 403)
             val key = Store.rndUrl(24)
-            withContext(Dispatchers.Main) { val pt = from?.optInt("port") ?: 0; Store.trust(Trusted(id, from?.optString("name")?.ifEmpty { null } ?: id, key, if (pt in 1..65535 && pt != DEFAULT_PORT && !r.remote.contains(':')) "${r.remote}:$pt" else r.remote)) }
+            withContext(Dispatchers.Main) { val pt = from?.optInt("port") ?: 0; Store.trust(Trusted(id, oneLine(from?.optString("name"), 60) ?: id, key, if (pt in 1..65535 && pt != DEFAULT_PORT && !r.remote.contains(':')) "${r.remote}:$pt" else r.remote)) }
             return w.json(JSONObject().put("ok", true).put("key", key).put("id", Store.id).put("name", Store.name))
         }
+        if (r.method == "POST" && p == "/api/pair2") return pair2(r, w)
+        if (r.method == "POST" && p == "/api/same") return same(r, w)
+        // 이 폰이 맡긴 것의 소식 (폰은 맡아 주지는 않음)
+        if (r.method == "POST" && p == "/api/keep/news") { val o = r.json(1 shl 16); val tp = trustedFrom(r, o.optJSONObject("from")?.optString("id")) ?: return w.json(JSONObject().put("ok", false), 403)
+            val x = o.optString("xid"); if (goodId(x)) { val st = o.optString("state"); val t = keptNews(st, oneLine(o.optString("to"), 60) ?: "?", tp.name); History.update(ctx, x, true) { it.with(state = t, ok = st == "sent", keeper = null) }; Notes.news(ctx, x, st == "sent", t); withContext(Dispatchers.Main) { Sends.jobs.firstOrNull { it.info.xid == x && !it.active }?.msg = t } }
+            return w.json(JSONObject().put("ok", true)) }
         if (r.method == "POST" && p == "/api/recall") {
             val o = r.json(); val fid = o.optJSONObject("from")?.optString("id"); val g = Ledger.find(ctx, o.optString("xid"), fid)
             // 그 묶음을 보낸 기기만: 받을 때 준 표를 알고, 짝지은 기기였다면 열쇠도 맞아야 함
@@ -344,16 +389,53 @@ object Node {
         w.json(JSONObject().put("ok", false).put("error", "not found"), 404)
     }
 
+    // ── PIN 짝짓기 (Pake) : PC core/Node.Doors.cs 와 같은 순서 ──
+    private class Half(val want: Pake.Result, val id: String, val name: String, val addr: String, val at: Long = System.currentTimeMillis())
+    private val half = HashMap<String, Half>()
+    private suspend fun pair2(r: Req, w: Res) {
+        fun no(code: Int, e: String) = w.json(JSONObject().put("ok", false).put("error", e), code)
+        val o = r.json(1 shl 14); val sid = o.optString("sid"); if (!goodId(sid)) return no(400, "sid"); val now = System.currentTimeMillis()
+        if (!o.has("c")) {
+            val from = o.optJSONObject("from"); val id = from?.optString("id") ?: ""; val yc = o.optString("y"); val theirs = Tunnel.unB64(yc, 32); if (!goodId(id) || id == Store.id || theirs == null) return no(400, "from")
+            val p = synchronized(this) { if (now > pinWindow) { pinFails = 0; pinWindow = now + 10 * 60_000 }; half.entries.removeAll { now - it.value.at > 30_000 }; pin.value.takeIf { pinFails < 5 && now < pinUntil && half.size < 8 } }
+                ?: return no(403, if (pinFails >= 5) L("PIN 을 여러 번 틀려 10분 동안 짝지을 수 없습니다", "Too many wrong PINs, so pairing is off for 10 minutes") else L("받는 쪽에서 PIN 을 띄워 두지 않았습니다", "The other device is not showing a PIN"))
+            val k = Tunnel.newKey(); val ys = Tunnel.b64(Tunnel.agree(k, Pake.base(p, sid, id, Store.id))); val want = Pake.finish(k, theirs, sid, id, Store.id, yc, ys) ?: return no(400, "y"); val pt = from?.optInt("port") ?: 0
+            synchronized(this) { half[sid] = Half(want, id, oneLine(from?.optString("name"), 60) ?: id, if (pt in 1..65535 && pt != DEFAULT_PORT && !r.remote.contains(':')) "${r.remote}:$pt" else r.remote) }
+            return w.json(JSONObject().put("ok", true).put("y", ys))
+        }
+        // 한 번 셈한 것은 한 번만 견줌. 틀리면 세고, 맞으면 그 PIN 은 다시 못 씀
+        val h = synchronized(this) { half.remove(sid)?.let { h -> if (pinFails < 5 && pin.value != null && Proof.same(o.optString("c"), h.want.fromClient)) { pin.value = null; half.clear(); h } else { pinFails++; null } } } ?: return no(403, L("PIN 이 맞지 않습니다", "The PIN doesn't match"))
+        withContext(Dispatchers.Main) { Store.trust(Trusted(h.id, h.name, h.want.key, h.addr, true, true, true)) }
+        w.json(JSONObject().put("ok", true).put("m", h.want.fromServer).put("name", Store.name))
+    }
+
+    /** 짝지은 기기가 보내려는 이름 · 크기와 같은 파일이 저장할 자리에 있으면 그 내용의 확인값을 알려 줌 (20초어치씩, next = 다음에 물을 번호) */
+    private fun same(r: Req, w: Res) {
+        val o = r.json(); val tp = trustedFrom(r, o.optJSONObject("from")?.optString("id")) ?: return w.json(JSONObject().put("ok", false).put("error", L("짝지은 기기만 쓸 수 있습니다", "Paired devices only")), 403)
+        val a = o.optJSONArray("files") ?: JSONArray(); val have = JSONObject(); val t0 = System.currentTimeMillis(); var at = 0; val seen = HashMap<String, List<SaveTo.Kid>>()
+        while (at < minOf(a.length(), 5000) && (at == 0 || System.currentTimeMillis() - t0 < 20_000)) {
+            val f = a.getJSONArray(at); val wire = f.optString(0); val size = f.optLong(1); val fake = Incoming("", tp.id, tp.name, true, listOf(InFile(safeName(wire), size, safeRelDir(wire)))); fake.recvStarted = t0
+            fake.baseDir = if (Store.lab("lab.senderFolders")) "/" + safeName(tp.name) else ""; val (dir, n) = placeOf(fake, fake.files[0]); val stem = n.substringBeforeLast('.', n); val ext = n.removePrefix(stem)
+            val l = seen.getOrPut(dir) { SaveTo.list(ctx, dir) }.filter { it.size == size && (it.name == n || it.name.startsWith("$stem (") && it.name.endsWith(")$ext") && it.name.substring(stem.length + 2, it.name.length - ext.length - 1).toIntOrNull() != null) }.take(3)
+            val h = l.mapNotNull { hashOf(ctx, it.uri) }; if (h.isNotEmpty()) have.put("$at", JSONArray(h)); at++
+        }
+        w.json(JSONObject().put("ok", true).put("have", have).put("next", at))
+    }
+
     private suspend fun ask(r: Req, w: Res) {
+        if (unknown(r)) { if (hiding) return w.json(noStrangers, 403); if (count(declined, r.remote, false) >= 3) return w.json(JSONObject().put("ok", false).put("error", L("받는 쪽에서 거듭 거절해 잠시 묻지 않습니다. 10분 뒤에 다시 해 보세요", "They declined several times, so they are not asked again for a while. Try again in 10 minutes")), 429) }
         val o = r.json(32 shl 20); val arr = o.optJSONArray("files")
         if (arr == null || arr.length() == 0) return w.json(JSONObject().put("ok", false).put("error", L("파일이 없습니다", "No files")), 400)
         if (arr.length() > MAX_FILES) return w.json(JSONObject().put("ok", false).put("error", L("파일이 너무 많습니다 (한 번에 ${MAX_FILES}개까지)", "Too many files (up to $MAX_FILES at once)")), 413)
-        val from = o.optJSONObject("from"); val fid = from?.optString("id"); val tp = trustedFrom(r, fid)
-        val inc = Incoming(Store.rndUrl(12), fid, tp?.name ?: from?.optString("name")?.ifEmpty { null } ?: r.remote, tp != null,
+        if (o.has("for")) return w.json(JSONObject().put("ok", false).put("error", L("폰은 다른 기기의 것을 맡아 주지 않습니다", "A phone does not keep files for other devices")), 409)
+        val from = o.optJSONObject("from"); val fid0 = from?.optString("id"); val tp = trustedFrom(r, fid0); val fid = if (tp != null) fid0 else stranger(fid0); if (tp == null && hiding) return w.json(noStrangers, 403)
+        val via = if (tp != null) oneLine(o.optJSONObject("via")?.optString("name"), 60) else null; val who = tp?.name ?: oneLine(from?.optString("name"), 60) ?: r.remote
+        val inc = Incoming(Store.rndUrl(12), fid, if (via != null) L("$via ($who 이 전해 줌)", "$via (handed over by $who)") else who, tp != null,
             (0 until arr.length()).map { arr.getJSONObject(it).let { f -> InFile(safeName(f.optString("name")), maxOf(0L, f.optLong("size")), safeRelDir(f.optString("name")), f.optString("name"), f.optLong("m")) } })
         inc.xid = oneLine(o.strOrNull("xid"), 40); inc.bundle = oneLine(o.strOrNull("title"), 80); inc.note = clipText(o.strOrNull("note"), 1000)
         // 실험실 '보낸 기기별 폴더': 다운로드/ShareNow/기기 이름
-        inc.baseDir = if (Store.lab("lab.senderFolders")) "/" + safeName(inc.fromName) else ""
+        inc.via = via; inc.twin = tp == null && Store.trusted.any { it.name.trim().equals(who.trim(), true) }
+        inc.baseDir = if (Store.lab("lab.senderFolders")) "/" + safeName(via ?: who) else ""
         inc.dirs = o.optJSONArray("dirs")?.let { a -> (0 until minOf(a.length(), MAX_FILES)).map { safeRelDir(a.optString(it) + "/x") }.filter { it.isNotEmpty() } } ?: emptyList()
         if (tp != null && inc.xid != null) stopOld(inc)   // 이쪽은 아직 끊긴 줄 모르고 옛 연결로 받는 중일 수 있음
         if (tp == null && !Store.autoAccept && incoming.toList().count { it.state.value == XState.Asking } >= 5) return w.json(JSONObject().put("ok", false).put("error", L("받는 쪽에 답을 기다리는 묶음이 너무 많습니다", "Too many requests are waiting for an answer over there")), 429)
@@ -366,6 +448,7 @@ object Node {
             if (gone) { inc.error = L("보내는 쪽에서 취소했습니다", "The sender cancelled"); inc.state.value = XState.Failed; return }
             inc.decision.isCompleted && inc.decision.await()
         }
+        if (!ok && tp == null) count(declined, r.remote, true)
         if (!ok) { inc.state.value = XState.Rejected; return w.json(JSONObject().put("ok", false).put("error", L("받는 쪽에서 거절했습니다", "Declined over there")), 403) }
         inc.state.value = XState.Receiving; inc.recvStarted = System.currentTimeMillis(); byToken[inc.token] = inc
         // 끊겼던 묶음이면: 이미 다 받은 파일(d)과 받은 데까지(o · 끝 1 MB 확인값 c)를 알려 줘서 그 뒤만 보내게 함
@@ -469,9 +552,13 @@ object Node {
     fun kick() { if (running.value) scope.launch { Waits.tick(ctx) } }
 
     // ───── 주변 찾기: UDP 47291 멀티캐스트 + 브로드캐스트 (PC Discovery.cs 와 같은 패킷) ─────
-    private fun packet(t: String) = JSONObject().put("app", "ShareNow").put("t", t).put("id", Store.id).put("name", Store.name).put("os", "android").put("ver", VERSION).put("port", port).put("addrs", myAddrs(port)).toString().toByteArray()
+    private fun packet(t: String) = JSONObject().put("app", "ShareNow").put("t", t).put("id", Store.id).put("name", if (hiding) "PassOver" else Store.name).put("hid", hiding).put("os", "android").put("ver", VERSION).put("port", port).put("addrs", myAddrs(port)).toString().toByteArray()
     private fun announce(t: String = "hi") = scope.launch {
         val d = packet(t); val s = udp ?: return@launch
+        if (hiding) {   // 온 망에 알리지 않고, 짝지은 기기가 마지막으로 있던 같은 망의 주소에만
+            Store.trusted.toList().flatMap { Known.addrsOf(ctx, it.id) + listOfNotNull(it.addr) }.map { it.substringBeforeLast(':').trim('[', ']') }.filter { Regex("\\d{1,3}(\\.\\d{1,3}){3}").matches(it) && viaOf(it) == "" }.distinct().take(40).forEach { a -> try { s.send(DatagramPacket(d, d.size, InetAddress.getByName(a), UDP_PORT)) } catch (_: Exception) {} }
+            return@launch
+        }
         for (a in listOf(MCAST, "255.255.255.255") + localIps().filter { !it.startsWith("100.") }.map { it.substringBeforeLast('.') + ".255" })
             try { s.send(DatagramPacket(d, d.size, InetAddress.getByName(a), UDP_PORT)) } catch (_: Exception) {}
     }
@@ -481,6 +568,7 @@ object Node {
         val i = peers.indexOfFirst { it.id == pe.id }
         // 같은 Wi-Fi 로 막 보인 기기는 다른 길(Tailscale · 인터넷)로 덮어쓰지 않음
         if (i >= 0 && pe.via != "" && peers[i].via == "" && !peers[i].manual && System.currentTimeMillis() - peers[i].seen < 60_000) return@launch
+        if (i < 0 && peers.size >= 200 && Store.trusted.none { it.id == pe.id }) return@launch   // 지어낸 기기로 목록을 채우지 못하게
         if (i >= 0) peers[i] = pe else peers += pe
         Known.see(ctx, pe.id, pe.name, pe.os, pe.base)
         if (i < 0 && Waits.items.any { it.peer == pe.id }) kick()
@@ -493,7 +581,7 @@ object Node {
         disc = scope.launch {
             launch { while (isActive) { announce(); probeManual()
                 // 업데이트한 뒤 처음 만나는 짝: 열쇠로 확인할 줄 아는 기기인지 미리 알아 둠
-                peers.toList().forEach { pe -> if (Store.trusted.any { it.id == pe.id && !it.proves }) try { Auth.meet(pe.base, pe.id) } catch (_: Exception) {} }
+                peers.toList().forEach { pe -> if (Store.trusted.any { it.id == pe.id && (!it.proves || !it.locks && canLock(pe.ver)) }) try { Auth.meet(pe.base, pe.id) } catch (_: Exception) {} }
                 delay(30_000) } }
             launch { withContext(Dispatchers.Main) { Waits.load(ctx) }; while (isActive) { delay(20_000); Waits.tick(ctx) } }
             launch { while (isActive) { delay(10_000); watch(); withContext(Dispatchers.Main) { peers.removeAll { (!it.manual || Store.trusted.any { t -> t.id == it.id }) && System.currentTimeMillis() - it.seen > 95_000 } } } }
@@ -504,19 +592,22 @@ object Node {
                 try {
                     val o = JSONObject(String(pk.data, 0, pk.length)); if (o.optString("app") !in listOf("ShareNow", "PassOver") || o.optString("id") == Store.id) continue
                     val addr = pk.address.hostAddress ?: continue
-                    upsert(Peer(o.getString("id"), o.optString("name"), o.optString("os"), addr, o.optInt("port", DEFAULT_PORT)))
+                    val id = o.getString("id"); if (!goodId(id)) continue
+                    upsert(Peer(id, nameOf(o), oneLine(o.optString("os"), 20) ?: "", addr, o.optInt("port", DEFAULT_PORT), ver = o.optString("ver")))
                     Known.addrs(ctx, o.getString("id"), o.optJSONArray("addrs"))
-                    if (o.optString("t") == "hi") { val d = packet("here"); s.send(DatagramPacket(d, d.size, pk.address, UDP_PORT)) }
+                    if (o.optString("t") == "hi" && (!hiding || Store.trusted.any { it.id == id })) { val d = packet("here"); s.send(DatagramPacket(d, d.size, pk.address, UDP_PORT)) }
                 } catch (_: Exception) {}
             }
         }
     }
+    private fun nameOf(o: JSONObject): String = (if (o.optBoolean("hid")) Store.trusted.toList().firstOrNull { it.id == o.optString("id") }?.name else null) ?: oneLine(o.optString("name"), 60) ?: "PassOver"
+    private fun canLock(v: String) = v.split('.').mapNotNull { it.toIntOrNull() }.let { it.size >= 2 && (it[0] > 1 || it[0] == 1 && it[1] >= 12) }
     /** 직접 넣은 주소(다른 망 · Tailscale) 와 짝지은 기기의 마지막 주소를 HTTP 로 확인 */
     private suspend fun probeManual() {
         val addrs = Store.manual.toList() + Store.trusted.mapNotNull { it.addr }.map { baseOf(it) }
         for (a in addrs.distinct()) {
             val base = baseOf(a)
-            try { val o = Client.info(base, 2500); upsert(Peer(o.getString("id"), o.optString("name"), o.optString("os"), URI(base).host.trim('[', ']'), URI(base).port.takeIf { it > 0 } ?: DEFAULT_PORT, manual = a in Store.manual, via = viaOf(URI(base).host)))
+            try { val o = Client.info(base, 2500); if (!goodId(o.getString("id"))) continue; upsert(Peer(o.getString("id"), nameOf(o), oneLine(o.optString("os"), 20) ?: "", URI(base).host.trim('[', ']'), URI(base).port.takeIf { it > 0 } ?: DEFAULT_PORT, manual = a in Store.manual, via = viaOf(URI(base).host), ver = o.optString("ver")))
                 Known.addrs(ctx, o.getString("id"), o.optJSONArray("addrs")) } catch (_: Exception) {}
         }
         // 짝지은 기기가 같은 Wi-Fi 에 안 보이면: 그 기기가 알려 준 다른 주소(Tailscale · VPN · UPnP 바깥 주소)를 같은 망 → Tailscale → VPN → 인터넷 순으로
@@ -529,7 +620,7 @@ object Node {
                 try {
                     val o = Client.info(base, if (viaOf(URI(base).host) == "") 1500 else 3000)
                     if (o.optString("id") != t.id) continue
-                    upsert(Peer(t.id, o.optString("name"), o.optString("os"), URI(base).host.trim('[', ']'), URI(base).port.takeIf { it > 0 } ?: DEFAULT_PORT, via = viaOf(URI(base).host).ifEmpty { "VPN" }))
+                    upsert(Peer(t.id, nameOf(o), oneLine(o.optString("os"), 20) ?: "", URI(base).host.trim('[', ']'), URI(base).port.takeIf { it > 0 } ?: DEFAULT_PORT, via = viaOf(URI(base).host).ifEmpty { "VPN" }, ver = o.optString("ver")))
                     Known.addrs(ctx, t.id, o.optJSONArray("addrs")); break
                 } catch (_: Exception) {}
             }
@@ -548,16 +639,20 @@ object Client {
     private fun exec(s: Sender, c: OkHttpClient, r: Request): okhttp3.Response { if (s.cancelled) throw IOException(L("취소했습니다", "Cancelled")); return c.newCall(r).also { s.call = it }.execute() }
     val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).writeTimeout(120, TimeUnit.SECONDS).build()
     private val JSON = "application/json; charset=utf-8".toMediaType()
-    fun info(base: String, timeoutMs: Long = 4000, query: String = ""): JSONObject {
+    /** who: 짝지은 기기에만 보이기를 켠 상대도 답하게, 누가 묻는지 알림 */
+    fun info(base: String, timeoutMs: Long = 4000, query: String = "?who=" + Uri.encode(Store.id)): JSONObject {
         val c = http.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
-        c.newCall(Request.Builder().url("$base/api/info$query").build()).execute().use { val o = JSONObject(it.body!!.string()); if (o.optString("app") !in listOf("ShareNow", "PassOver")) throw IOException("PassOver 가 아닙니다"); return o }
+        c.newCall(Request.Builder().url("$base/api/info$query").build()).execute().use { val src = it.body!!.source(); if (src.request(1L shl 20)) throw IOException("too long"); val o = JSONObject(src.readUtf8()); if (o.optString("app") !in listOf("ShareNow", "PassOver")) throw IOException("PassOver 가 아닙니다"); return o }
     }
+    /** 잠긴 길이면 그 기기의 열쇠로 연결마다 새로 잠금 (연결을 다시 쓰지 않음) */
+    private fun via(l: Trusted?, c: OkHttpClient) = if (l == null) c else c.newBuilder().socketFactory(LockedSockets(l, Store.id)).connectionPool(okhttp3.ConnectionPool(0, 1, TimeUnit.SECONDS)).build()
     private fun from() = JSONObject().put("id", Store.id).put("name", Store.name).put("os", "android")
     private fun post(base: String, path: String, o: JSONObject, peerId: String?, timeoutS: Long = 120, s: Sender = Sender()): JSONObject {
         for (again in listOf(false, true)) {
         val head = Auth.meet(base, peerId, again)
-        val rb = Request.Builder().url(base + path).post(o.toString().toRequestBody(JSON)); head?.let { rb.header(it.first, it.second) }
-        exec(s, http.newBuilder().readTimeout(timeoutS, TimeUnit.SECONDS).build(), rb.build()).use { val t = it.body!!.string(); val r = try { JSONObject(t) } catch (e: Exception) { JSONObject().put("ok", false).put("error", "HTTP ${it.code}") }
+        val rb = Request.Builder().url(base + path).post(o.toString().toRequestBody(JSON)); head?.head?.let { rb.header(it.first, it.second) }
+        val res = try { exec(s, via(head?.lock, http.newBuilder().readTimeout(timeoutS, TimeUnit.SECONDS).build()), rb.build()) } catch (e: Tunnel.Refused) { if (again) throw Auth.NotThem(head?.lock?.name ?: "?"); continue }
+        res.use { val t = it.body!!.string(); val r = try { JSONObject(t) } catch (e: Exception) { JSONObject().put("ok", false).put("error", "HTTP ${it.code}") }
             if (it.code == 401 && r.optBoolean("stale") && !again) return@use   // 상대가 그사이 다시 켜짐: 한 번 더 확인하고
             if (r.optBoolean("bad")) throw Bad(r.optString("error"))
             if (!it.isSuccessful || !r.optBoolean("ok", true)) throw PeerError(r.optString("error").ifEmpty { "HTTP ${it.code}" }); return r }
@@ -566,12 +661,35 @@ object Client {
     }
     fun sendText(base: String, peerId: String?, text: String, clip: Boolean = false, s: Sender = Sender()) { post(base, "/api/text", JSONObject().put("from", from()).put("text", text).put("clip", clip), peerId, 15, s) }
     fun pair(base: String, pin: String): Trusted {
+        val at = URI(base).let { if (it.port > 0 && it.port != DEFAULT_PORT) "${it.host}:${it.port}" else it.host }; val i = info(base, 8000); val there = i.optString("id"); if (there == Store.id) throw PeerError(L("이 기기 자신의 주소입니다", "That is this device's own address"))
+        if ("pake" in Route.canOf(i) && Node.goodId(there)) {   // 1.12.0~: PIN 도 짝 열쇠도 망에 내보내지 않음
+            val sid = Store.rnd(8); val k = Tunnel.newKey(); val yc = Tunnel.b64(Tunnel.agree(k, Pake.base(pin.trim(), sid, Store.id, there))); val me = from(); if (Node.port > 0 && Node.port != DEFAULT_PORT) me.put("port", Node.port)
+            val ys = post(base, "/api/pair2", JSONObject().put("from", me).put("sid", sid).put("y", yc), null, 20).optString("y"); val x = Pake.finish(k, Tunnel.unB64(ys, 32), sid, Store.id, there, yc, ys) ?: throw PeerError("pair2")
+            val o = post(base, "/api/pair2", JSONObject().put("sid", sid).put("c", x.fromClient), null, 20); if (!Proof.same(o.optString("m"), x.fromServer)) throw PeerError(L("상대 기기를 확인하지 못해 짝짓지 않았습니다", "Not paired: the other device could not be confirmed"))
+            return Trusted(there, oneLine(o.optString("name"), 60) ?: there, x.key, at, true, true, true).also { Store.trust(it) }
+        }
         val r = post(base, "/api/pair", JSONObject().put("from", from()).put("pin", pin.trim()), null, 15)
-        return Trusted(r.getString("id"), r.optString("name"), r.getString("key"), URI(base).let { if (it.port > 0 && it.port != DEFAULT_PORT) "${it.host}:${it.port}" else it.host }).also { Store.trust(it) }
+        return Trusted(r.getString("id"), oneLine(r.optString("name"), 60) ?: r.getString("id"), r.getString("key"), at).also { Store.trust(it) }
     }
     /** 거두기: take 가 false 면 몇 개나 되는지 묻기만 */
     fun recall(base: String, peerId: String?, xid: String, token: String, take: Boolean) = post(base, "/api/recall", JSONObject().put("from", from()).put("xid", xid).put("t", token).put("take", take), peerId, 15).let {
         RecallResult(it.optInt("taken"), it.optInt("opened"), it.optInt("changed"), it.optInt("gone"), it.optBoolean("off"), it.optBoolean("late")) }
+    /** 받을 기기가 꺼져 있을 때 맡아 줄 수 있는, 지금 켜진 짝지은 기기들 */
+    fun keepers(to: String): List<Target> = runBlocking(Dispatchers.IO) { Node.peers.toList().filter { p -> p.id != to && Store.trusted.any { it.id == p.id } }.take(12).map { p -> async { try {
+        if ("keep" !in Route.canOf(info(p.base, 2500))) null else post(p.base, "/api/keep/to", JSONObject().put("from", from()).put("ids", JSONArray(listOf(to))), p.id, 5).optJSONArray("ids")?.let { a -> if ((0 until a.length()).any { a.optString(it) == to }) Target(p.id, p.name, p.base) else null } } catch (_: Exception) { null } } }.awaitAll().filterNotNull() }
+    /** 맡긴 것을 도로 물림 → back · sent · none */
+    fun takeKept(base: String, keeper: String, xid: String): String = post(base, "/api/keep/back", JSONObject().put("from", from()).put("xid", xid), keeper, 15).optString("state")
+    /** 상대에게 똑같이(내용까지) 있는 파일을 뺀 나머지. 상대가 옛 버전이거나 짝이 아니면 null (모두 보냄) */
+    fun missing(c: Context, base: String, id: String?, items: List<SharedItem>, s: Sender): List<SharedItem>? {
+        if (id == null || Store.trusted.none { it.id == id } || "same" !in Route.canOf(info(base, 8000))) return null; val out = ArrayList<SharedItem>(); var at = 0
+        while (at < items.size) {
+            val part = items.subList(at, minOf(items.size, at + 1000)); val o = post(base, "/api/same", JSONObject().put("from", from()).put("files", JSONArray(part.map { JSONArray(listOf<Any>(it.name, it.size)) })), id, 3600, s); val next = o.optInt("next").coerceIn(0, part.size); if (next == 0) return null
+            val have = o.optJSONObject("have") ?: JSONObject()
+            for (i in 0 until next) { if (s.cancelled) throw IOException(L("취소했습니다", "Cancelled")); val h = have.optJSONArray("$i"); val mine = if (h == null || h.length() == 0) null else hashOf(c, part[i].uri); if (mine == null || (0 until h!!.length()).none { h.optString(it) == mine }) out += part[i] }
+            at += next
+        }
+        return out
+    }
     /** 취소함: 받는 쪽에 남은 조각을 치우게 함 */
     fun drop(base: String, peerId: String, xid: String) { try { post(base, "/api/drop", JSONObject().put("from", from()).put("xid", xid), peerId, 5) } catch (_: Exception) {} }
     /** 받는 쪽이 답한 오류 (거절 · 공간 부족 등) — 다시 보내도 소용없음 */
@@ -618,7 +736,7 @@ object Client {
     private fun sendBatch(c: Context, base: String, peerId: String?, items: List<SharedItem>, ms: List<Long>, resume: Boolean, s: Sender, info: SendInfo, onFileDone: (Int) -> Unit, progress: (Long, Long) -> Unit) {
         val total = items.sumOf { it.size }; val limit = if (Store.lab("lab.speedLimit")) 5L shl 20 else 0L; var t0 = 0L
         val ask = JSONObject().put("from", from()).put("files", JSONArray(items.mapIndexed { k, it -> JSONObject().put("name", it.name).put("size", it.size).put("m", ms[k]) }))
-            .put("xid", info.xid).apply { info.title?.let { put("title", it) }; info.note?.let { put("note", it) }; if (info.dirs.isNotEmpty()) put("dirs", JSONArray(info.dirs)) }
+            .put("xid", info.xid).apply { info.title?.let { put("title", it) }; info.note?.let { put("note", it) }; if (info.dirs.isNotEmpty()) put("dirs", JSONArray(info.dirs)); if (info.into) put("into", true); info.keepFor?.let { put("for", JSONObject().put("id", it.id).put("name", it.name)) } }
         if (resume) ask.put("resume", true)   // 끊긴 뒤 이어 보내기: 받는 쪽(짝지은 PC)이 같은 폴더에 이어 담음
         if ((items.size > OLD_FILES || items.size > 1000 && ask.toString().toByteArray().size >= 1 shl 20) && "many" !in Route.canOf(info(base, 8000)))
             throw PeerError(L("상대 기기의 PassOver 가 옛 버전이라 파일 ${items.size}개를 한 번에 받지 못합니다. 상대도 업데이트하거나 나누어 보내세요.", "The other device has an older PassOver that can't take ${items.size} files at once. Update it, or send them in parts."))
@@ -627,7 +745,7 @@ object Client {
         info.token = token; info.can = Route.canOf(r); info.onAsked?.invoke(); val have = r.optJSONObject("have")
         // 옛 버전은 메모를 모름: 글로 따로 한 번
         if ("note" !in info.can && info.note != null && !info.noteSent) { info.noteSent = true; try { sendText(base, peerId, (info.title?.let { it + "\n" } ?: "") + info.note, s = s) } catch (e: IOException) { if (s.cancelled) throw e } }
-        val net = if ("part" in info.can) http.newBuilder().writeTimeout(30, TimeUnit.SECONDS).build() else http
+        val lock = Auth.meet(base, peerId)?.lock; val net = via(lock, if ("part" in info.can) http.newBuilder().writeTimeout(30, TimeUnit.SECONDS).build() else http)
         val stream = r.optBoolean("stream")   // 받는 쪽이 1.7.0 이상: 작은 파일을 요청 하나에 이어 붙여 보냄
         var i = 0; var most = 200   // 한 번에 이어 붙일 개수: 받는 쪽의 빠르기에 맞춤 (PC core/Client.cs 와 같음)
         while (i < items.size) {
@@ -668,7 +786,7 @@ object Client {
             try { exec(s, line, rb.build()).use { res -> if (!res.isSuccessful) { val e = try { JSONObject(res.body!!.string()) } catch (e: Exception) { JSONObject() }; val m = e.optString("error").ifEmpty { "HTTP ${res.code}" }; throw if (e.optBoolean("bad")) Bad(m) else PeerError(m) } } }
             catch (e: IOException) {
                 // 받는 쪽이 스스로 멈춘 것(공간 부족 등)이면 '끊김' 이 아니라 그 까닭으로
-                if (e !is PeerError && !s.cancelled && "why" in Route.canOf(r)) { val why = try { http.newBuilder().callTimeout(4, TimeUnit.SECONDS).build().newCall(Request.Builder().url("$base/api/why?t=$token").build()).execute().use { JSONObject(it.body!!.string()).strOrNull("error") } } catch (_: Exception) { null }; if (why != null) throw PeerError(why) }
+                if (e !is PeerError && !s.cancelled && "why" in Route.canOf(r)) { val why = try { via(lock, http.newBuilder().callTimeout(4, TimeUnit.SECONDS).build()).newCall(Request.Builder().url("$base/api/why?t=$token").build()).execute().use { JSONObject(it.body!!.string()).strOrNull("error") } } catch (_: Exception) { null }; if (why != null) throw PeerError(why) }
                 throw e
             }
             if (n == most) (System.currentTimeMillis() - began).let { took -> most = if (took < 2500) minOf(1000, most * 2) else if (took > 8000) maxOf(25, most / 2) else most }
@@ -679,6 +797,8 @@ object Client {
     }
 }
 
+/** 파일 전체의 SHA-256 (열 수 없으면 null) */
+fun hashOf(c: Context, u: Uri): String? = try { c.contentResolver.openInputStream(u)?.use { i -> val d = MessageDigest.getInstance("SHA-256"); val b = ByteArray(256 * 1024); while (true) { val n = i.read(b); if (n < 0) break; d.update(b, 0, n) }; d.digest().joinToString("") { "%02x".format(it) } } } catch (_: Exception) { null }
 /** content:// 를 이름 · 크기 · 형식과 함께 */
 fun describe(c: Context, uri: Uri): SharedItem? = try {
     var name = uri.lastPathSegment ?: "file"; var size = -1L

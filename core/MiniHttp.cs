@@ -13,6 +13,8 @@ public sealed class Req
     public long Length = -1;
     public Stream Body;
     public IPAddress Remote;
+    /// <summary>잠긴 길로 온 짝지은 기기 (열쇠로 확인됨). 잠기지 않은 연결이면 null</summary>
+    public TrustedPeer Peer;
     /// <summary>연결을 끊음 (이어 받기가 새로 왔거나, 아무것도 안 온 지 오래됨)</summary>
     public Action Abort = () => { };
     /// <summary>상대가 연결을 끊었는지 (받을지 묻는 동안 보낸 쪽이 취소함)</summary>
@@ -22,9 +24,13 @@ public sealed class Req
     public async Task<string> TextAsync(int max = 4 << 20)
     {
         if (Length > max) throw new InvalidDataException(Net.T($"너무 깁니다 (한 번에 {Net.NiceSize(max)} 까지)", $"Too long (up to {Net.NiceSize(max)} at once)"));
-        using var r = new StreamReader(Body, Encoding.UTF8);
-        return await r.ReadToEndAsync();
+        // 큰 목록은 한꺼번에 셋까지만 메모리에 올리고, 한 글자씩 흘리며 붙잡고 있는 상대는 끊음
+        bool big = Length > 1 << 20; using var late = new CancellationTokenSource(TimeSpan.FromSeconds(30 + Math.Max(0, Length) / 32768)); if (big) await Big.WaitAsync(late.Token);
+        try { using var r = new StreamReader(Body, Encoding.UTF8); return await r.ReadToEndAsync(late.Token); }
+        catch (OperationCanceledException) { Abort(); throw new IOException("slow body"); }
+        finally { if (big) Big.Release(); }
     }
+    static readonly SemaphoreSlim Big = new(3, 3);
 }
 
 public sealed class Res
@@ -70,7 +76,7 @@ public sealed class Res
         ".mp4" => "video/mp4", ".mp3" => "audio/mpeg", ".pdf" => "application/pdf", ".txt" => "text/plain; charset=utf-8",
         ".zip" => "application/zip", _ => "application/octet-stream"
     };
-    static string Reason(int s) => s switch { 200 => "OK", 204 => "No Content", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 415 => "Unsupported Media Type", 404 => "Not Found", 409 => "Conflict", 410 => "Gone", 413 => "Payload Too Large", 500 => "Internal Server Error", _ => "OK" };
+    static string Reason(int s) => s switch { 200 => "OK", 204 => "No Content", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 429 => "Too Many Requests", 415 => "Unsupported Media Type", 404 => "Not Found", 409 => "Conflict", 410 => "Gone", 413 => "Payload Too Large", 500 => "Internal Server Error", _ => "OK" };
 }
 
 /// <summary>아주 작은 HTTP/1.1 서버 (TcpListener, IPv4 + IPv6). 외부 라이브러리 · 관리자 권한 없이 Windows · Linux 에서 동작</summary>
@@ -78,6 +84,11 @@ public sealed class MiniHttp : IDisposable
 {
     TcpListener _l;
     readonly Func<Req, Res, Task> _handler;
+    /// <summary>잠긴 길 열기 (Tunnel.Answer). null 이면 이 서버는 잠글 줄 모름</summary>
+    public Func<Req, (TrustedPeer peer, System.Text.Json.Nodes.JsonObject answer, Tunnel.Keys keys)?> Locker;
+    /// <summary>한꺼번에 열어 둘 수 있는 연결: 주소 하나 · 모두 (같은 Wi-Fi 의 누가 연결만 잔뜩 열어 메모리를 채우지 못하게)</summary>
+    public const int PerAddress = 64, InAll = 400;
+    readonly Dictionary<IPAddress, int> _open = new(); int _all;
     readonly CancellationTokenSource _cts = new();
     public int Port { get; private set; }
     public event Action<string> Log;
@@ -112,38 +123,50 @@ public sealed class MiniHttp : IDisposable
         while (!_cts.IsCancellationRequested)
         {
             TcpClient c;
-            try { c = await _l.AcceptTcpClientAsync(_cts.Token); } catch { break; }
-            _ = Task.Run(() => Serve(c));
+            try { c = await _l.AcceptTcpClientAsync(_cts.Token); } catch (SocketException) when (!_cts.IsCancellationRequested) { await Task.Delay(50); continue; } catch { break; }   // 받기도 전에 끊은 연결 하나 때문에 서버가 멈추지 않게
+            var from = From(c); bool ok; lock (_open) { _open.TryGetValue(from, out int n); if (ok = n < PerAddress && _all < InAll) { _open[from] = n + 1; _all++; } }
+            if (!ok) { try { c.Client.Close(0); } catch { } c.Dispose(); continue; }
+            _ = Task.Run(async () => { try { await Serve(c); } finally { lock (_open) { _all--; if (--_open[from] == 0) _open.Remove(from); } } });
         }
     }
 
+    static IPAddress From(TcpClient c) { try { var a = (c.Client.RemoteEndPoint as IPEndPoint)?.Address; return a == null ? IPAddress.None : a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a; } catch (Exception e) when (e is SocketException or ObjectDisposedException) { return IPAddress.None; } }
     async Task Serve(TcpClient c)
     {
         using (c)
         {
             c.NoDelay = true;
-            var ns = c.GetStream();
-            var res = new Res(ns);
+            Stream ns; try { ns = c.GetStream(); } catch (InvalidOperationException) { return; }
+            var res = new Res(ns); var remote = From(c);
             try
             {
                 using var quiet = new CancellationTokenSource(20_000);   // 연결만 해 놓고 말이 없는 상대
                 var req = await ReadHead(ns, quiet.Token);
-                if (req == null) return;
+                if (req == null) return; TrustedPeer peer = null;
+                if (req.Path == Tunnel.Path && Locker != null && req.Method == "GET")
+                {
+                    req.Remote = remote; if (!Guard.OwnPage(req) || Locker(req) is not { } k) { await res.Json(new System.Text.Json.Nodes.JsonObject { ["ok"] = false }, 403); return; }
+                    await res.Json(k.answer); ns = new LockedStream(ns, k.keys.ToServer, k.keys.ToClient); res = new Res(ns); peer = k.peer;
+                    if ((req = await ReadHead(ns, quiet.Token)) == null) return;
+                }
                 req.Abort = () => { try { c.Client.Close(0); } catch { } };
                 req.Gone = () => { try { return c.Client.Poll(0, SelectMode.SelectRead) && c.Client.Available == 0; } catch { return true; } };
-                req.Remote = (c.Client.RemoteEndPoint as IPEndPoint)?.Address is { } a && a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : (c.Client.RemoteEndPoint as IPEndPoint)?.Address;
+                req.Remote = remote; req.Peer = peer;
                 var body = new Limited(ns, Math.Max(0, req.Length)); req.Body = body;
                 if (req.Method == "OPTIONS") await res.Text(403, "no"); else   // 다른 사이트의 웹 페이지가 미리 물어보는 것: 허락하지 않음
                 await _handler(req, res);
+                if (ns is LockedStream { Broken: true }) { req.Abort(); return; }   // 답을 지어내지 않고 끊음: 보내는 쪽이 끊긴 것으로 알고 이어 보냄
                 if (!res.Sent) await res.Text(404, "not found");
                 // 본문을 다 읽지 않고 답함(거절): 바로 끊으면 상대가 까닭을 못 읽고 '연결 끊김' 으로 앎 → 조금 더 읽어 버림
                 if (body.Left > 0) { using var t = new CancellationTokenSource(3000); var sink = new byte[1 << 16]; for (long n = 0; n < 64 << 20;) { int k = await body.ReadAsync(sink, t.Token); if (k <= 0) break; n += k; } }
             }
             catch (Exception ex)
             {
+                if (ns is LockedStream { Broken: true }) { try { c.Client.Close(0); } catch { } return; }
                 Log?.Invoke("http: " + ex.Message);
                 if (!res.Sent) try { await res.Text(500, ex.Message); } catch { }
             }
+            finally { if (ns is LockedStream) try { await ns.FlushAsync(); } catch { } }
             try { await ns.FlushAsync(); c.Client.Shutdown(SocketShutdown.Send); } catch { }
         }
     }

@@ -7,7 +7,7 @@ namespace ShareNow.Linux;
 static class Program
 {
     /// <summary>명령줄(cli/PassCli.cs)이 아는 명령</summary>
-    static readonly HashSet<string> Own = new() { "send", "text", "clip", "recv", "receive", "daemon", "link", "share", "list", "ls", "pin", "pair", "untrust", "add-peer", "memo", "recall", "rule", "rules", "folder", "folders", "config", "service", "web" };
+    static readonly HashSet<string> Own = new() { "send", "text", "clip", "recv", "receive", "daemon", "link", "share", "list", "ls", "pin", "pair", "untrust", "add-peer", "memo", "recall", "kept", "rule", "rules", "folder", "folders", "config", "service", "web" };
     [STAThread]
     static int Main(string[] args)
     {

@@ -37,7 +37,11 @@ object Proof {
 /** 짝 열쇠를 보내지 않고 짝지은 기기임을 보이기 · 보내기 전에 정말 그 기기인지 확인 (PC core/Guard.cs · Client.Meet 과 같음) */
 object Auth {
     const val HEADER = "x-passover-auth"
-    class NotThem(name: String) : Client.PeerError(L("그 주소의 기기가 짝지은 '$name' 인지 확인되지 않아 보내지 않았습니다. 그쪽에서 짝을 끊었거나 다른 기기입니다. 맞는 기기라면 '받기' 에서 짝을 풀고 다시 짝지으세요.", "Not sent: the device at that address could not be confirmed as the paired '$name'. It unpaired this one, or it is another device. If it is the right one, forget it under 'Receive' and pair again."))
+    open class NotThem(name: String, m: String? = null) : Client.PeerError(m ?: L("그 주소의 기기가 짝지은 '$name' 인지 확인되지 않아 보내지 않았습니다. 그쪽에서 짝을 끊었거나 다른 기기입니다. 맞는 기기라면 '받기' 에서 짝을 풀고 다시 짝지으세요.", "Not sent: the device at that address could not be confirmed as the paired '$name'. It unpaired this one, or it is another device. If it is the right one, forget it under 'Receive' and pair again."))
+    /** 잠긴 길로 주고받던 기기가 갑자기 잠글 줄 모른다고 함: 사이에 끼어든 누가 잠금을 벗기려는 것일 수 있음 */
+    class NotLocked(name: String) : NotThem(name, L("암호화해 주고받던 '$name' 이(가) 지금은 암호화할 수 없다고 해 보내지 않았습니다. 그 기기에 PassOver 1.12.0 이전 버전을 다시 설치했다면 짝을 풀고 다시 짝지으세요.", "Not sent: '$name' used to talk encrypted and now says it can't. If an older PassOver (before 1.12.0) was installed there again, forget it and pair again."))
+    /** 붙일 머리글 (옛 방식) 이나 잠글 상대 */
+    class Way(val head: Pair<String, String>?, val lock: Trusted?)
     private val secret = Store.rnd(32)
     private fun mac(key: String, t: String) = Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(key.toByteArray(), "HmacSHA256")); hex(doFinal(t.toByteArray())) }
     private fun chalAt(slot: Long, from: String) = "$slot-" + mac(secret, "$slot|$from").take(32)
@@ -50,22 +54,23 @@ object Auth {
         val t = Store.trusted.toList().firstOrNull { it.id == p[0] } ?: return null
         return if (Proof.same(p[2], sign(t.key, t.id, p[1]))) t else null
     }
-    private class Met(val head: Pair<String, String>, val until: Long)
+    private class Met(val head: Way, val until: Long)
     private val met = ConcurrentHashMap<String, Met>()
     /** 짝지은 기기면 그 주소를 확인하고 붙일 머리글을 돌려줌 (1분 동안 기억). 짝이 아니면 null, 확인되지 않으면 NotThem */
-    fun meet(base: String, id: String?, again: Boolean = false): Pair<String, String>? {
+    fun meet(base: String, id: String?, again: Boolean = false): Way? {
         val t = Store.trusted.toList().firstOrNull { it.id == id } ?: return null; val k = base + "|" + t.id + "|" + t.key
         if (!again) met[k]?.let { if (System.currentTimeMillis() < it.until) return it.head }
         met.remove(k); val nonce = Store.rndUrl(18); val o = Client.info(base, 8000, "?who=${Uri.encode(Store.id)}&n=$nonce")
         val ok = o.optString("id") == t.id && Proof.same(o.strOrNull("proof"), Proof.make(t.key, nonce, t.id))
         if (!ok && (t.proves || o.optString("id") != t.id || "proof" in Route.canOf(o))) throw NotThem(t.name)
-        if (ok && !t.proves) android.os.Handler(android.os.Looper.getMainLooper()).post { val i = Store.trusted.indexOfFirst { it.id == t.id && it.key == t.key }; if (i >= 0) { Store.trusted[i] = Store.trusted[i].copy(proves = true); Store.save() } }
-        val c = o.strOrNull("chal"); val h = if (ok && c != null) HEADER to t.let { "${Store.id};$c;" + sign(it.key, Store.id, c) } else "X-ShareNow-Key" to t.key
+        val tight = ok && "lock" in Route.canOf(o); if (t.locks && !tight) throw NotLocked(t.name)
+        if (ok && (!t.proves || tight && !t.locks)) android.os.Handler(android.os.Looper.getMainLooper()).post { val i = Store.trusted.indexOfFirst { it.id == t.id && it.key == t.key }; if (i >= 0) { Store.trusted[i] = Store.trusted[i].let { x -> x.copy(proves = true, locks = x.locks || tight) }; Store.save() } }
+        val c = o.strOrNull("chal"); val h = if (tight) Way(null, t) else Way(if (ok && c != null) HEADER to t.let { "${Store.id};$c;" + sign(it.key, Store.id, c) } else "X-ShareNow-Key" to t.key, null)
         met[k] = Met(h, System.currentTimeMillis() + 60_000); return h
     }
 }
 
-fun canList() = JSONArray(listOfNotNull("note", "part", "proof", "sum", "many", "dirs", "why", if (Store.allowRecall.value) "recall" else null))
+fun canList() = JSONArray(listOfNotNull("note", "part", "proof", "sum", "many", "dirs", "why", "lock", "pake", "same", "into", "via", if (Store.allowRecall.value) "recall" else null))
 
 /** 파일의 실제 크기 · 바뀐 때 (밀리초). 열 수 없으면 null */
 fun stampOf(c: Context, u: Uri): Pair<Long, Long>? = try { c.contentResolver.openFileDescriptor(u, "r")?.use { val s = Os.fstat(it.fileDescriptor); s.st_size to s.st_mtim.let { t -> t.tv_sec * 1000 + t.tv_nsec / 1_000_000 } } } catch (e: Exception) { null }
@@ -156,6 +161,7 @@ data class SaveRule(val kind: String = "image", val from: String = "", val fromN
 
 /** 묶음 하나를 보낼 때 함께 가는 것 · 받는 쪽이 답한 것 */
 class SendInfo(val xid: String = Store.rndUrl(12), val title: String? = null, val note: String? = null, val dirs: List<String> = emptyList(), /** 열 수 없어 빠진 폴더 */ val missing: List<String> = emptyList()) {
+    /** 이미 있는 것은 뺐음: 같은 폴더 안에 더하게 · 맡기는 것이면 받을 기기 */ var into = false; var keepFor: Trusted? = null
     @Volatile var token: String? = null; @Volatile var can: Set<String> = emptySet(); var noteSent = false; var onAsked: (() -> Unit)? = null
 }
 class RecallResult(val taken: Int, val opened: Int, val changed: Int, val gone: Int, val off: Boolean, val late: Boolean)
@@ -249,12 +255,15 @@ object Waits {
     }
 }
 
+/** 맡긴 것의 소식을 한 줄로 (PC core/Keeper.cs 와 같음) */
+fun keptNews(state: String, to: String, keeper: String) = when (state) { "sent" -> L("$keeper 이(가) $to 에 전해 줌", "Handed over to $to by $keeper"); "old" -> L("$to 이(가) 7일 동안 켜지지 않아 $keeper 이(가) 지움", "$to did not come on for 7 days, so $keeper deleted it"); else -> L("$keeper 에서 버림 · $to 에 가지 않음", "Thrown away on $keeper · did not reach $to") }
 /** 새 알림들 */
 object Notes {
     private fun show(c: Context, code: Int, title: String, text: String) { if (MainActivity.visible) return
         try { c.getSystemService(android.app.NotificationManager::class.java).notify(code, android.app.Notification.Builder(c, "got").setSmallIcon(R.drawable.ic_stat).setContentTitle(title).setContentText(text).setStyle(android.app.Notification.BigTextStyle().bigText(text)).setAutoCancel(true)
             .setContentIntent(android.app.PendingIntent.getActivity(c, 9, android.content.Intent(c, MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE)).build()) } catch (_: Exception) {} }
     fun waitStopped(c: Context, w: Waits.Item) = show(c, w.id.hashCode(), L("기다리던 묶음을 멈췄습니다 · ${w.label}", "Waiting bundle paused · ${w.label}"), Waits.text(w))
+    fun news(c: Context, x: String, ok: Boolean, t: String) = show(c, x.hashCode(), if (ok) L("맡긴 것을 전해 주었습니다", "What you left was handed over") else L("맡긴 것이 전해지지 않았습니다", "What you left did not get there"), t)
     fun recalled(c: Context, g: Ledger.Got, n: Int) = show(c, g.xid.hashCode(), L("${g.name} 이(가) 보낸 것을 거두어 갔습니다", "${g.name} took files back"), L("아직 열지 않은 파일 ${n}개가 빠졌습니다", "$n unopened file(s) were removed"))
 }
 val recalledTick = mutableStateOf(0)

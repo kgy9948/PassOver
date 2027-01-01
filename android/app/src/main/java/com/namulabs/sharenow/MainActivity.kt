@@ -256,7 +256,7 @@ private fun AskDialog() {
     val inc = Node.incoming.toList().lastOrNull { it.asks.value && it.state.value == XState.Asking } ?: return
     fun done(y: Boolean) { inc.decision.complete(y); inc.asks.value = false }
     AlertDialog(onDismissRequest = {}, title = { Text(L("${inc.fromName} 이(가) 보내려고 합니다", "${inc.fromName} wants to send")) },
-        text = { Column { inc.bundle?.let { Text(it, fontWeight = FontWeight.SemiBold) }; inc.note?.let { Text("“$it”"); Spacer(Modifier.height(4.dp)) }; inc.files.take(6).forEach { Text("• ${it.name}  ${niceSize(it.size)}", maxLines = 1, overflow = TextOverflow.Ellipsis) }; if (inc.files.size > 6) Text("… +${inc.files.size - 6}"); Spacer(Modifier.height(6.dp)); Sub(L("모두 ${niceSize(inc.total)} · 저장: ", "${niceSize(inc.total)} in all · saved to ") + SaveTo.label(LocalContext.current)) } },
+        text = { Column { if (!inc.trusted) { if (inc.twin) Text(L("짝지은 기기와 이름이 같지만 다른 기기입니다. 아는 사람이 보낸 것인지 확인하세요.", "Same name as a paired device, but it is a different one. Check who is sending."), color = LP.current.danger, fontWeight = FontWeight.SemiBold) else Sub(L("짝짓지 않은 기기", "Not a paired device")); Spacer(Modifier.height(4.dp)) }; inc.bundle?.let { Text(it, fontWeight = FontWeight.SemiBold) }; inc.note?.let { Text("“$it”"); Spacer(Modifier.height(4.dp)) }; inc.files.take(6).forEach { Text("• ${it.name}  ${niceSize(it.size)}", maxLines = 1, overflow = TextOverflow.Ellipsis) }; if (inc.files.size > 6) Text("… +${inc.files.size - 6}"); Spacer(Modifier.height(6.dp)); Sub(L("모두 ${niceSize(inc.total)} · 저장: ", "${niceSize(inc.total)} in all · saved to ") + SaveTo.label(LocalContext.current)) } },
         confirmButton = { Button({ done(true) }) { Text(L("받기", "Accept")) } }, dismissButton = { TextButton({ done(false) }) { Text(L("거절", "Decline")) } })
 }
 
@@ -290,6 +290,7 @@ private fun SendPage() {
         Sends.start(ctx, targets, named, txt, title, note, MainActivity.stagedDirs.map { pre + it }, MainActivity.stagedMissing.toList()); status = ""
         MainActivity.clearStaged(); MainActivity.stagedText.value = ""; sel.clear()
     }
+    var asking by remember { mutableStateOf(false) }; var keepAsk by remember { mutableStateOf<Pair<Trusted, List<Target>>?>(null) }
     /** 지금 꺼져 있는 짝지은 기기: 켜지면 보내기 목록에 */
     fun later(t: Trusted) {
         val its = items(); val txt = MainActivity.stagedText.value
@@ -298,6 +299,16 @@ private fun SendPage() {
         val (named, title, note) = Bundle1.take(its); Waits.add(ctx, t.id, t.name, named, txt, title, note)
         status = ""; MainActivity.clearStaged(); MainActivity.stagedText.value = ""; sel.clear()
     }
+    /** 지금 켜져 있고 그 기기와도 짝지은 다른 내 기기가 있으면 맡길지 묻고, 없으면 켜지면 보내기로 */
+    fun off(t: Trusted) {
+        if (asking) return; if (items().isEmpty() || MainActivity.stagedText.value.isNotBlank()) return later(t)
+        asking = true; scope.launch { val l = withContext(Dispatchers.IO) { Client.keepers(t.id) }; asking = false; if (l.isEmpty()) later(t) else keepAsk = t to l }
+    }
+    fun leave(to: Trusted, k: Target) {
+        val its = items(); val pre = Bundle1.prefix(); val (named, title, note) = Bundle1.take(its); Sends.start(ctx, listOf(k), named, null, title, note, MainActivity.stagedDirs.map { pre + it }, MainActivity.stagedMissing.toList(), to)
+        status = ""; MainActivity.clearStaged(); sel.clear()
+    }
+    keepAsk?.let { (t, l) -> KeepDialog(t, l, { keepAsk = null }, { k -> keepAsk = null; if (k == null) later(t) else leave(t, k) }) }
     fun sendTo(base: String, id: String?, name: String) = sendTo(listOf(Target(id, name, base)))
     fun scan() = GmsBarcodeScanning.getClient(ctx, GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()).startScan()
         .addOnSuccessListener { bc -> val v = bc.rawValue ?: return@addOnSuccessListener
@@ -328,6 +339,7 @@ private fun SendPage() {
             Btn(L("클립보드", "Clipboard"), Icons.Outlined.ContentPaste) { ctx.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(ctx)?.let { MainActivity.stagedText.value = it.toString() } }
         }
         BundleFields()
+        Toggle(L("상대에게 이미 있는 파일은 빼기", "Leave out files they already have"), L("짝지은 기기에 똑같은 파일이 있으면 보내지 않습니다", "Identical files on the paired device are not sent again"), Store.skipSame.value) { Store.skipSame.value = it; Store.save() }
     }
     if (status.isNotEmpty()) NowCard { Text(status, color = p.text) }
     if (Sends.jobs.isNotEmpty()) NowCard(L("보내는 중 · 보낸 것", "Sending")) {
@@ -346,7 +358,7 @@ private fun SendPage() {
             Icon(when (pe.os) { "android", "ios" -> Icons.Outlined.PhoneAndroid; "linux", "macos" -> Icons.Outlined.Terminal; else -> Icons.Outlined.Computer }, null, tint = p.accent)
             Spacer(Modifier.width(10.dp)); Column(Modifier.weight(1f)) { Text(pe.name, color = p.text, fontWeight = FontWeight.SemiBold); Sub(pe.os + " · " + pe.addr + (if (pe.via.isNotEmpty()) " · " + pe.via else "") + if (Store.trusted.any { it.id == pe.id }) L(" · 짝지음", " · paired") else "") }
             Icon(Icons.Outlined.Send, null, tint = p.sub) } }
-        Store.trusted.filter { t -> Node.peers.none { it.id == t.id } }.forEach { t -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { later(t) }.background(p.surface2.copy(alpha = 0.55f)).padding(start = 16.dp, top = 10.dp, end = 12.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Store.trusted.filter { t -> Node.peers.none { it.id == t.id } }.forEach { t -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { off(t) }.background(p.surface2.copy(alpha = 0.55f)).padding(start = 16.dp, top = 10.dp, end = 12.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.Schedule, null, tint = p.sub); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(t.name, color = p.sub, fontWeight = FontWeight.SemiBold); Sub(L("지금 안 보임 · 누르면 켜지면 보냅니다", "Not visible now · tap to send when it's on")) } } }
         val chosen = Node.peers.filter { it.id in sel }
         if (chosen.isNotEmpty()) Btn(L("고른 ${chosen.size}대에 한 번에 보내기", "Send to ${chosen.size} at once"), Icons.Outlined.Send, primary = true) { sendTo(chosen.map { Target(it.id, it.name, it.base) }) }
@@ -432,15 +444,21 @@ private fun SaveCard() {
 private fun HistoryCard() {
     val ctx = LocalContext.current; val p = LP.current
     val fmt = remember { java.text.SimpleDateFormat("M/d HH:mm", java.util.Locale.getDefault()) }
-    var take by remember { mutableStateOf<Hist?>(null) }; take?.let { RecallDialog(it) { take = null } }
+    val scope = rememberCoroutineScope(); var take by remember { mutableStateOf<Hist?>(null) }; take?.let { RecallDialog(it) { take = null } }
     NowCard(L("주고받은 기록", "History")) {
+        var find by rememberSaveable { mutableStateOf("") }; var all by rememberSaveable { mutableStateOf(false) }
+        if (History.items.size > 3) OutlinedTextField(find, { find = it; all = false }, Modifier.fillMaxWidth(), placeholder = { Text(L("기록에서 찾기", "Find in the history")) }, singleLine = true, shape = RoundedCornerShape(11.dp), keyboardOptions = Ok)
+        val found = History.items.filter { it.has(find) }; if (found.isEmpty() && find.isNotBlank()) Sub(L("찾는 기록이 없습니다", "Nothing found in the history"))
         if (History.items.isEmpty()) Sub(L("아직 주고받은 것이 없습니다", "Nothing sent or received yet"))
-        History.items.take(15).forEach { h -> Row(verticalAlignment = Alignment.CenterVertically) {
+        found.take(if (all) 200 else 15).forEach { h -> Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(if (h.out) "↑ ${h.title} → ${h.peer}" else "↓ ${h.title} ← ${h.peer}", color = if (h.ok) p.text else p.danger, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Sub(fmt.format(java.util.Date(h.at)) + " · " + h.state + if (h.ok && h.bytes > 0) " · " + niceSize(h.bytes) else "")
                 h.note?.let { Text("“${shortText(it)}”", fontSize = 13.sp, color = p.text) }
                 val day = System.currentTimeMillis() - h.at < RECALL_MS
+                if (h.out && h.keeper != null) TextButton({ scope.launch { val m = withContext(Dispatchers.IO) { try { val b = Route.find(ctx, h.keeper, listOf(h.base))?.base ?: throw java.io.IOException(L("맡은 기기에 닿지 않습니다. 켜져 있어야 물릴 수 있습니다.", "The keeping device can't be reached. It has to be on."))
+                    val st = Client.takeKept(b, h.keeper, h.xid!!); History.update(ctx, h.xid, true) { if (st == "back") it.with(state = L("맡긴 것을 도로 물림", "Taken back from the keeper"), ok = false, keeper = null) else it.with(keeper = null) }
+                    if (st == "back") L("맡은 기기에서 지웠습니다. 전해지지 않습니다.", "Deleted on the keeping device. It will not be handed over.") else L("이미 전해 주었거나 지워, 물릴 것이 없습니다.", "Nothing to take back: already handed over or deleted.") } catch (e: Exception) { e.message ?: "" } }; Toast.makeText(ctx, m, Toast.LENGTH_LONG).show() } }, contentPadding = PaddingValues(end = 12.dp)) { Text(L("도로 물리기", "Take back")) }
                 if (h.out && ((h.canTake && day) || h.canGoOn)) Row {
                     if (h.canTake && day) TextButton({ take = h }, contentPadding = PaddingValues(end = 12.dp)) { Text(L("거두기…", "Take back…")) }
                     if (h.canGoOn) TextButton({
@@ -465,6 +483,7 @@ private fun HistoryCard() {
                 !h.out && h.text != null -> TextButton({ copy(ctx, h.text) }) { Text(L("복사", "Copy")) }
             }
         } }
+        if (!all && found.size > 15) TextButton({ all = true }) { Text(L("더 보기", "Show more")) }
         if (History.items.isNotEmpty()) TextButton({ History.clear(ctx) }) { Text(L("기록 지우기", "Clear history"), color = p.danger) }
     }
 }
@@ -516,6 +535,7 @@ private fun ReceivePage() {
         val url = Node.mainUrl()
         if (on && url != null) { QrImage(url); Text(url, fontFamily = FontFamily.Monospace, color = p.text); Btn(L("주소 복사", "Copy address"), Icons.Outlined.ContentCopy) { copy(ctx, url) } }
         else if (on) Sub(L("Wi-Fi 에 연결되어 있지 않습니다", "Not connected to Wi-Fi"))
+        Toggle(L("짝지은 기기에만 보이기", "Visible to paired devices only"), L("모르는 기기의 목록에 나오지 않고, 그쪽에서 오는 것은 묻지도 않고 거절합니다. PIN 을 띄운 10분과 직접 만든 링크는 열립니다 (공공 Wi-Fi 에서 권장)", "Unknown devices don't see this phone and are refused without asking. It stays open for 10 minutes after showing a PIN and for links you make (recommended on public Wi-Fi)"), Store.hidden.value) { Store.hidden.value = it; Store.save(); Node.refresh() }
         Toggle(L("모든 기기에서 묻지 않고 받기", "Accept from everyone without asking"), L("끄면 짝지은 기기만 바로 받고, 나머지는 받을지 묻습니다 (권장)", "Off: only paired devices skip the question (recommended)"), auto) { auto = it; Store.autoAccept = it; Store.save() }
         Toggle(L("보낸 기기가 거둘 수 있게 하기", "Let the sender take files back"), L("받은 지 하루 안에, 아직 열지 않은 파일만 · 거두면 알려 드립니다", "Within a day, only files you haven't opened · you are told"), Store.allowRecall.value) { Store.allowRecall.value = it; Store.save() }
         var name by rememberSaveable { mutableStateOf(Store.name) }; val focus = androidx.compose.ui.platform.LocalFocusManager.current
@@ -531,13 +551,13 @@ private fun ReceivePage() {
         Sub(L("다른 기기와 짝짓기: 그 기기를 고르거나 주소를 넣고, 그 기기에 뜬 PIN 을 넣으세요.", "Pair with another device: pick it or enter its address, then its PIN."))
         if (Node.peers.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { Node.peers.forEach { pe -> FilterChip(addr == pe.base, { addr = pe.base }, { Text(pe.name) }) } }
         OutlinedTextField(addr, { addr = it }, Modifier.fillMaxWidth(), label = { Text(L("주소 (예: 192.168.0.5:47290)", "Address (e.g. 192.168.0.5:47290)")) }, singleLine = true, shape = RoundedCornerShape(11.dp))
-        fun go() { if (addr.isBlank() || pin.length < 6) { msg = L("기기 주소와 PIN 6자리를 넣으세요", "Enter the device's address and its 6-digit PIN"); return }; msg = L("짝짓는 중…", "Pairing…"); val b = normBase(addr); scope.launch { msg = try { val t = withContext(Dispatchers.IO) { Client.pair(b, pin) }; pin = ""; L("✓ ${t.name} 와 짝지었습니다", "✓ Paired with ${t.name}") } catch (e: Exception) { L("실패: ", "Failed: ") + e.message } } }
+        fun go() { if (addr.isBlank() || pin.length < 6) { msg = L("기기 주소와 PIN 6자리를 넣으세요", "Enter the device's address and its 6-digit PIN"); return }; msg = L("짝짓는 중…", "Pairing…"); val b = normBase(addr); scope.launch { msg = try { val t = withContext(Dispatchers.IO) { Client.pair(b, pin) }; pin = ""; L("✓ ${t.name} 와 짝지었습니다", "✓ Paired with ${t.name}") + if (t.fresh) L(" · 주고받는 것을 모두 암호화합니다", " · everything between you is encrypted") else L(" · 상대가 옛 버전이라 암호화하지 않습니다. 업데이트한 뒤 다시 짝지으세요.", " · not encrypted, because the other side has an older version. Update it and pair again.") } catch (e: Exception) { L("실패: ", "Failed: ") + e.message } } }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(pin, { pin = it.filter(Char::isDigit).take(6) }, Modifier.weight(1f), label = { Text("PIN") }, singleLine = true, shape = RoundedCornerShape(11.dp), keyboardOptions = Ok.copy(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), keyboardActions = KeyboardActions(onDone = { go() }))
             Btn(L("짝짓기", "Pair"), Icons.Outlined.Link, primary = true) { go() }
         }
         if (msg.isNotEmpty()) Text(msg, color = p.text)
-        Store.trusted.forEach { t -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.VerifiedUser, null, tint = p.good, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(t.name, Modifier.weight(1f), color = p.text); TextButton({ Store.trusted.remove(t); Store.save() }) { Text(L("풀기", "Forget"), color = p.danger) } } }
+        Store.trusted.forEach { t -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.VerifiedUser, null, tint = p.good, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Column(Modifier.weight(1f)) { Text(t.name, color = p.text); Text(if (t.fresh) L("암호화", "Encrypted") else if (t.locks) L("암호화 · 다시 짝지으면 새 열쇠를 씁니다", "Encrypted · pair again for a fresh key") else L("암호화 안 함 (옛 버전)", "Not encrypted (older version)"), fontSize = 12.sp, color = if (t.locks) p.sub else p.danger) }; TextButton({ Store.trusted.remove(t); Store.save() }) { Text(L("풀기", "Forget"), color = p.danger) } } }
     }
     NowCard(L("다른 망의 기기 (Tailscale 등)", "Devices on other networks (Tailscale etc.)"), L("주소를 넣어 두면 '주변 기기'에 늘 보입니다.", "Saved addresses always show under Nearby devices.")) {
         var a by rememberSaveable { mutableStateOf("") }; fun add() { if (a.isNotBlank()) { if (a.trim() !in Store.manual) Store.manual += a.trim(); Store.save(); a = ""; Node.refresh() } }

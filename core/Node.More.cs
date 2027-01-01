@@ -20,15 +20,16 @@ public sealed partial class Node
 
     JsonArray Can()
     {
-        var a = new JsonArray("note", "part", "proof", "pair", "sum", "many", "dirs", "why");
+        var a = new JsonArray("note", "part", "proof", "pair", "sum", "many", "dirs", "why", "lock", "pake", "same", "into", "via");
         if (S.AllowRecall) a.Add((JsonNode)"recall");
+        if (S.Keep) a.Add((JsonNode)"keep");
         if (S.Lab("lab.delta")) a.Add((JsonNode)"delta");
         return a;
     }
 
     void ApplyRules(Incoming inc)
     {
-        if (S.Rules.Count == 0 || inc.Got != null) return;
+        if (S.Rules.Count == 0 || inc.Got != null || inc.For != null) return;
         foreach (var f in inc.Files)
         {
             bool folder = f.Dir.Length > 0;
@@ -66,6 +67,8 @@ public sealed partial class Node
             await w.Json(new JsonObject { ["ok"] = true, ["taken"] = taken, ["opened"] = opened, ["changed"] = changed, ["gone"] = gone });
             return true;
         }
+        if (r.Method == "POST" && p == "/api/same") { await HandleSame(r, w); return true; }
+        if (r.Method == "POST" && p.StartsWith("/api/keep/")) { await Keeper.Handle(p[10..], r, w, TrustedFrom); return true; }
         if (r.Method == "POST" && p == "/api/drop")
         {
             var o = JsonNode.Parse(await r.TextAsync(1 << 16)) as JsonObject; string fid = (string)o?["from"]?["id"];

@@ -73,12 +73,13 @@ public sealed class Discovery : IDisposable
                 Announce("hi");
                 await ProbeManual();
                 // 업데이트한 뒤 처음 만나는 짝: 열쇠로 확인할 줄 아는 기기인지 미리 알아 둠
-                foreach (var p in Peers.Where(p => _s.Trusted.Any(t => t.Id == p.Id && !t.Proves))) try { await Client.Meet(_s, p.BaseUrl, p.Id, _cts.Token); } catch { }
+                foreach (var p in Peers.Where(p => _s.Trusted.Any(t => t.Id == p.Id && (!t.Proves || !t.Locks && Lockable(p.Ver))))) try { await Client.Meet(_s, p.BaseUrl, p.Id, _cts.Token); } catch { }
                 try { await Task.Delay(30000, _cts.Token); } catch { break; }
             }
         });
     }
 
+    static bool Lockable(string v) => Version.TryParse(v, out var x) && x >= new Version(1, 12);
     Timer _moved; void Moved(object s, EventArgs e) { try { _moved?.Change(2000, -1); } catch (ObjectDisposedException) { } }
     /// <summary>(검수용) 화면을 그려 볼 때의 지어낸 기기</summary>
     internal void Fake(params Peer[] l) { lock (_peers) foreach (var p in l) _peers[p.Id] = p; }
@@ -86,17 +87,20 @@ public sealed class Discovery : IDisposable
     /// <summary>지금 다시 찾기</summary>
     public void Refresh() { Announce("hi"); _ = ProbeManual(); }
 
-    byte[] Packet(string t) => Encoding.UTF8.GetBytes(new JsonObject { ["app"] = "ShareNow" /* 옛 이름 그대로: 옛 버전을 쓰는 기기와 주고받는 이름표 */, ["t"] = t, ["id"] = _s.Id, ["name"] = _s.Name, ["os"] = Net.OsName, ["ver"] = Settings.Version, ["port"] = _port, ["addrs"] = Net.MyAddrs(_port) }.ToJsonString());
+    byte[] Packet(string t) => Encoding.UTF8.GetBytes(new JsonObject { ["app"] = "ShareNow" /* 옛 이름 그대로: 옛 버전을 쓰는 기기와 주고받는 이름표 */, ["t"] = t, ["id"] = _s.Id, ["name"] = Masked ? "PassOver" : _s.Name, ["hid"] = Masked, ["os"] = Net.OsName, ["ver"] = Settings.Version, ["port"] = _port, ["addrs"] = Net.MyAddrs(_port) }.ToJsonString());
 
+    string NameOf(string id, JsonObject info) => (bool?)info["hid"] == true && _s.Trusted.FirstOrDefault(t => t.Id == id) is { } t ? t.Name : Net.OneLine((string)info["name"], 60);
+    readonly Dictionary<string, long> _noted = new();
     /// <summary>기기가 알려 준 주소들을 저장 (짝지은 기기만 · 기기마다 8개까지). 같은 Wi-Fi 를 떠나도 이 주소들로 찾음</summary>
     void Remember(string id, JsonNode addrs)
     {
         if (addrs is not JsonArray a || !_s.Trusted.Any(t => t.Id == id)) return;
-        var list = a.Select(x => (string)x).Where(x => !string.IsNullOrEmpty(x)).Take(8).ToList();
+        var list = a.Select(x => (string)x).Where(x => x is { Length: > 0 and < 100 } && Uri.TryCreate(Net.ToBaseUrl(x), UriKind.Absolute, out var u) && u.UserInfo.Length == 0 && u.AbsolutePath == "/").Take(8).ToList();
         if (list.Count == 0) return;
         lock (_s.PeerAddrs)
         {
             if (_s.PeerAddrs.TryGetValue(id, out var old) && old.SequenceEqual(list)) return;
+            if (old != null && _noted.TryGetValue(id, out long at) && Environment.TickCount64 - at < 20_000) return; _noted[id] = Environment.TickCount64;   // 누가 짝의 번호로 알림을 쏟아부어도 디스크에 쉬지 않고 쓰지 않게
             _s.PeerAddrs[id] = list;
         }
         _s.Save();
@@ -106,6 +110,12 @@ public sealed class Discovery : IDisposable
     {
         if (MiniHttp.LocalOnly) return;
         var data = Packet(t);
+        if (Masked)
+        {
+            // 짝지은 기기에만 보이기: 온 망에 알리지 않고, 짝지은 기기가 마지막으로 있던 같은 망의 주소에만
+            if (_u != null) foreach (var ip in Known()) try { _u.Send(data, data.Length, new IPEndPoint(ip, UdpPort)); } catch (SocketException) { }
+            return;
+        }
         // 인터페이스마다 (여러 랜카드 · VPN 이 있어도 원하는 망으로 나가게)
         foreach (var ip in Net.LocalAddresses().Where(a => !Net.IsTailscale(a)))
         {
@@ -119,6 +129,14 @@ public sealed class Discovery : IDisposable
             }
             catch { }
         }
+    }
+
+    /// <summary>짝지은 기기에만 보이는 중 (PIN 을 띄운 동안은 아님: Node 가 정함)</summary>
+    public Func<bool> Hide; bool Masked => Hide?.Invoke() == true;
+    List<IPAddress> Known()
+    {
+        var l = new List<string>(); lock (_s.PeerAddrs) foreach (var t in _s.Trusted) { if (_s.PeerAddrs.TryGetValue(t.Id, out var a)) l.AddRange(a); if (!string.IsNullOrEmpty(t.Addr)) l.Add(t.Addr); }
+        return l.Select(a => Uri.TryCreate(Net.ToBaseUrl(a), UriKind.Absolute, out var u) && IPAddress.TryParse(u.Host, out var ip) && ip.AddressFamily == AddressFamily.InterNetwork && Net.Via(u.Host) == "" ? ip : null).Where(x => x != null).Distinct().Take(40).ToList();
     }
 
     static IPAddress DirectedBroadcast(IPAddress ip)
@@ -148,10 +166,11 @@ public sealed class Discovery : IDisposable
             {
                 if (JsonNode.Parse(Encoding.UTF8.GetString(r.Buffer)) is not JsonObject o || (string)o["app"] is not ("ShareNow" or "PassOver")) continue;
                 string id = (string)o["id"];
-                if (string.IsNullOrEmpty(id) || id == _s.Id) continue;
-                Upsert(id, (string)o["name"], (string)o["os"], (string)o["ver"], r.RemoteEndPoint.Address.ToString(), (int?)o["port"] ?? Settings.DefaultPort, false);
+                if (!Node.GoodId(id) || id == _s.Id) continue;
+                var mine = _s.Trusted.FirstOrDefault(t => t.Id == id);
+                Upsert(id, mine != null && (bool?)o["hid"] == true ? mine.Name : Net.OneLine((string)o["name"], 60), Net.OneLine((string)o["os"], 20), Net.OneLine((string)o["ver"], 20), r.RemoteEndPoint.Address.ToString(), (int?)o["port"] ?? Settings.DefaultPort, false);
                 Remember(id, o["addrs"]);
-                if ((string)o["t"] == "hi")
+                if ((string)o["t"] == "hi" && (mine != null || !Masked))
                 {
                     var data = Packet("here");
                     // 보낸 쪽의 임시 포트가 아니라 찾기 포트로 (그쪽 수신 소켓이 받도록)
@@ -167,7 +186,7 @@ public sealed class Discovery : IDisposable
         bool changed;
         lock (_peers)
         {
-            _peers.TryGetValue(id, out var p);
+            _peers.TryGetValue(id, out var p); if (p == null && _peers.Count >= 300 && !_s.Trusted.Any(t => t.Id == id)) return;   // 지어낸 기기로 목록을 채우지 못하게
             // 같은 Wi-Fi 로 막 보인 기기는 다른 길(Tailscale · VPN · 인터넷)로 덮어쓰지 않음
             bool lanFresh = p != null && p.Via == "" && !p.Manual && p.Addr != null && (DateTime.Now - p.Seen).TotalSeconds < 60;
             bool take = p == null || ((!p.Manual || manual) && !(via != "" && lanFresh));
@@ -189,11 +208,11 @@ public sealed class Discovery : IDisposable
         {
             try
             {
-                var info = await Client.Info(Net.ToBaseUrl(a), TimeSpan.FromSeconds(4));
+                var info = await Client.Info(Net.ToBaseUrl(a), TimeSpan.FromSeconds(4), _s);
                 string id = (string)info["id"];
-                if (id == null || id == _s.Id) return;
+                if (!Node.GoodId(id) || id == _s.Id) return;
                 var u = new Uri(Net.ToBaseUrl(a));
-                Upsert(id, (string)info["name"], (string)info["os"], (string)info["ver"], u.Host, u.Port, true, Net.Via(u.Host));
+                Upsert(id, NameOf(id, info), Net.OneLine((string)info["os"], 20), Net.OneLine((string)info["ver"], 20), u.Host, u.Port, true, Net.Via(u.Host));
                 Remember(id, info["addrs"]);
             }
             catch { }
@@ -209,10 +228,10 @@ public sealed class Discovery : IDisposable
             {
                 try
                 {
-                    var info = await Client.Info(Net.ToBaseUrl(a), TimeSpan.FromSeconds(Rank(a) == 0 ? 1.5 : 3));
+                    var info = await Client.Info(Net.ToBaseUrl(a), TimeSpan.FromSeconds(Rank(a) == 0 ? 1.5 : 3), _s);
                     if ((string)info["id"] != x.id) continue;
                     var u = new Uri(Net.ToBaseUrl(a));
-                    Upsert(x.id, (string)info["name"], (string)info["os"], (string)info["ver"], u.Host, u.Port, false, Net.Via(u.Host) is { Length: > 0 } v ? v : "VPN");
+                    Upsert(x.id, NameOf(x.id, info), Net.OneLine((string)info["os"], 20), Net.OneLine((string)info["ver"], 20), u.Host, u.Port, false, Net.Via(u.Host) is { Length: > 0 } v ? v : "VPN");
                     Remember(x.id, info["addrs"]);
                     return;
                 }

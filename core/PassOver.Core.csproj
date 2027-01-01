@@ -6,7 +6,7 @@
     <Nullable>disable</Nullable>
     <RootNamespace>PassOver</RootNamespace>
     <IsTrimmable>true</IsTrimmable>
-    <Version>1.11.4</Version>
+    <Version>1.12.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="web/*.html" LogicalName="web/%(Filename)%(Extension)" />

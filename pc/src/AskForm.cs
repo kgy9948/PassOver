@@ -21,13 +21,14 @@ sealed class AskForm : Form
         var p = Pal.Cur;
         Text = L("PassOver · 파일 받기", "PassOver · Incoming files"); FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; TopMost = true; ShowInTaskbar = true;
         BackColor = p.Surface; ForeColor = p.Text; Font = Pal.Body; Padding = new Padding(18);
-        ClientSize = new Size(420, 340 + (inc.Bundle != null ? 24 : 0) + (inc.Note != null ? 64 : 0) + (inc.Files.Any(x => x.RuleBase != null) ? 22 : 0)); StartPosition = FormStartPosition.Manual;
+        ClientSize = new Size(420, 340 + (inc.Trusted ? 0 : inc.Lookalike ? 44 : 20) + (inc.Bundle != null ? 24 : 0) + (inc.Note != null ? 64 : 0) + (inc.Files.Any(x => x.RuleBase != null) ? 22 : 0)); StartPosition = FormStartPosition.Manual;
         var wa = Screen.PrimaryScreen.WorkingArea; Location = new Point(wa.Right - Width - 16, wa.Bottom - Height - 16);
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
         var body = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = p.Surface };
         body.Controls.Add(Ui.Text(L($"{inc.FromName} 가 보내려 합니다", $"{inc.FromName} wants to send"), Pal.CardTitle));
         body.Controls.Add(Ui.Sub($"{L($"{inc.Files.Count}개", $"{inc.Files.Count} files")} · {Net.NiceSize(inc.Total)}{(inc.Browser ? L(" · 브라우저에서", " · from a browser") : "")}{(inc.FromIp != null ? " · " + inc.FromIp : "")}"));
+        if (!inc.Trusted) body.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(380, 44), ForeColor = inc.Lookalike ? p.Danger : p.SubText, Font = inc.Lookalike ? Pal.Bold : Pal.Small, UseMnemonic = false, Text = inc.Lookalike ? L("짝지은 기기와 이름이 같지만 다른 기기입니다. 아는 사람이 보낸 것인지 확인하세요.", "Same name as a paired device, but it is a different one. Check who is sending.") : L("짝짓지 않은 기기", "Not a paired device") });
         if (inc.Bundle != null) body.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(380, 22), AutoEllipsis = true, Font = Pal.Bold, ForeColor = p.Text, Text = inc.Bundle, UseMnemonic = false });
         if (inc.Note != null) body.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(380, 58), AutoEllipsis = true, ForeColor = p.Text, Text = "“" + inc.Note + "”", UseMnemonic = false });
         var list = new Label { AutoSize = true, MaximumSize = new Size(380, 110), UseMnemonic = false, Font = Pal.Small, ForeColor = p.SubText, Margin = new Padding(0, 4, 0, 8),
@@ -56,7 +57,7 @@ sealed class AskForm : Form
     /// <summary>화면 찍기 (shot &lt;png&gt; ask)</summary>
     public static int Shot(App app, string png)
     {
-        var inc = new Incoming { FromName = "Galaxy S24", Bundle = L("여름 여행 둘째 날", "Summer trip, day 2"), Note = L("바다 사진만 골랐어요. 영상은 소리가 커요.", "Only the beach shots. The video is loud."), FromIp = System.Net.IPAddress.Parse("192.168.0.12"), BaseDir = app.Node.SaveDirFor(app.S.SaveDir, "Galaxy S24"),
+        var inc = new Incoming { FromName = "Galaxy S24", Lookalike = Environment.GetEnvironmentVariable("SHOT_TWIN") == "1", Bundle = L("여름 여행 둘째 날", "Summer trip, day 2"), Note = L("바다 사진만 골랐어요. 영상은 소리가 커요.", "Only the beach shots. The video is loud."), FromIp = System.Net.IPAddress.Parse("192.168.0.12"), BaseDir = app.Node.SaveDirFor(app.S.SaveDir, "Galaxy S24"),
             Files = { new InFile { Name = "IMG_2041.jpg", Size = 3_400_000, RuleBase = @"D:\Photos" }, new InFile { Name = "영상.mp4", Size = 81_000_000 } } };
         using var f = new AskForm(app, inc, new TaskCompletionSource<bool>()) { StartPosition = FormStartPosition.Manual, Location = new Point(-4000, -4000), ShowInTaskbar = false };
         f.Show(); for (int i = 0; i < 8; i++) { Application.DoEvents(); Thread.Sleep(80); }

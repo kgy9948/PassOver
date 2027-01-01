@@ -35,6 +35,12 @@ public sealed class Settings
     public List<SaveRule> Rules = new();
     /// <summary>보낸 기기가 아직 열지 않은 파일을 하루 안에 거둘 수 있게 함</summary>
     public bool AllowRecall = true;
+    /// <summary>짝지은 기기에만 보이기: 모르는 기기의 목록에 나오지 않고, 그쪽에서 오는 것은 묻지도 않고 거절</summary>
+    public bool Hidden;
+    /// <summary>다른 내 기기가 맡긴 파일을 들고 있다가, 받을 기기가 켜지면 전해 줌</summary>
+    public bool Keep;
+    /// <summary>보낼 때 상대에게 이미 똑같이 있는 파일은 뺌 (짝지은 기기)</summary>
+    public bool SkipSame;
     static readonly object TrustGate = new();
     /// <summary>짝 목록을 고침 (목록을 새로 만들어 끼움: 다른 스레드가 읽는 중이어도 됨)</summary>
     public void Trust(Func<List<TrustedPeer>, IEnumerable<TrustedPeer>> f) { lock (TrustGate) Trusted = f(Trusted).ToList(); Save(); }
@@ -105,12 +111,13 @@ public sealed class Settings
                 s.Port = (int?)o["port"] ?? s.Port;
                 s.SaveDir = (string)o["saveDir"] ?? s.SaveDir;
                 s.AutoAccept = (bool?)o["autoAccept"] ?? false; s.NoBootAnim = (bool?)o["noBootAnim"] ?? false;
-                s.Trusted = (o["trusted"] as JsonArray)?.OfType<JsonObject>().Select(x => new TrustedPeer((string)x["id"], (string)x["name"], (string)x["key"], (string)x["addr"]) { Proves = (bool?)x["proves"] == true })
+                s.Trusted = (o["trusted"] as JsonArray)?.OfType<JsonObject>().Select(x => new TrustedPeer((string)x["id"], (string)x["name"], (string)x["key"], (string)x["addr"]) { Proves = (bool?)x["proves"] == true, Locks = (bool?)x["locks"] == true, Fresh = (bool?)x["fresh"] == true })
                     .Where(x => x.Id != null && x.Key != null).ToList() ?? new();
                 s.ManualPeers = (o["manualPeers"] as JsonArray)?.Select(x => (string)x).Where(x => x != null).ToList() ?? new();
                 s.ClipSync = (bool?)o["clipSync"] ?? false;
                 if (o["peerAddrs"] is JsonObject pa) foreach (var kv in pa) if (kv.Value is JsonArray a) s.PeerAddrs[kv.Key] = a.Select(x => (string)x).Where(x => !string.IsNullOrEmpty(x)).ToList();
                 s.Upnp = (bool?)o["upnp"] ?? false; s.UpnpPort = (int?)o["upnpPort"] ?? 0; s.SetupDone = (bool?)o["setupDone"] ?? false; s.AskSaveDir = (bool?)o["askSaveDir"] ?? false;
+                s.Hidden = (bool?)o["hidden"] ?? false; s.Keep = (bool?)o["keep"] ?? false; s.SkipSame = (bool?)o["skipSame"] ?? false;
                 s.AllowRecall = (bool?)o["allowRecall"] ?? true; s.Rules = (o["rules"] as JsonArray)?.OfType<JsonObject>().Select(SaveRule.FromJson).ToList() ?? new();
                 s.PairsLooked = (bool?)o["pairsLooked"] ?? s.Trusted.Count == 0;
                 s.GistToken = Secret.Unprotect((string)o["gistToken"] ?? "");
@@ -133,9 +140,9 @@ public sealed class Settings
             var o = new JsonObject
             {
                 ["id"] = Id, ["name"] = Name, ["port"] = Port, ["saveDir"] = SaveDir, ["autoAccept"] = AutoAccept, ["noBootAnim"] = NoBootAnim,
-                ["trusted"] = new JsonArray(Trusted.Select(x => (JsonNode)new JsonObject { ["id"] = x.Id, ["name"] = x.Name, ["key"] = x.Key, ["addr"] = x.Addr, ["proves"] = x.Proves }).ToArray()),
+                ["trusted"] = new JsonArray(Trusted.Select(x => (JsonNode)new JsonObject { ["id"] = x.Id, ["name"] = x.Name, ["key"] = x.Key, ["addr"] = x.Addr, ["proves"] = x.Proves, ["locks"] = x.Locks, ["fresh"] = x.Fresh }).ToArray()),
                 ["manualPeers"] = new JsonArray(ManualPeers.Select(x => (JsonNode)x).ToArray()),
-                ["clipSync"] = ClipSync, ["update.relaunch"] = Relaunch, ["upnp"] = Upnp, ["upnpPort"] = UpnpPort, ["setupDone"] = SetupDone, ["askSaveDir"] = AskSaveDir, ["allowRecall"] = AllowRecall, ["pairsLooked"] = PairsLooked, ["rules"] = new JsonArray(Rules.Select(x => (JsonNode)x.ToJson()).ToArray()),
+                ["clipSync"] = ClipSync, ["update.relaunch"] = Relaunch, ["upnp"] = Upnp, ["upnpPort"] = UpnpPort, ["setupDone"] = SetupDone, ["askSaveDir"] = AskSaveDir, ["allowRecall"] = AllowRecall, ["hidden"] = Hidden, ["keep"] = Keep, ["skipSame"] = SkipSame, ["pairsLooked"] = PairsLooked, ["rules"] = new JsonArray(Rules.Select(x => (JsonNode)x.ToJson()).ToArray()),
                 ["peerAddrs"] = new JsonObject(PeerAddrs.Select(x => KeyValuePair.Create(x.Key, (JsonNode)new JsonArray(x.Value.Select(v => (JsonNode)v).ToArray())))), ["gistToken"] = Secret.Protect(GistToken), ["theme"] = Theme, ["lang"] = Lang,
                 ["labs"] = new JsonObject(Labs.Where(x => x.Value).Select(x => KeyValuePair.Create(x.Key, (JsonNode)true)))
             };
@@ -145,8 +152,9 @@ public sealed class Settings
     }
 }
 
-/// <summary>Proves: 열쇠로 자기를 증명한 적이 있는 기기 (1.11.0~). 다음부터는 증명 없이는 보내지 않음</summary>
-public sealed record TrustedPeer(string Id, string Name, string Key, string Addr) { public bool Proves { get; init; } }
+/// <summary>Proves: 열쇠로 자기를 증명한 적이 있는 기기 (1.11.0~). 다음부터는 증명 없이는 보내지 않음.
+/// Locks: 잠긴 길로 주고받은 적이 있음 (1.12.0~). 다음부터는 잠그지 않고는 보내지 않음 · Fresh: 짝 열쇠가 망을 지나간 적 없음 (1.12.0 이상끼리 짝지음)</summary>
+public sealed record TrustedPeer(string Id, string Name, string Key, string Addr) { public bool Proves { get; init; } public bool Locks { get; init; } public bool Fresh { get; init; } }
 
 /// <summary>토큰 보관: Windows 는 DPAPI(현재 사용자), 그 밖은 파일 권한 600 에 맡김</summary>
 static class Secret
