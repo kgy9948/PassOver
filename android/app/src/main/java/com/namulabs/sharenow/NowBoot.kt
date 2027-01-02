@@ -81,6 +81,9 @@ internal class BootView(c: Context, private val back: Int) : View(c) {
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean { if (e.actionMasked == MotionEvent.ACTION_DOWN) finish(); return true }
 
+    private val launchArt by lazy {
+        runCatching { context.applicationInfo.loadIcon(context.packageManager).mutate() }.getOrNull()
+    }
     override fun onDraw(g: Canvas) {
         val cx = width / 2f; val cy = height / 2f
         val size = min(LOGO * dp, min(width, height) * 0.36f); val u = size / 72f
@@ -98,7 +101,7 @@ internal class BootView(c: Context, private val back: Int) : View(c) {
         val a = BootLogo.seg(ms, 0f, 130f) * (1 - leave); if (a <= 0f) return
         val s = u * (0.7f + 0.3f * BootLogo.back(BootLogo.seg(ms, 0f, 280f))) * (1 + 0.25f * BootLogo.out(leave)); val h = size * 1.6f
         val n = if (a < 1f) g.saveLayerAlpha(cx - h, cy - h, cx + h, cy + h, (a * 255).toInt()) else g.save()
-        g.translate(cx, cy); g.scale(s, s); g.translate(-54f, -54f); logo.draw(g, ms); g.restoreToCount(n)
+        g.translate(cx, cy); g.scale(s, s); g.translate(-54f, -54f); launchArt?.let { it.setBounds(18, 18, 90, 90); it.draw(g) } ?: logo.draw(g, ms); g.restoreToCount(n)
     }
     companion object { const val OPEN = 420f; const val LOGO = 84f }
 }

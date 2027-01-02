@@ -29,6 +29,32 @@ internal static class NowBoot
     static readonly string TestDir = Environment.GetEnvironmentVariable("NOWBOOT_TEST");
 
     [DllImport("user32.dll")] static extern bool SystemParametersInfo(int a, int p, out bool v, int f);
+    // Read the app's own icon group directly so a stale shell thumbnail cannot replace it.
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "PrivateExtractIconsW", ExactSpelling = true)]
+    static extern uint ReadAppIcon(string file, int index, int width, int height, out IntPtr handle, IntPtr ids, uint count, uint flags);
+    [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr handle);
+    static Icon ReadBrand(int size)
+    {
+        try
+        {
+            IntPtr handle;
+            if (ReadAppIcon(Application.ExecutablePath, 0, size, size, out handle, IntPtr.Zero, 1, 0) != 1 || handle == IntPtr.Zero) return null;
+            try { using (var icon = Icon.FromHandle(handle)) return (Icon)icon.Clone(); }
+            finally { DestroyIcon(handle); }
+        }
+        catch { return null; }
+    }
+    static readonly Lazy<Icon> CaptionIcon = new Lazy<Icon>(() => ReadBrand(32));
+    internal static readonly Lazy<Bitmap> LaunchArt = new Lazy<Bitmap>(() =>
+    {
+        using (var icon = ReadBrand(256))
+        {
+            if (icon == null) return null;
+            var image = new Bitmap(256, 256, PixelFormat.Format32bppPArgb);
+            using (var canvas = Graphics.FromImage(image)) canvas.DrawIcon(icon, new Rectangle(0, 0, 256, 256));
+            return image;
+        }
+    });
     static bool MotionOk() { try { return !SystemParametersInfo(0x1042, 0, out bool on, 0) || on; } catch { return true; } }   // SPI_GETCLIENTAREAANIMATION
 
     /// <summary>창이 보이기 직전(첫 화면을 만든 뒤, Shown 에서)에 부름. 프로그램을 켤 때 한 번만 나옴.
@@ -37,6 +63,7 @@ internal static class NowBoot
     /// <param name="back">바탕색 (기본 = 창의 BackColor)</param>
     public static void Play(Form form, Action done = null, bool live = false, Color? back = null)
     {
+        if (!form.IsDisposed && CaptionIcon.Value != null) form.Icon = CaptionIcon.Value;
         if (_played || Scene == null || (TestDir == null && Quiet()) || !Wanted || !MotionOk() || form.WindowState == FormWindowState.Minimized || form.ClientSize.Width < 50)
         {
             if (Scene != null && !Wanted) _played = true;   // 꺼 둔 채 켰으면, 나중에 켜도 이번에는 안 나옴
@@ -220,7 +247,13 @@ internal sealed class BootCover : Control
             {
                 l.SmoothingMode = SmoothingMode.AntiAlias; l.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 l.TranslateTransform(box / 2f, box / 2f); l.ScaleTransform(u * scale, u * scale); l.TranslateTransform(-54, -54);
-                _logo.Draw(l, ms);
+                var art = NowBoot.LaunchArt.Value;
+                if (art == null) _logo.Draw(l, ms);
+                else
+                {
+                    l.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    l.DrawImage(art, new Rectangle(18, 18, 72, 72));
+                }
             }
             using (var ia = new ImageAttributes())
             {

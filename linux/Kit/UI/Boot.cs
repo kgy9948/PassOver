@@ -32,6 +32,11 @@ namespace NowKit.UI
 
     sealed class BootCover : Control
     {
+        static readonly Lazy<SKBitmap> BrandArt = new Lazy<SKBitmap>(() =>
+        {
+            try { var bytes = DesktopEntry.AppIcon(); return bytes == null ? null : SKBitmap.Decode(bytes); }
+            catch { return null; }
+        });
         const float OpenMs = 420, LogoDp = 76; readonly BootLogo _l; readonly Window _w; readonly Action _done; TimeSpan? _last; internal float Ms; bool _end;
         public BootCover(Window w, Action done) { _w = w; _done = done; var (a, b, ms, p) = Kit.Meta.Boot(); _l = new BootLogo(a, b, ms, p); Focusable = false; AttachedToVisualTree += (s, e) => Next(); PointerPressed += (s, e) => { e.Handled = true; End(); }; w.AddHandler(InputElement.KeyDownEvent, Key_, Avalonia.Interactivity.RoutingStrategies.Tunnel); }
         void Key_(object s, KeyEventArgs e) => End();
@@ -61,7 +66,7 @@ namespace NowKit.UI
                     if (hole <= 0) g.DrawRect(-2, -2, w + 4, h + 4, back);
                     else { g.Save(); using var p = new SKPath(); p.AddCircle(cx, cy, hole); g.ClipPath(p, SKClipOperation.Difference, true); g.DrawRect(-2, -2, w + 4, h + 4, back); g.Restore(); using var ring = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = Math.Max(1, u * 5 * (1 - open)), IsAntialias = true }; for (int i = 0; i < (_l.Rings ? 3 : 1); i++) { ring.Color = (i == 0 ? _l.Light : _l.Dark).WithAlpha((byte)(255 * (0.95f - 0.28f * i) * (1 - open))); g.DrawCircle(cx, cy, hole + i * u * 9, ring); } }
                 float leave = BootLogo.Seg(_ms, _l.LogoMs, _l.LogoMs + OpenMs * 0.42f), a = BootLogo.Seg(_ms, 0, 130) * (1 - leave), scale = (0.7f + 0.3f * BootLogo.Back(BootLogo.Seg(_ms, 0, 280))) * (1 + 0.25f * BootLogo.Out(leave)); if (a <= 0) return;
-                using var layer = new SKPaint { Color = SKColors.White.WithAlpha((byte)(255 * a)) }; g.SaveLayer(new SKRect(cx - 160, cy - 160, cx + 160, cy + 160), layer); g.Translate(cx, cy); g.Scale(u * scale); g.Translate(-54, -54); _l.Draw(g, _ms); g.Restore();
+                using var layer = new SKPaint { Color = SKColors.White.WithAlpha((byte)(255 * a)) }; g.SaveLayer(new SKRect(cx - 160, cy - 160, cx + 160, cy + 160), layer); g.Translate(cx, cy); g.Scale(u * scale); g.Translate(-54, -54); if (BrandArt.Value is SKBitmap art) g.DrawBitmap(art, new SKRect(18, 18, 90, 90)); else _l.Draw(g, _ms); g.Restore();
             }
         }
     }

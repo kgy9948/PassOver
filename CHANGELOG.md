@@ -1,5 +1,14 @@
 # 변경 기록 · Changelog
 
+
+## 1.12.1
+
+새 앱 아이콘을 적용했습니다. 기기별 표시와 설치 동작은 추가 확인이 필요합니다.
+
+---
+
+Updated app artwork. Installation and device-specific behavior need further verification.
+
 ## 1.12.0 (2027-01-01) — 짝지은 기기끼리 암호화 · 꺼진 기기에는 맡기기 · Encrypted, and left with a friend
 - **짝지은 기기끼리 주고받는 것을 모두 암호화합니다.** 파일 · 이름 · 글 · 클립보드 · 폴더 짝까지, 같은 Wi-Fi 의 다른 사람이 볼 수 없습니다. 양쪽이 1.12.0 이상이면 저절로 됩니다 (Windows · Android · 리눅스 · 명령줄). 기기 목록에 '암호화' 라고 나옵니다.
 - **짝지을 때 PIN 도 열쇠도 내보내지 않습니다.** 예전에는 짝짓는 순간을 엿본 사람이 열쇠를 가질 수 있었습니다. 전에 짝지은 기기는 한 번 끊고 다시 짝지으면 새 열쇠를 씁니다.
